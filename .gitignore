@@ -1,0 +1,25 @@
+# Binary
+cadabra
+*.exe
+
+# State
+.dbstate/
+
+# Go
+vendor/
+dist/
+*.test
+*.out
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env*
