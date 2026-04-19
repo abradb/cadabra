@@ -1,0 +1,39 @@
+enum "user_status" {
+  values = ["active", "inactive", "suspended"]
+}
+
+table "users" {
+  schema = "public"
+  column "id" {
+    type      = bigint
+    generated = "always"
+  }
+  column "email" {
+    type     = "varchar(255)"
+    not_null = true
+    unique   = true
+    comment  = "User's primary email address"
+  }
+  column "status" {
+    type     = "enum.user_status"
+    not_null = true
+    default  = "'active'"
+  }
+  column "age" {
+    type = integer
+  }
+  column "created_at" {
+    type    = timestamp
+    default = "now()"
+  }
+  index "idx_users_email" {
+    columns = ["email"]
+    unique  = true
+  }
+  check "age_positive" {
+    expr = "age > 0"
+  }
+  check "email_not_empty" {
+    expr = "email <> ''"
+  }
+}

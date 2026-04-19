@@ -1,0 +1,34 @@
+enum "post_visibility" {
+  values = ["public", "private", "unlisted"]
+}
+
+table "posts" {
+  schema = "public"
+  column "id" {
+    type        = serial
+    primary_key = true
+  }
+  column "user_id" {
+    type     = integer
+    not_null = true
+  }
+  column "title" {
+    type     = "varchar(255)"
+    not_null = true
+    comment  = "Post headline"
+  }
+  column "visibility" {
+    type     = "enum.post_visibility"
+    not_null = true
+    default  = "'public'"
+  }
+  column "body" {
+    type = text
+  }
+  foreign_key "fk_posts_user" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "cascade"
+  }
+}

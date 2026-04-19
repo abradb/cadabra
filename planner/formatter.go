@@ -1,0 +1,248 @@
+package planner
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/fatih/color"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+var (
+	green  = color.New(color.FgGreen)
+	red    = color.New(color.FgRed)
+	yellow = color.New(color.FgYellow)
+	bold   = color.New(color.Bold)
+)
+
+// FormatPlan writes a human-readable, colored plan to the writer.
+func FormatPlan(plan *Plan, w io.Writer) {
+	if len(plan.Operations) == 0 {
+		fmt.Fprintln(w, "No changes. Your database is up to date.")
+		return
+	}
+
+	fmt.Fprintln(w, "")
+	bold.Fprintln(w, "cadabra will perform the following actions:")
+	fmt.Fprintln(w, "")
+
+	// Print enum operations first
+	for _, op := range plan.Operations {
+		switch op.Type {
+		case schema.OpCreateEnum:
+			green.Fprintf(w, "  + enum %q will be created [%s]\n", op.Enum.Name, strings.Join(op.Enum.Values, ", "))
+			fmt.Fprintln(w, "")
+		case schema.OpDropEnum:
+			red.Fprintf(w, "  - enum %q will be dropped\n", op.Enum.Name)
+			fmt.Fprintln(w, "")
+		case schema.OpAlterEnum:
+			yellow.Fprintf(w, "  ~ enum %q will be modified\n", op.Enum.Name)
+			fmt.Fprintln(w, "")
+		}
+	}
+
+	// Group table operations
+	tableOps := groupByTable(plan.Operations)
+
+	for _, tg := range tableOps {
+		printTableGroup(w, tg)
+		fmt.Fprintln(w, "")
+	}
+
+	// Summary
+	fmt.Fprintf(w, "Plan: %d to create, %d to modify, %d to destroy.\n",
+		plan.Summary.TablesToCreate, plan.Summary.TablesToModify, plan.Summary.TablesToDestroy)
+
+	// Show SQL
+	if len(plan.SQL) > 0 {
+		fmt.Fprintln(w, "")
+		bold.Fprintln(w, "Generated SQL:")
+		fmt.Fprintln(w, "")
+		for _, stmt := range plan.SQL {
+			fmt.Fprintf(w, "  %s\n", stmt)
+		}
+	}
+}
+
+// FormatJSON writes the plan as JSON.
+func FormatJSON(plan *Plan, w io.Writer) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(plan)
+}
+
+type tableGroup struct {
+	Table      string
+	SchemaName string
+	Action     string // "create", "modify", "destroy"
+	Ops        []schema.Operation
+}
+
+func groupByTable(ops []schema.Operation) []tableGroup {
+	type key struct {
+		schema string
+		table  string
+	}
+
+	groups := make(map[key]*tableGroup)
+	var order []key
+
+	for _, op := range ops {
+		// Skip enum operations. they're printed separately
+		if op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum || op.Type == schema.OpAlterEnum {
+			continue
+		}
+		k := key{op.SchemaName, op.Table}
+		g, exists := groups[k]
+		if !exists {
+			g = &tableGroup{
+				Table:      op.Table,
+				SchemaName: op.SchemaName,
+			}
+			groups[k] = g
+			order = append(order, k)
+		}
+		g.Ops = append(g.Ops, op)
+
+		// Determine the overall action for this table
+		switch op.Type {
+		case schema.OpCreateTable:
+			g.Action = "create"
+		case schema.OpDropTable:
+			g.Action = "destroy"
+		default:
+			if g.Action == "" {
+				g.Action = "modify"
+			}
+		}
+	}
+
+	result := make([]tableGroup, 0, len(order))
+	for _, k := range order {
+		result = append(result, *groups[k])
+	}
+	return result
+}
+
+func printTableGroup(w io.Writer, tg tableGroup) {
+	tableName := fmt.Sprintf("%q", tg.Table)
+	if tg.SchemaName != "" && tg.SchemaName != "public" {
+		tableName = fmt.Sprintf("%s.%s", tg.SchemaName, tableName)
+	}
+
+	switch tg.Action {
+	case "create":
+		green.Fprintf(w, "  + table %s will be created\n", tableName)
+		for _, op := range tg.Ops {
+			printCreateDetails(w, op)
+		}
+	case "destroy":
+		red.Fprintf(w, "  - table %s will be destroyed\n", tableName)
+	case "modify":
+		yellow.Fprintf(w, "  ~ table %s will be modified\n", tableName)
+		for _, op := range tg.Ops {
+			printModifyOp(w, op)
+		}
+	}
+}
+
+func printCreateDetails(w io.Writer, op schema.Operation) {
+	if op.Type != schema.OpCreateTable {
+		return
+	}
+
+	t := op.TableDef
+	for _, col := range t.Columns {
+		desc := describeColumn(col)
+		green.Fprintf(w, "    + column %q (%s)\n", col.Name, desc)
+	}
+	for _, idx := range t.Indexes {
+		desc := describeIndex(idx)
+		green.Fprintf(w, "    + index %q %s\n", idx.Name, desc)
+	}
+	for _, fk := range t.ForeignKeys {
+		desc := describeForeignKey(fk)
+		green.Fprintf(w, "    + foreign_key %q %s\n", fk.Name, desc)
+	}
+	for _, ck := range t.Checks {
+		green.Fprintf(w, "    + check %q (%s)\n", ck.Name, ck.Expr)
+	}
+}
+
+func printModifyOp(w io.Writer, op schema.Operation) {
+	switch op.Type {
+	case schema.OpAddColumn:
+		desc := describeColumn(op.Column)
+		green.Fprintf(w, "    + column %q (%s) will be added\n", op.Column.Name, desc)
+	case schema.OpDropColumn:
+		red.Fprintf(w, "    - column %q will be removed\n", op.Column.Name)
+	case schema.OpAlterColumn:
+		yellow.Fprintf(w, "    ~ column %q will be altered\n", op.NewColumn.Name)
+		printColumnChanges(w, op.OldColumn, op.NewColumn)
+	case schema.OpAddIndex:
+		desc := describeIndex(op.Index)
+		green.Fprintf(w, "    + index %q %s will be added\n", op.Index.Name, desc)
+	case schema.OpDropIndex:
+		red.Fprintf(w, "    - index %q will be removed\n", op.Index.Name)
+	case schema.OpAddForeignKey:
+		desc := describeForeignKey(op.ForeignKey)
+		green.Fprintf(w, "    + foreign_key %q %s will be added\n", op.ForeignKey.Name, desc)
+	case schema.OpDropForeignKey:
+		red.Fprintf(w, "    - foreign_key %q will be removed\n", op.ForeignKey.Name)
+	case schema.OpAddCheck:
+		green.Fprintf(w, "    + check %q (%s) will be added\n", op.Check.Name, op.Check.Expr)
+	case schema.OpDropCheck:
+		red.Fprintf(w, "    - check %q will be removed\n", op.Check.Name)
+	}
+}
+
+func printColumnChanges(w io.Writer, old, new *schema.Column) {
+	if !old.Type.Equal(new.Type) {
+		yellow.Fprintf(w, "        type: %s -> %s\n", old.Type.String(), new.Type.String())
+	}
+	if old.NotNull != new.NotNull {
+		yellow.Fprintf(w, "        not_null: %v -> %v\n", old.NotNull, new.NotNull)
+	}
+	if old.Unique != new.Unique {
+		yellow.Fprintf(w, "        unique: %v -> %v\n", old.Unique, new.Unique)
+	}
+}
+
+func describeColumn(col *schema.Column) string {
+	parts := []string{col.Type.String()}
+	if col.PrimaryKey {
+		parts = append(parts, "primary key")
+	}
+	if col.NotNull {
+		parts = append(parts, "not null")
+	}
+	if col.Unique {
+		parts = append(parts, "unique")
+	}
+	if col.Default != nil {
+		parts = append(parts, fmt.Sprintf("default: %s", *col.Default))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func describeIndex(idx *schema.Index) string {
+	cols := "on (" + strings.Join(idx.Columns, ", ") + ")"
+	if idx.Unique {
+		return cols + ", unique"
+	}
+	return cols
+}
+
+func describeForeignKey(fk *schema.ForeignKey) string {
+	s := fmt.Sprintf("(%s) -> %s(%s)",
+		strings.Join(fk.Columns, ", "),
+		fk.References,
+		strings.Join(fk.RefColumns, ", "))
+	if fk.OnDelete != "" {
+		s += " on delete " + fk.OnDelete
+	}
+	return s
+}

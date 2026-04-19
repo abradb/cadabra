@@ -1,0 +1,132 @@
+package schema
+
+import "strings"
+
+// Schema represents the complete declared database schema.
+type Schema struct {
+	Database DatabaseConfig
+	Tables   []*Table
+	Enums    []*Enum
+}
+
+// DatabaseConfig holds the database type and connection settings.
+type DatabaseConfig struct {
+	Type   string            // "postgres", "mysql", "sqlite"
+	Config map[string]string // host, port, user, password, name, etc.
+}
+
+// Table represents a database table.
+type Table struct {
+	Name        string
+	SchemaName  string // e.g. "public", "dbo". database schema, not to be confused with Schema struct
+	Columns     []*Column
+	Indexes     []*Index
+	ForeignKeys []*ForeignKey
+	Checks      []*Check
+	PrimaryKey  []string // column names composing the primary key
+}
+
+// Column represents a table column.
+type Column struct {
+	Name       string
+	Type       ColumnType
+	NotNull    bool
+	Unique     bool
+	PrimaryKey bool
+	Default    *string // nil means no default
+	Comment    *string // nil means no comment
+	Generated  *string // nil = not identity, "always" or "by_default"
+}
+
+// ColumnType represents a column's data type, either generic (portable) or native (provider-specific).
+type ColumnType struct {
+	Generic    string   // e.g. "integer", "varchar", "serial", "text"
+	Parameters []string // e.g. ["255"] for varchar(255), ["10","2"] for numeric(10,2)
+	Native     *string  // if set, use this raw type string verbatim (from native("..."))
+}
+
+// Equal compares two ColumnTypes with normalization.
+func (ct ColumnType) Equal(other ColumnType) bool {
+	// If both have native types, compare those directly
+	if ct.Native != nil && other.Native != nil {
+		return strings.EqualFold(*ct.Native, *other.Native)
+	}
+	// If one is native and the other isn't, they're not equal
+	if (ct.Native != nil) != (other.Native != nil) {
+		return false
+	}
+
+	// Normalize generic type names
+	a := normalizeTypeName(ct.Generic)
+	b := normalizeTypeName(other.Generic)
+	if a != b {
+		return false
+	}
+
+	// Compare parameters
+	if len(ct.Parameters) != len(other.Parameters) {
+		return false
+	}
+	for i := range ct.Parameters {
+		if ct.Parameters[i] != other.Parameters[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// String returns a human-readable representation of the column type.
+func (ct ColumnType) String() string {
+	if ct.Native != nil {
+		return *ct.Native
+	}
+	if len(ct.Parameters) > 0 {
+		return ct.Generic + "(" + strings.Join(ct.Parameters, ",") + ")"
+	}
+	return ct.Generic
+}
+
+// normalizeTypeName maps type aliases to a canonical form for comparison.
+func normalizeTypeName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch n {
+	case "int":
+		return "integer"
+	case "bool":
+		return "boolean"
+	case "decimal":
+		return "numeric"
+	default:
+		return n
+	}
+}
+
+// Index represents a table index.
+type Index struct {
+	Name    string
+	Columns []string
+	Unique  bool
+}
+
+// ForeignKey represents a foreign key constraint.
+type ForeignKey struct {
+	Name       string
+	Columns    []string
+	References string // target table name
+	RefColumns []string
+	OnDelete   string // "cascade", "set null", "restrict", "no action"
+	OnUpdate   string
+}
+
+// Check represents a CHECK constraint on a table.
+type Check struct {
+	Name string
+	Expr string
+}
+
+// Enum represents a user-defined enum type.
+type Enum struct {
+	Name       string
+	SchemaName string
+	Values     []string
+}

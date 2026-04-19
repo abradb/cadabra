@@ -1,0 +1,132 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/abradb/cadabra/provider"
+	"github.com/abradb/cadabra/schema"
+)
+
+func init() {
+	provider.Register("postgres", func() provider.Provider {
+		return &PostgresProvider{}
+	})
+}
+
+// PostgresProvider implements the Provider interface for PostgreSQL.
+type PostgresProvider struct {
+	conn   *pgx.Conn
+	config map[string]string
+}
+
+func (p *PostgresProvider) Name() string {
+	return "postgres"
+}
+
+func (p *PostgresProvider) Connect(config map[string]string) error {
+	p.config = config
+
+	host := getOrDefault(config, "host", "localhost")
+	port := getOrDefault(config, "port", "5432")
+	user := getOrDefault(config, "user", "postgres")
+	password := config["password"]
+	database := config["name"]
+	sslmode := getOrDefault(config, "sslmode", "prefer")
+
+	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
+		user, password, host, port, database, sslmode)
+
+	conn, err := pgx.Connect(context.Background(), dsn)
+	if err != nil {
+		return fmt.Errorf("failed to connect to PostgreSQL: %w", err)
+	}
+
+	p.conn = conn
+	return nil
+}
+
+func (p *PostgresProvider) Close() error {
+	if p.conn != nil {
+		return p.conn.Close(context.Background())
+	}
+	return nil
+}
+
+func (p *PostgresProvider) MapType(ct schema.ColumnType) (string, error) {
+	return MapType(ct)
+}
+
+func (p *PostgresProvider) ReverseMapType(sqlType string) schema.ColumnType {
+	return ReverseMapType(sqlType, nil, nil, nil, "")
+}
+
+func (p *PostgresProvider) GenerateSQL(ops []schema.Operation) ([]string, error) {
+	return GenerateSQL(ops)
+}
+
+func (p *PostgresProvider) Execute(statements []string) error {
+	ctx := context.Background()
+
+	tx, err := p.conn.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	for _, stmt := range statements {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("failed to execute %q: %w", stmt, err)
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (p *PostgresProvider) MapDefault(defaultVal string, colType schema.ColumnType) string {
+	switch defaultVal {
+	case "now()":
+		return "NOW()"
+	default:
+		return defaultVal
+	}
+}
+
+func (p *PostgresProvider) Metadata() provider.DBMetadata {
+	return provider.DBMetadata{
+		Name:    "postgres",
+		Version: "0.1.0",
+		Source:  "built-in",
+		Capabilities: map[string]bool{
+			"introspect":        true,
+			"migrate":           true,
+			"enums":             true,
+			"check_constraints": true,
+			"identity_columns":  true,
+			"column_comments":   true,
+			"views":             false,
+			"materialized_views": false,
+			"functions":         false,
+			"procedures":        false,
+			"triggers":          false,
+			"sequences":         false,
+			"extensions":        false,
+		},
+		Types: []string{
+			"integer", "bigint", "smallint", "serial", "bigserial",
+			"text", "varchar", "char", "boolean",
+			"float", "double", "numeric",
+			"timestamp", "timestamptz", "date", "time",
+			"uuid", "json", "jsonb", "bytea",
+		},
+	}
+}
+
+func getOrDefault(config map[string]string, key, defaultVal string) string {
+	if v, ok := config[key]; ok && v != "" {
+		return v
+	}
+	return defaultVal
+}

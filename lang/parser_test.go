@@ -1,0 +1,203 @@
+package lang
+
+import (
+	"testing"
+)
+
+func TestParseBytes_BasicTable(t *testing.T) {
+	src := []byte(`
+table "users" {
+  column "id" {
+    type        = serial
+    primary_key = true
+  }
+  column "email" {
+    type     = "varchar(255)"
+    not_null = true
+    unique   = true
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if len(s.Tables) != 1 {
+		t.Fatalf("expected 1 table, got %d", len(s.Tables))
+	}
+	if s.Tables[0].Name != "users" {
+		t.Errorf("expected table name 'users', got %q", s.Tables[0].Name)
+	}
+	if len(s.Tables[0].Columns) != 2 {
+		t.Fatalf("expected 2 columns, got %d", len(s.Tables[0].Columns))
+	}
+	if s.Tables[0].Columns[0].Type.Generic != "serial" {
+		t.Errorf("expected type 'serial', got %q", s.Tables[0].Columns[0].Type.Generic)
+	}
+	if !s.Tables[0].Columns[1].NotNull {
+		t.Error("expected email to be not_null")
+	}
+	if !s.Tables[0].Columns[1].Unique {
+		t.Error("expected email to be unique")
+	}
+}
+
+func TestParseBytes_EnumType(t *testing.T) {
+	src := []byte(`
+enum "status" {
+  values = ["active", "inactive"]
+}
+
+table "users" {
+  column "status" {
+    type = "enum.status"
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if len(s.Enums) != 1 {
+		t.Fatalf("expected 1 enum, got %d", len(s.Enums))
+	}
+	if s.Enums[0].Name != "status" {
+		t.Errorf("expected enum name 'status', got %q", s.Enums[0].Name)
+	}
+	if len(s.Enums[0].Values) != 2 {
+		t.Errorf("expected 2 enum values, got %d", len(s.Enums[0].Values))
+	}
+	if s.Tables[0].Columns[0].Type.Generic != "enum.status" {
+		t.Errorf("expected type 'enum.status', got %q", s.Tables[0].Columns[0].Type.Generic)
+	}
+}
+
+func TestParseBytes_CheckConstraint(t *testing.T) {
+	src := []byte(`
+table "products" {
+  column "price" {
+    type = "numeric(10,2)"
+  }
+  check "price_positive" {
+    expr = "price > 0"
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if len(s.Tables[0].Checks) != 1 {
+		t.Fatalf("expected 1 check, got %d", len(s.Tables[0].Checks))
+	}
+	if s.Tables[0].Checks[0].Name != "price_positive" {
+		t.Errorf("expected check name 'price_positive', got %q", s.Tables[0].Checks[0].Name)
+	}
+	if s.Tables[0].Checks[0].Expr != "price > 0" {
+		t.Errorf("expected expr 'price > 0', got %q", s.Tables[0].Checks[0].Expr)
+	}
+}
+
+func TestParseBytes_ColumnComment(t *testing.T) {
+	src := []byte(`
+table "users" {
+  column "email" {
+    type    = text
+    comment = "User's primary email"
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if s.Tables[0].Columns[0].Comment == nil {
+		t.Fatal("expected comment, got nil")
+	}
+	if *s.Tables[0].Columns[0].Comment != "User's primary email" {
+		t.Errorf("expected comment 'User's primary email', got %q", *s.Tables[0].Columns[0].Comment)
+	}
+}
+
+func TestParseBytes_IdentityColumn(t *testing.T) {
+	src := []byte(`
+table "users" {
+  column "id" {
+    type      = bigint
+    generated = "always"
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if s.Tables[0].Columns[0].Generated == nil {
+		t.Fatal("expected generated, got nil")
+	}
+	if *s.Tables[0].Columns[0].Generated != "always" {
+		t.Errorf("expected generated 'always', got %q", *s.Tables[0].Columns[0].Generated)
+	}
+}
+
+func TestParseBytes_ForeignKey(t *testing.T) {
+	src := []byte(`
+table "posts" {
+  column "user_id" {
+    type = integer
+  }
+  foreign_key "fk_user" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "cascade"
+    on_update   = "set null"
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	fk := s.Tables[0].ForeignKeys[0]
+	if fk.OnDelete != "cascade" {
+		t.Errorf("expected on_delete 'cascade', got %q", fk.OnDelete)
+	}
+	if fk.OnUpdate != "set null" {
+		t.Errorf("expected on_update 'set null', got %q", fk.OnUpdate)
+	}
+}
+
+func TestParseBytes_DatabaseBlock(t *testing.T) {
+	src := []byte(`
+db "postgres" {
+  host = "localhost"
+  port = 5432
+  name = "mydb"
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if s.Database.Type != "postgres" {
+		t.Errorf("expected database type 'postgres', got %q", s.Database.Type)
+	}
+	if s.Database.Config["host"] != "localhost" {
+		t.Errorf("expected host 'localhost', got %q", s.Database.Config["host"])
+	}
+	if s.Database.Config["port"] != "5432" {
+		t.Errorf("expected port '5432', got %q", s.Database.Config["port"])
+	}
+}
+
+func TestParseBytes_MultipleDatabaseBlocks(t *testing.T) {
+	src := []byte(`
+db "postgres" { host = "a" }
+db "mysql" { host = "b" }
+`)
+	_, err := ParseBytes(src, "test.cadabra")
+	if err == nil {
+		t.Fatal("expected error for multiple database blocks")
+	}
+}

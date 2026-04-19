@@ -1,0 +1,377 @@
+package schema
+
+import (
+	"testing"
+)
+
+func TestDiff_EmptyToTable(t *testing.T) {
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns: []*Column{
+				{Name: "id", Type: ColumnType{Generic: "serial"}, PrimaryKey: true},
+				{Name: "email", Type: ColumnType{Generic: "varchar", Parameters: []string{"255"}}, NotNull: true},
+			},
+			PrimaryKey: []string{"id"},
+		}},
+	}
+	current := &Schema{}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpCreateTable {
+		t.Errorf("expected CreateTable, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_TableToEmpty(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}},
+		}},
+	}
+	desired := &Schema{}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpDropTable {
+		t.Errorf("expected DropTable, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AddColumn(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns: []*Column{
+				{Name: "id", Type: ColumnType{Generic: "serial"}},
+				{Name: "email", Type: ColumnType{Generic: "varchar", Parameters: []string{"255"}}},
+			},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAddColumn {
+		t.Errorf("expected AddColumn, got %s", ops[0].Type)
+	}
+	if ops[0].Column.Name != "email" {
+		t.Errorf("expected column name 'email', got %q", ops[0].Column.Name)
+	}
+}
+
+func TestDiff_DropColumn(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns: []*Column{
+				{Name: "id", Type: ColumnType{Generic: "serial"}},
+				{Name: "old_field", Type: ColumnType{Generic: "text"}},
+			},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpDropColumn {
+		t.Errorf("expected DropColumn, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AlterColumnType(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "name", Type: ColumnType{Generic: "varchar", Parameters: []string{"100"}}}},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "name", Type: ColumnType{Generic: "varchar", Parameters: []string{"255"}}}},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAlterColumn {
+		t.Errorf("expected AlterColumn, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AlterColumnNullability(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "email", Type: ColumnType{Generic: "text"}, NotNull: false}},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "email", Type: ColumnType{Generic: "text"}, NotNull: true}},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAlterColumn {
+		t.Errorf("expected AlterColumn, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AddDropIndex(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "email", Type: ColumnType{Generic: "text"}}},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "email", Type: ColumnType{Generic: "text"}}},
+			Indexes:    []*Index{{Name: "idx_email", Columns: []string{"email"}, Unique: true}},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAddIndex {
+		t.Errorf("expected AddIndex, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AddDropForeignKey(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}}},
+			{Name: "posts", SchemaName: "public", Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}}},
+		},
+	}
+	desired := &Schema{
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}}},
+			{Name: "posts", SchemaName: "public",
+				Columns:     []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}},
+				ForeignKeys: []*ForeignKey{{Name: "fk_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}, OnDelete: "cascade"}},
+			},
+		},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAddForeignKey {
+		t.Errorf("expected AddForeignKey, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AddDropCheck(t *testing.T) {
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "products",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "price", Type: ColumnType{Generic: "numeric", Parameters: []string{"10", "2"}}}},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "products",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "price", Type: ColumnType{Generic: "numeric", Parameters: []string{"10", "2"}}}},
+			Checks:     []*Check{{Name: "price_positive", Expr: "price > 0"}},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAddCheck {
+		t.Errorf("expected AddCheck, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_CreateDropEnum(t *testing.T) {
+	current := &Schema{}
+	desired := &Schema{
+		Enums: []*Enum{{Name: "status", SchemaName: "public", Values: []string{"active", "inactive"}}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpCreateEnum {
+		t.Errorf("expected CreateEnum, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_AlterEnum(t *testing.T) {
+	current := &Schema{
+		Enums: []*Enum{{Name: "status", SchemaName: "public", Values: []string{"active", "inactive"}}},
+	}
+	desired := &Schema{
+		Enums: []*Enum{{Name: "status", SchemaName: "public", Values: []string{"active", "inactive", "suspended"}}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAlterEnum {
+		t.Errorf("expected AlterEnum, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_CommentChange(t *testing.T) {
+	oldComment := "old comment"
+	newComment := "new comment"
+	current := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "email", Type: ColumnType{Generic: "text"}, Comment: &oldComment}},
+		}},
+	}
+	desired := &Schema{
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "email", Type: ColumnType{Generic: "text"}, Comment: &newComment}},
+		}},
+	}
+
+	ops := Diff(desired, current)
+	if len(ops) != 1 {
+		t.Fatalf("expected 1 operation, got %d", len(ops))
+	}
+	if ops[0].Type != OpAlterColumn {
+		t.Errorf("expected AlterColumn, got %s", ops[0].Type)
+	}
+}
+
+func TestDiff_IdenticalSchemas(t *testing.T) {
+	s := &Schema{
+		Enums: []*Enum{{Name: "status", SchemaName: "public", Values: []string{"a", "b"}}},
+		Tables: []*Table{{
+			Name:       "users",
+			SchemaName: "public",
+			Columns:    []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}},
+			Indexes:    []*Index{{Name: "idx", Columns: []string{"id"}, Unique: true}},
+		}},
+	}
+
+	ops := Diff(s, s)
+	if len(ops) != 0 {
+		t.Errorf("expected 0 operations for identical schemas, got %d", len(ops))
+	}
+}
+
+func TestDiff_DependencyOrdering(t *testing.T) {
+	// Drop a table that has FKs referencing it. FKs should be dropped first
+	current := &Schema{
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}}}},
+			{Name: "posts", SchemaName: "public",
+				Columns:     []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}},
+				ForeignKeys: []*ForeignKey{{Name: "fk_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}}},
+			},
+		},
+	}
+	desired := &Schema{
+		Tables: []*Table{
+			{Name: "posts", SchemaName: "public",
+				Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}},
+			},
+		},
+	}
+
+	ops := Diff(desired, current)
+
+	// Should have: DropForeignKey, then DropTable
+	if len(ops) < 2 {
+		t.Fatalf("expected at least 2 operations, got %d", len(ops))
+	}
+
+	// DropFK must come before DropTable due to priority ordering
+	foundDropFK := false
+	foundDropTable := false
+	for _, op := range ops {
+		if op.Type == OpDropForeignKey {
+			if foundDropTable {
+				t.Error("DropForeignKey should come before DropTable")
+			}
+			foundDropFK = true
+		}
+		if op.Type == OpDropTable {
+			foundDropTable = true
+		}
+	}
+	if !foundDropFK {
+		t.Error("expected DropForeignKey operation")
+	}
+	if !foundDropTable {
+		t.Error("expected DropTable operation")
+	}
+}
+
+func TestColumnType_Equal(t *testing.T) {
+	tests := []struct {
+		a, b  ColumnType
+		equal bool
+	}{
+		{ColumnType{Generic: "int"}, ColumnType{Generic: "integer"}, true},
+		{ColumnType{Generic: "bool"}, ColumnType{Generic: "boolean"}, true},
+		{ColumnType{Generic: "varchar", Parameters: []string{"255"}}, ColumnType{Generic: "varchar", Parameters: []string{"255"}}, true},
+		{ColumnType{Generic: "varchar", Parameters: []string{"100"}}, ColumnType{Generic: "varchar", Parameters: []string{"255"}}, false},
+		{ColumnType{Generic: "text"}, ColumnType{Generic: "integer"}, false},
+	}
+
+	for _, tt := range tests {
+		if got := tt.a.Equal(tt.b); got != tt.equal {
+			t.Errorf("ColumnType(%s).Equal(%s) = %v, want %v", tt.a.String(), tt.b.String(), got, tt.equal)
+		}
+	}
+}

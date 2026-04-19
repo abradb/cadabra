@@ -1,0 +1,483 @@
+package schema
+
+import "sort"
+
+// Diff compares the desired schema against the current schema and returns
+// an ordered list of operations needed to migrate from current to desired.
+func Diff(desired, current *Schema) []Operation {
+	var ops []Operation
+
+	// Diff enums first (tables may reference them)
+	ops = append(ops, diffEnums(desired.Enums, current.Enums)...)
+
+	desiredTables := tableMap(desired.Tables)
+	currentTables := tableMap(current.Tables)
+
+	// Tables to create (in desired but not current)
+	for key, dt := range desiredTables {
+		if _, exists := currentTables[key]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpCreateTable,
+				Table:      dt.Name,
+				SchemaName: dt.SchemaName,
+				TableDef:   dt,
+			})
+		}
+	}
+
+	// Tables to drop (in current but not desired)
+	for key, ct := range currentTables {
+		if _, exists := desiredTables[key]; !exists {
+			// Drop all FKs referencing this table first
+			for _, otherTable := range current.Tables {
+				for _, fk := range otherTable.ForeignKeys {
+					if fk.References == ct.Name {
+						ops = append(ops, Operation{
+							Type:       OpDropForeignKey,
+							Table:      otherTable.Name,
+							SchemaName: otherTable.SchemaName,
+							ForeignKey: fk,
+						})
+					}
+				}
+			}
+			ops = append(ops, Operation{
+				Type:       OpDropTable,
+				Table:      ct.Name,
+				SchemaName: ct.SchemaName,
+				TableDef:   ct,
+			})
+		}
+	}
+
+	// Tables that exist in both. diff their contents
+	for key, dt := range desiredTables {
+		ct, exists := currentTables[key]
+		if !exists {
+			continue
+		}
+		ops = append(ops, diffTable(dt, ct)...)
+	}
+
+	// Sort by priority for correct execution order
+	sort.SliceStable(ops, func(i, j int) bool {
+		return ops[i].Priority() < ops[j].Priority()
+	})
+
+	return ops
+}
+
+// diffTable compares two versions of the same table and returns the operations
+// needed to transform current into desired.
+func diffTable(desired, current *Table) []Operation {
+	var ops []Operation
+	schemaName := desired.SchemaName
+	tableName := desired.Name
+
+	// Diff columns
+	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns)...)
+
+	// Diff indexes
+	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current.Indexes)...)
+
+	// Diff foreign keys
+	ops = append(ops, diffForeignKeys(tableName, schemaName, desired.ForeignKeys, current.ForeignKeys)...)
+
+	// Diff check constraints
+	ops = append(ops, diffChecks(tableName, schemaName, desired.Checks, current.Checks)...)
+
+	return ops
+}
+
+func diffColumns(table, schemaName string, desired, current []*Column) []Operation {
+	var ops []Operation
+
+	desiredMap := make(map[string]*Column)
+	for _, c := range desired {
+		desiredMap[c.Name] = c
+	}
+
+	currentMap := make(map[string]*Column)
+	for _, c := range current {
+		currentMap[c.Name] = c
+	}
+
+	// Added columns
+	for _, dc := range desired {
+		if _, exists := currentMap[dc.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpAddColumn,
+				Table:      table,
+				SchemaName: schemaName,
+				Column:     dc,
+			})
+		}
+	}
+
+	// Dropped columns
+	for _, cc := range current {
+		if _, exists := desiredMap[cc.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpDropColumn,
+				Table:      table,
+				SchemaName: schemaName,
+				Column:     cc,
+			})
+		}
+	}
+
+	// Altered columns
+	for _, dc := range desired {
+		cc, exists := currentMap[dc.Name]
+		if !exists {
+			continue
+		}
+		if columnsEqual(dc, cc) {
+			continue
+		}
+		ops = append(ops, Operation{
+			Type:       OpAlterColumn,
+			Table:      table,
+			SchemaName: schemaName,
+			OldColumn:  cc,
+			NewColumn:  dc,
+		})
+	}
+
+	return ops
+}
+
+func diffIndexes(table, schemaName string, desired, current []*Index) []Operation {
+	var ops []Operation
+
+	desiredMap := make(map[string]*Index)
+	for _, idx := range desired {
+		desiredMap[idx.Name] = idx
+	}
+
+	currentMap := make(map[string]*Index)
+	for _, idx := range current {
+		currentMap[idx.Name] = idx
+	}
+
+	// Added indexes
+	for _, di := range desired {
+		if _, exists := currentMap[di.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpAddIndex,
+				Table:      table,
+				SchemaName: schemaName,
+				Index:      di,
+			})
+		}
+	}
+
+	// Dropped indexes
+	for _, ci := range current {
+		if _, exists := desiredMap[ci.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpDropIndex,
+				Table:      table,
+				SchemaName: schemaName,
+				Index:      ci,
+			})
+		}
+	}
+
+	// Changed indexes (drop + recreate)
+	for _, di := range desired {
+		ci, exists := currentMap[di.Name]
+		if !exists {
+			continue
+		}
+		if indexesEqual(di, ci) {
+			continue
+		}
+		ops = append(ops, Operation{
+			Type:       OpDropIndex,
+			Table:      table,
+			SchemaName: schemaName,
+			Index:      ci,
+		})
+		ops = append(ops, Operation{
+			Type:       OpAddIndex,
+			Table:      table,
+			SchemaName: schemaName,
+			Index:      di,
+		})
+	}
+
+	return ops
+}
+
+func diffForeignKeys(table, schemaName string, desired, current []*ForeignKey) []Operation {
+	var ops []Operation
+
+	desiredMap := make(map[string]*ForeignKey)
+	for _, fk := range desired {
+		desiredMap[fk.Name] = fk
+	}
+
+	currentMap := make(map[string]*ForeignKey)
+	for _, fk := range current {
+		currentMap[fk.Name] = fk
+	}
+
+	// Added FKs
+	for _, dfk := range desired {
+		if _, exists := currentMap[dfk.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpAddForeignKey,
+				Table:      table,
+				SchemaName: schemaName,
+				ForeignKey: dfk,
+			})
+		}
+	}
+
+	// Dropped FKs
+	for _, cfk := range current {
+		if _, exists := desiredMap[cfk.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpDropForeignKey,
+				Table:      table,
+				SchemaName: schemaName,
+				ForeignKey: cfk,
+			})
+		}
+	}
+
+	// Changed FKs (drop + recreate)
+	for _, dfk := range desired {
+		cfk, exists := currentMap[dfk.Name]
+		if !exists {
+			continue
+		}
+		if foreignKeysEqual(dfk, cfk) {
+			continue
+		}
+		ops = append(ops, Operation{
+			Type:       OpDropForeignKey,
+			Table:      table,
+			SchemaName: schemaName,
+			ForeignKey: cfk,
+		})
+		ops = append(ops, Operation{
+			Type:       OpAddForeignKey,
+			Table:      table,
+			SchemaName: schemaName,
+			ForeignKey: dfk,
+		})
+	}
+
+	return ops
+}
+
+// Helper functions
+
+func tableMap(tables []*Table) map[string]*Table {
+	m := make(map[string]*Table)
+	for _, t := range tables {
+		key := t.SchemaName + "." + t.Name
+		m[key] = t
+	}
+	return m
+}
+
+func columnsEqual(a, b *Column) bool {
+	if !a.Type.Equal(b.Type) {
+		return false
+	}
+	if a.NotNull != b.NotNull {
+		return false
+	}
+	if a.Unique != b.Unique {
+		return false
+	}
+	if !stringPtrEqual(a.Default, b.Default) {
+		return false
+	}
+	if !stringPtrEqual(a.Comment, b.Comment) {
+		return false
+	}
+	if !stringPtrEqual(a.Generated, b.Generated) {
+		return false
+	}
+	return true
+}
+
+func indexesEqual(a, b *Index) bool {
+	if a.Unique != b.Unique {
+		return false
+	}
+	if len(a.Columns) != len(b.Columns) {
+		return false
+	}
+	for i := range a.Columns {
+		if a.Columns[i] != b.Columns[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func foreignKeysEqual(a, b *ForeignKey) bool {
+	if a.References != b.References {
+		return false
+	}
+	if !stringsEqual(a.Columns, b.Columns) {
+		return false
+	}
+	if !stringsEqual(a.RefColumns, b.RefColumns) {
+		return false
+	}
+	if a.OnDelete != b.OnDelete {
+		return false
+	}
+	if a.OnUpdate != b.OnUpdate {
+		return false
+	}
+	return true
+}
+
+func stringsEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func stringPtrEqual(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func diffChecks(table, schemaName string, desired, current []*Check) []Operation {
+	var ops []Operation
+
+	desiredMap := make(map[string]*Check)
+	for _, c := range desired {
+		desiredMap[c.Name] = c
+	}
+
+	currentMap := make(map[string]*Check)
+	for _, c := range current {
+		currentMap[c.Name] = c
+	}
+
+	// Added checks
+	for _, dc := range desired {
+		if _, exists := currentMap[dc.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpAddCheck,
+				Table:      table,
+				SchemaName: schemaName,
+				Check:      dc,
+			})
+		}
+	}
+
+	// Dropped checks
+	for _, cc := range current {
+		if _, exists := desiredMap[cc.Name]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpDropCheck,
+				Table:      table,
+				SchemaName: schemaName,
+				Check:      cc,
+			})
+		}
+	}
+
+	// Changed checks (drop + recreate)
+	for _, dc := range desired {
+		cc, exists := currentMap[dc.Name]
+		if !exists {
+			continue
+		}
+		if dc.Expr == cc.Expr {
+			continue
+		}
+		ops = append(ops, Operation{
+			Type:       OpDropCheck,
+			Table:      table,
+			SchemaName: schemaName,
+			Check:      cc,
+		})
+		ops = append(ops, Operation{
+			Type:       OpAddCheck,
+			Table:      table,
+			SchemaName: schemaName,
+			Check:      dc,
+		})
+	}
+
+	return ops
+}
+
+func diffEnums(desired, current []*Enum) []Operation {
+	var ops []Operation
+
+	desiredMap := make(map[string]*Enum)
+	for _, e := range desired {
+		key := e.SchemaName + "." + e.Name
+		desiredMap[key] = e
+	}
+
+	currentMap := make(map[string]*Enum)
+	for _, e := range current {
+		key := e.SchemaName + "." + e.Name
+		currentMap[key] = e
+	}
+
+	// Added enums
+	for key, de := range desiredMap {
+		if _, exists := currentMap[key]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpCreateEnum,
+				SchemaName: de.SchemaName,
+				Enum:       de,
+			})
+		}
+	}
+
+	// Dropped enums
+	for key, ce := range currentMap {
+		if _, exists := desiredMap[key]; !exists {
+			ops = append(ops, Operation{
+				Type:       OpDropEnum,
+				SchemaName: ce.SchemaName,
+				Enum:       ce,
+			})
+		}
+	}
+
+	// Changed enums (values added/removed)
+	for key, de := range desiredMap {
+		ce, exists := currentMap[key]
+		if !exists {
+			continue
+		}
+		if stringsEqual(de.Values, ce.Values) {
+			continue
+		}
+		ops = append(ops, Operation{
+			Type:       OpAlterEnum,
+			SchemaName: de.SchemaName,
+			Enum:       de,
+			OldEnum:    ce,
+		})
+	}
+
+	return ops
+}

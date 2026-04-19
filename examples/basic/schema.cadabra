@@ -1,0 +1,96 @@
+table "users" {
+  schema = "public"
+  column "id" {
+    type        = serial
+    primary_key = true
+  }
+  column "email" {
+    type     = "varchar(255)"
+    not_null = true
+    unique   = true
+  }
+  column "name" {
+    type     = "varchar(100)"
+    not_null = true
+  }
+  column "created_at" {
+    type    = timestamp
+    default = "now()"
+  }
+  index "idx_users_email" {
+    columns = ["email"]
+    unique  = true
+  }
+}
+
+table "posts" {
+  schema = "public"
+  column "id" {
+    type        = serial
+    primary_key = true
+  }
+  column "user_id" {
+    type     = integer
+    not_null = true
+  }
+  column "title" {
+    type     = "varchar(255)"
+    not_null = true
+  }
+  column "body" {
+    type = text
+  }
+  column "published" {
+    type    = boolean
+    default = "false"
+  }
+  column "created_at" {
+    type    = timestamp
+    default = "now()"
+  }
+  index "idx_posts_user_id" {
+    columns = ["user_id"]
+  }
+  foreign_key "fk_posts_user" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "cascade"
+  }
+}
+
+table "comments" {
+  schema = "public"
+  column "id" {
+    type        = serial
+    primary_key = true
+  }
+  column "post_id" {
+    type     = integer
+    not_null = true
+  }
+  column "user_id" {
+    type     = integer
+    not_null = true
+  }
+  column "body" {
+    type     = text
+    not_null = true
+  }
+  column "created_at" {
+    type    = timestamp
+    default = "now()"
+  }
+  foreign_key "fk_comments_post" {
+    columns     = ["post_id"]
+    references  = "posts"
+    ref_columns = ["id"]
+    on_delete   = "cascade"
+  }
+  foreign_key "fk_comments_user" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "cascade"
+  }
+}

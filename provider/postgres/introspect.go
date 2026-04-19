@@ -1,0 +1,316 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+// Introspect reads the current database schema.
+func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, error) {
+	ctx := context.Background()
+	result := &schema.Schema{
+		Database: schema.DatabaseConfig{Type: "postgres"},
+	}
+
+	for _, schemaName := range schemaNames {
+		tables, err := p.introspectTables(ctx, schemaName)
+		if err != nil {
+			return nil, fmt.Errorf("introspect tables in %q: %w", schemaName, err)
+		}
+		result.Tables = append(result.Tables, tables...)
+	}
+
+	return result, nil
+}
+
+func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName string) ([]*schema.Table, error) {
+	rows, err := p.conn.Query(ctx,
+		`SELECT table_name FROM information_schema.tables
+		 WHERE table_schema = $1 AND table_type = 'BASE TABLE'
+		 ORDER BY table_name`, schemaName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tables []*schema.Table
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		tables = append(tables, &schema.Table{
+			Name:       name,
+			SchemaName: schemaName,
+		})
+	}
+
+	// Fill in columns, indexes, FKs, PKs for each table
+	for _, table := range tables {
+		if err := p.introspectColumns(ctx, table); err != nil {
+			return nil, fmt.Errorf("columns for %s.%s: %w", schemaName, table.Name, err)
+		}
+		if err := p.introspectPrimaryKey(ctx, table); err != nil {
+			return nil, fmt.Errorf("primary key for %s.%s: %w", schemaName, table.Name, err)
+		}
+		if err := p.introspectIndexes(ctx, table); err != nil {
+			return nil, fmt.Errorf("indexes for %s.%s: %w", schemaName, table.Name, err)
+		}
+		if err := p.introspectForeignKeys(ctx, table); err != nil {
+			return nil, fmt.Errorf("foreign keys for %s.%s: %w", schemaName, table.Name, err)
+		}
+	}
+
+	return tables, nil
+}
+
+func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.Table) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT column_name, data_type, character_maximum_length,
+		        numeric_precision, numeric_scale, is_nullable,
+		        column_default, udt_name
+		 FROM information_schema.columns
+		 WHERE table_schema = $1 AND table_name = $2
+		 ORDER BY ordinal_position`, table.SchemaName, table.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			colName    string
+			dataType   string
+			charMaxLen *int64
+			numPrec    *int64
+			numScale   *int64
+			isNullable string
+			colDefault *string
+			udtName    string
+		)
+
+		if err := rows.Scan(&colName, &dataType, &charMaxLen, &numPrec, &numScale,
+			&isNullable, &colDefault, &udtName); err != nil {
+			return err
+		}
+
+		col := &schema.Column{
+			Name:    colName,
+			NotNull: isNullable == "NO",
+		}
+
+		// Detect serial types via default expression
+		if colDefault != nil && IsSerialType(*colDefault) {
+			if dataType == "integer" {
+				col.Type = schema.ColumnType{Generic: "serial"}
+			} else if dataType == "bigint" {
+				col.Type = schema.ColumnType{Generic: "bigserial"}
+			} else {
+				col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale, udtName)
+			}
+			col.Default = nil // serial columns don't need an explicit default
+		} else {
+			col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale, udtName)
+			col.Default = colDefault
+		}
+
+		table.Columns = append(table.Columns, col)
+	}
+
+	return rows.Err()
+}
+
+func (p *PostgresProvider) introspectPrimaryKey(ctx context.Context, table *schema.Table) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT kcu.column_name
+		 FROM information_schema.table_constraints tc
+		 JOIN information_schema.key_column_usage kcu
+		   ON tc.constraint_name = kcu.constraint_name
+		   AND tc.table_schema = kcu.table_schema
+		 WHERE tc.constraint_type = 'PRIMARY KEY'
+		   AND tc.table_schema = $1 AND tc.table_name = $2
+		 ORDER BY kcu.ordinal_position`, table.SchemaName, table.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var colName string
+		if err := rows.Scan(&colName); err != nil {
+			return err
+		}
+		table.PrimaryKey = append(table.PrimaryKey, colName)
+
+		// Mark the column as primary key
+		for _, col := range table.Columns {
+			if col.Name == colName {
+				col.PrimaryKey = true
+			}
+		}
+	}
+
+	return rows.Err()
+}
+
+func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.Table) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT indexname, indexdef
+		 FROM pg_indexes
+		 WHERE schemaname = $1 AND tablename = $2`, table.SchemaName, table.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var indexName, indexDef string
+		if err := rows.Scan(&indexName, &indexDef); err != nil {
+			return err
+		}
+
+		// Skip primary key indexes
+		isPK := false
+		for _, pkCol := range table.PrimaryKey {
+			if strings.Contains(indexName, "pkey") || strings.Contains(indexName, pkCol+"_pkey") {
+				isPK = true
+				break
+			}
+		}
+		if isPK {
+			continue
+		}
+
+		idx := parseIndexDef(indexName, indexDef)
+		if idx != nil {
+			table.Indexes = append(table.Indexes, idx)
+		}
+	}
+
+	return rows.Err()
+}
+
+// parseIndexDef parses a CREATE INDEX statement to extract columns and uniqueness.
+func parseIndexDef(name, def string) *schema.Index {
+	idx := &schema.Index{Name: name}
+
+	idx.Unique = strings.Contains(strings.ToUpper(def), "UNIQUE")
+
+	// Extract columns from between parentheses
+	start := strings.LastIndex(def, "(")
+	end := strings.LastIndex(def, ")")
+	if start == -1 || end == -1 || start >= end {
+		return nil
+	}
+
+	colStr := def[start+1 : end]
+	parts := strings.Split(colStr, ",")
+	for _, part := range parts {
+		col := strings.TrimSpace(part)
+		col = strings.Trim(col, "\"") // remove quoting
+		if col != "" {
+			idx.Columns = append(idx.Columns, col)
+		}
+	}
+
+	return idx
+}
+
+func (p *PostgresProvider) introspectForeignKeys(ctx context.Context, table *schema.Table) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT
+		   tc.constraint_name,
+		   kcu.column_name,
+		   ccu.table_name AS ref_table,
+		   ccu.column_name AS ref_column,
+		   rc.delete_rule,
+		   rc.update_rule
+		 FROM information_schema.table_constraints tc
+		 JOIN information_schema.key_column_usage kcu
+		   ON tc.constraint_name = kcu.constraint_name
+		   AND tc.table_schema = kcu.table_schema
+		 JOIN information_schema.constraint_column_usage ccu
+		   ON ccu.constraint_name = tc.constraint_name
+		   AND ccu.table_schema = tc.table_schema
+		 JOIN information_schema.referential_constraints rc
+		   ON rc.constraint_name = tc.constraint_name
+		   AND rc.constraint_schema = tc.table_schema
+		 WHERE tc.constraint_type = 'FOREIGN KEY'
+		   AND tc.table_schema = $1 AND tc.table_name = $2
+		 ORDER BY tc.constraint_name, kcu.ordinal_position`,
+		table.SchemaName, table.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	fkMap := make(map[string]*schema.ForeignKey)
+	var fkOrder []string
+
+	for rows.Next() {
+		var name, colName, refTable, refColumn, deleteRule, updateRule string
+		if err := rows.Scan(&name, &colName, &refTable, &refColumn, &deleteRule, &updateRule); err != nil {
+			return err
+		}
+
+		fk, exists := fkMap[name]
+		if !exists {
+			fk = &schema.ForeignKey{
+				Name:       name,
+				References: refTable,
+				OnDelete:   normalizeAction(deleteRule),
+				OnUpdate:   normalizeAction(updateRule),
+			}
+			fkMap[name] = fk
+			fkOrder = append(fkOrder, name)
+		}
+
+		// Avoid duplicate columns (can happen with multi-column FKs and the join)
+		if !containsStr(fk.Columns, colName) {
+			fk.Columns = append(fk.Columns, colName)
+		}
+		if !containsStr(fk.RefColumns, refColumn) {
+			fk.RefColumns = append(fk.RefColumns, refColumn)
+		}
+	}
+
+	for _, name := range fkOrder {
+		table.ForeignKeys = append(table.ForeignKeys, fkMap[name])
+	}
+
+	return rows.Err()
+}
+
+func normalizeAction(action string) string {
+	switch strings.ToUpper(action) {
+	case "CASCADE":
+		return "cascade"
+	case "SET NULL":
+		return "set null"
+	case "SET DEFAULT":
+		return "set default"
+	case "RESTRICT":
+		return "restrict"
+	case "NO ACTION":
+		return ""
+	default:
+		return ""
+	}
+}
+
+func containsStr(slice []string, s string) bool {
+	for _, v := range slice {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Ensure PostgresProvider uses pgx. This is a compile-time check.
+var _ interface{ Query(context.Context, string, ...any) (pgx.Rows, error) } = (*pgx.Conn)(nil)

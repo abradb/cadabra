@@ -1,0 +1,204 @@
+package planner
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/provider"
+	// Import providers to trigger init() registration
+	_ "github.com/abradb/cadabra/provider/mysql"
+	_ "github.com/abradb/cadabra/provider/postgres"
+	"github.com/abradb/cadabra/schema"
+	"github.com/abradb/cadabra/state"
+)
+
+// Planner orchestrates the plan/apply workflow.
+type Planner struct {
+	SchemaDir string
+	StateFile string // if set, use file-based state instead of live introspection
+	SQLOnly   bool   // generate SQL without connecting to a database
+}
+
+// Plan represents the result of comparing desired vs current state.
+type Plan struct {
+	Operations []schema.Operation `json:"operations"`
+	SQL        []string           `json:"sql"`
+	Summary    PlanSummary        `json:"summary"`
+	Desired    *schema.Schema     `json:"-"`
+	Current    *schema.Schema     `json:"-"`
+}
+
+// PlanSummary counts the operations by category.
+type PlanSummary struct {
+	TablesToCreate  int `json:"tables_to_create"`
+	TablesToModify  int `json:"tables_to_modify"`
+	TablesToDestroy int `json:"tables_to_destroy"`
+}
+
+// GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
+func (p *Planner) GeneratePlan() (*Plan, error) {
+	// 1. Parse declared schema
+	desired, err := lang.ParseDir(p.SchemaDir)
+	if err != nil {
+		return nil, fmt.Errorf("parsing schema files: %w", err)
+	}
+
+	// 2. Get current state
+	var current *schema.Schema
+
+	if p.SQLOnly {
+		// SQL-only mode: assume empty database
+		current = &schema.Schema{}
+	} else if p.StateFile != "" {
+		// File-based state
+		fs := &state.FileState{Path: p.StateFile}
+		current, err = fs.ReadState()
+		if err != nil {
+			return nil, fmt.Errorf("reading state file: %w", err)
+		}
+	} else {
+		// Live introspection
+		prov, err := provider.Get(desired.Database.Type)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := prov.Connect(desired.Database.Config); err != nil {
+			// If connection fails, try to fall back to state file
+			defaultStateFile := filepath.Join(p.SchemaDir, ".dbstate", "state.json")
+			if _, statErr := os.Stat(defaultStateFile); statErr == nil {
+				fmt.Println("Warning: could not connect to database, falling back to state file")
+				fs := &state.FileState{Path: defaultStateFile}
+				current, err = fs.ReadState()
+				if err != nil {
+					return nil, fmt.Errorf("reading fallback state file: %w", err)
+				}
+			} else {
+				return nil, fmt.Errorf("connecting to database: %w", err)
+			}
+		} else {
+			defer prov.Close()
+
+			// Determine which schemas to introspect
+			schemaNames := collectSchemaNames(desired)
+			ls := &state.LiveState{Provider: prov, Schemas: schemaNames}
+			current, err = ls.ReadState()
+			if err != nil {
+				return nil, fmt.Errorf("introspecting database: %w", err)
+			}
+		}
+	}
+
+	// 3. Diff
+	ops := schema.Diff(desired, current)
+
+	// 4. Generate SQL
+	var sqlStmts []string
+	if len(ops) > 0 {
+		prov, err := provider.Get(desired.Database.Type)
+		if err != nil {
+			return nil, err
+		}
+		sqlStmts, err = prov.GenerateSQL(ops)
+		if err != nil {
+			return nil, fmt.Errorf("generating SQL: %w", err)
+		}
+	}
+
+	// 5. Build summary
+	summary := buildSummary(ops)
+
+	return &Plan{
+		Operations: ops,
+		SQL:        sqlStmts,
+		Summary:    summary,
+		Desired:    desired,
+		Current:    current,
+	}, nil
+}
+
+// ApplyPlan executes the plan against the database.
+func (p *Planner) ApplyPlan(plan *Plan) error {
+	if len(plan.SQL) == 0 {
+		return nil
+	}
+
+	prov, err := provider.Get(plan.Desired.Database.Type)
+	if err != nil {
+		return err
+	}
+
+	if err := prov.Connect(plan.Desired.Database.Config); err != nil {
+		return fmt.Errorf("connecting to database: %w", err)
+	}
+	defer prov.Close()
+
+	if err := prov.Execute(plan.SQL); err != nil {
+		return err
+	}
+
+	// Update state file if configured
+	if p.StateFile != "" {
+		fs := &state.FileState{Path: p.StateFile}
+		if err := fs.WriteState(plan.Desired); err != nil {
+			return fmt.Errorf("updating state file: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// SavePlan writes the plan to a JSON file.
+func SavePlan(plan *Plan, path string) error {
+	data, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
+}
+
+func collectSchemaNames(s *schema.Schema) []string {
+	seen := make(map[string]bool)
+	for _, t := range s.Tables {
+		if t.SchemaName != "" {
+			seen[t.SchemaName] = true
+		}
+	}
+
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+
+	if len(names) == 0 {
+		return []string{"public"}
+	}
+	return names
+}
+
+func buildSummary(ops []schema.Operation) PlanSummary {
+	var s PlanSummary
+	modifiedTables := make(map[string]bool)
+
+	for _, op := range ops {
+		switch op.Type {
+		case schema.OpCreateTable:
+			s.TablesToCreate++
+		case schema.OpDropTable:
+			s.TablesToDestroy++
+		case schema.OpAddColumn, schema.OpDropColumn, schema.OpAlterColumn,
+			schema.OpAddIndex, schema.OpDropIndex,
+			schema.OpAddForeignKey, schema.OpDropForeignKey:
+			key := op.SchemaName + "." + op.Table
+			if !modifiedTables[key] {
+				modifiedTables[key] = true
+				s.TablesToModify++
+			}
+		}
+	}
+
+	return s
+}
