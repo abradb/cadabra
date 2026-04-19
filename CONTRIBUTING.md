@@ -1,0 +1,101 @@
+# Contributing to Cadabra
+
+Thanks for your interest in contributing to cadabra.
+
+## Getting Started
+
+```bash
+git clone https://github.com/abradb/cadabra.git
+cd cadabra
+go mod tidy
+go build -o cadabra .
+go test ./...
+```
+
+## Commit Messages
+
+We use [Conventional Commits](https://www.conventionalcommits.org/) to auto-generate changelogs and version bumps.
+
+| Prefix   | Meaning         | Version bump           |
+| -------- | --------------- | ---------------------- |
+| `feat!:` | Breaking change | Major (0.1.0 to 1.0.0) |
+| `feat:`  | New feature     | Minor (0.1.0 to 0.2.0) |
+| `fix:`   | Bug fix         | Patch (0.1.0 to 0.1.1) |
+| `chore:` | Maintenance     | None                   |
+| `test:`  | Tests           | None                   |
+
+## Pull Requests
+
+1. Fork the repo
+2. Create a branch: `feat/your-feature` or `fix/your-fix`
+3. Make your changes
+4. Run tests: `go test ./...`
+5. Run lint: `go vet ./...`
+6. Commit with a conventional commit message
+7. Open a PR against `main`
+
+Keep PRs focused. One feature or fix per PR.
+
+## Project Structure
+
+```
+cmd/          CLI commands (cobra)
+lang/         HCL parser, type system, writer, SQL converter
+schema/       Data model, diff engine, operations
+provider/     Database provider interface and implementations
+state/        State backends (live introspection, JSON file)
+planner/      Plan orchestration and terminal formatter
+examples/     Example .cadabra files
+```
+
+## Adding a New Database Provider
+
+1. Create `provider/yourdb/` with these files:
+   - `provider.go` to implement the `Provider` interface and register via `init()`
+   - `types.go` for generic to provider type mappings
+   - `introspect.go` to query `information_schema` or equivalent
+   - `sqlgen.go` to generate DDL for each operation type
+2. Add tests in `provider/yourdb/sqlgen_test.go`
+3. Import the provider in `planner/planner.go` and `cmd/inspect.go`
+
+## Adding a New Schema Object
+
+1. Add the struct to `schema/model.go`
+2. Add operation types to `schema/operations.go`
+3. Add diff logic to `schema/diff.go`
+4. Add HCL block parsing to `lang/parser.go`
+5. Add HCL output to `lang/writer.go`
+6. Add SQL generation to both `provider/postgres/sqlgen.go` and `provider/mysql/sqlgen.go`
+7. Add plan formatting to `planner/formatter.go`
+8. Add tests
+
+## Tests
+
+Run all tests:
+
+```bash
+go test ./...
+```
+
+Run a specific package:
+
+```bash
+go test ./schema -v
+```
+
+Run a specific test:
+
+```bash
+go test ./schema -run TestDiff_AddColumn -v
+```
+
+## Code Style
+
+- Run `go fmt` on your code
+- `go vet` must pass
+- Avoid unnecessary abstractions. Keep it simple.
+- Test the diff engine thoroughly. It is the core of cadabra.
+
+## License
+
+By contributing, you agree that your contributions will be licensed under the MIT License.
