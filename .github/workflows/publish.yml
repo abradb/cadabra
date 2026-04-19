@@ -1,0 +1,104 @@
+name: Publish
+
+on:
+  release:
+    types:
+      - published
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+  npm-publish:
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Get version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+      - name: Setup npm package
+        run: |
+          mkdir -p npm-package/bin
+          cat > npm-package/package.json << EOF
+          {
+            "name": "cadabra",
+            "version": "${{ steps.version.outputs.VERSION }}",
+            "description": "Declarative database schema management.",
+            "bin": { "cadabra": "bin/cadabra" },
+            "scripts": { "postinstall": "node install.js" },
+            "repository": { "type": "git", "url": "https://github.com/abradb/cadabra" },
+            "license": "MIT",
+            "keywords": ["database", "schema", "migration", "postgresql", "mysql", "declarative", "hcl"]
+          }
+          EOF
+      - name: Create install script
+        run: |
+          cat > npm-package/install.js << 'INSTALLJS'
+          const os = require('os');
+          const fs = require('fs');
+          const path = require('path');
+          const https = require('https');
+          const { execSync } = require('child_process');
+
+          const VERSION = require('./package.json').version;
+          const REPO = 'abradb/cadabra';
+          const PLATFORM_MAP = { 'darwin': 'darwin', 'linux': 'linux', 'win32': 'windows' };
+          const ARCH_MAP = { 'x64': 'amd64', 'arm64': 'arm64' };
+          const platform = PLATFORM_MAP[os.platform()];
+          const arch = ARCH_MAP[os.arch()];
+
+          if (!platform || !arch) { console.error(`Unsupported platform: ${os.platform()} ${os.arch()}`); process.exit(1); }
+
+          const ext = platform === 'windows' ? '.exe' : '';
+          const url = `https://github.com/${REPO}/releases/download/v${VERSION}/cadabra_${VERSION}_${platform}_${arch}.tar.gz`;
+          const binDir = path.join(__dirname, 'bin');
+
+          if (!fs.existsSync(binDir)) fs.mkdirSync(binDir, { recursive: true });
+          console.log(`Downloading cadabra v${VERSION} for ${platform}/${arch}...`);
+
+          const tmpFile = path.join(binDir, 'cadabra.tar.gz');
+          const file = fs.createWriteStream(tmpFile);
+
+          function download(downloadUrl) {
+            https.get(downloadUrl, (response) => {
+              if (response.statusCode === 302 || response.statusCode === 301) { download(response.headers.location); return; }
+              response.pipe(file);
+              file.on('finish', () => {
+                file.close();
+                execSync(`tar -xzf "${tmpFile}" -C "${binDir}"`, { stdio: 'inherit' });
+                fs.unlinkSync(tmpFile);
+                if (platform !== 'windows') fs.chmodSync(path.join(binDir, `cadabra${ext}`), 0o755);
+                console.log('cadabra installed successfully.');
+              });
+            }).on('error', (err) => { console.error(`Download failed: ${err.message}`); process.exit(1); });
+          }
+
+          download(url);
+          INSTALLJS
+      - name: Publish to npm
+        run: cd npm-package && npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
