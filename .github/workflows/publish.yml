@@ -44,7 +44,7 @@ jobs:
           mkdir -p npm-package/bin
           cat > npm-package/package.json << EOF
           {
-            "name": "cadabra",
+            "name": "@abradb/cadabra",
             "version": "${{ steps.version.outputs.VERSION }}",
             "description": "Declarative database schema management.",
             "bin": { "cadabra": "bin/cadabra" },

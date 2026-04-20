@@ -45,7 +45,7 @@ brew install cadabra
 ### npm
 
 ```bash
-npm install -g cadabra
+npm install -g @abradb/cadabra
 ```
 
 ## Quick Start
