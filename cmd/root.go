@@ -26,6 +26,11 @@ database state.
 Similar to Terraform, but for database schemas.`,
 }
 
+func SetVersion(v string) {
+	rootCmd.Version = v
+	rootCmd.SetVersionTemplate("{{.Version}}\n")
+}
+
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
