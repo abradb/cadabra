@@ -4,13 +4,22 @@ on:
   release:
     types:
       - published
+  # Re-publish an existing release to npm, e.g. after an npm-only failure.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish to npm (e.g. v0.1.3)'
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   goreleaser:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,16 +38,29 @@ jobs:
 
   npm-publish:
     needs: goreleaser
+    # Runs after a successful GoReleaser on release, or on its own for workflow_dispatch.
+    if: ${{ !cancelled() && (needs.goreleaser.result == 'success' || needs.goreleaser.result == 'skipped') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC); no npm token is stored
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+      - name: Use an npm with trusted publishing support (>= 11.5.1)
+        run: npm install -g npm@11 && npm --version
       - name: Get version from tag
         id: version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # install.js downloads the release binaries, so the release must exist.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          echo "VERSION=${TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Setup npm package
         run: |
           mkdir -p npm-package/bin
@@ -49,7 +71,7 @@ jobs:
             "description": "Declarative database schema management.",
             "bin": { "cadabra": "bin/cadabra" },
             "scripts": { "postinstall": "node install.js" },
-            "repository": { "type": "git", "url": "https://github.com/abradb/cadabra" },
+            "repository": { "type": "git", "url": "git+https://github.com/abradb/cadabra.git" },
             "license": "MIT",
             "keywords": ["database", "schema", "migration", "postgresql", "mysql", "declarative", "hcl"]
           }
@@ -99,6 +121,6 @@ jobs:
           download(url);
           INSTALLJS
       - name: Publish to npm
+        # Authenticates with GitHub's OIDC token via npm trusted publishing, which also
+        # attaches provenance. Configured on npmjs.com for abradb/cadabra publish.yml.
         run: cd npm-package && npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
