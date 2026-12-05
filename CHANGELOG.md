@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.4](https://github.com/abradb/cadabra/compare/v0.1.3...v0.1.4) (2026-12-05)
+
+
+### Bug Fixes
+
+* **npm:** download the binary on first run if install scripts were skipped ([f1d1840](https://github.com/abradb/cadabra/commit/f1d1840f7333df9240a8c638c3f37276dc6f7313))
+* **npm:** install a working cadabra command ([d008faf](https://github.com/abradb/cadabra/commit/d008faff547244ef06dadd2f1897fb458c691cb2))
+
 ## [0.1.3](https://github.com/abradb/cadabra/compare/v0.1.2...v0.1.3) (2026-12-05)
 
 
