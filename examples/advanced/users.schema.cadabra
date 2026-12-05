@@ -5,8 +5,9 @@ enum "user_status" {
 table "users" {
   schema = "public"
   column "id" {
-    type      = bigint
-    generated = "always"
+    type        = bigint
+    generated   = "always"
+    primary_key = true
   }
   column "email" {
     type     = "varchar(255)"
