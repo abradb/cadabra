@@ -59,15 +59,17 @@ jobs:
         if: always()
         run: docker compose down
 
-  # The npm package downloads the release binary on install, so test it against the
-  # latest release on each OS (including the .zip used on Windows).
+  # The npm package downloads the release binary, so test it against the latest release
+  # on each OS (including the .zip used on Windows). With install scripts skipped, the
+  # launcher must download the binary on first use instead.
   npm-package:
-    name: npm package (${{ matrix.os }})
+    name: npm package (${{ matrix.os }}, ${{ matrix.scripts }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        scripts: [install-scripts, ignore-scripts]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,13 +80,18 @@ jobs:
         working-directory: npm
         env:
           GH_TOKEN: ${{ github.token }}
+          IGNORE_SCRIPTS: ${{ matrix.scripts == 'ignore-scripts' }}
         run: |
           tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           version="${tag#v}"
           npm version "$version" --no-git-tag-version
           npm pack
           prefix="$RUNNER_TEMP/npm-global"
-          npm install -g --prefix "$prefix" "./abradb-cadabra-$version.tgz"
+          npm install -g --prefix "$prefix" --ignore-scripts="$IGNORE_SCRIPTS" "./abradb-cadabra-$version.tgz"
           # npm puts global commands in <prefix>/bin, or in <prefix> itself on Windows.
           export PATH="$prefix/bin:$prefix:$PATH"
           cadabra --version | tr -d '\r' | grep -Fx "$version"
+      - name: Show the installed files on failure
+        if: failure()
+        shell: bash
+        run: find "$RUNNER_TEMP/npm-global" -not -path '*/.bin/*' | head -100

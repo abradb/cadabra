@@ -2,7 +2,9 @@
 
 // Downloads the cadabra binary for this platform from the GitHub release matching this
 // package's version, verifies it against the release's checksums.txt, and unpacks it
-// into native/. bin/cadabra.js runs it from there.
+// into native/. bin/cadabra.js runs it from there. Runs as postinstall, or from
+// bin/cadabra.js on first use if npm skipped install scripts. Progress goes to stderr so
+// it never mixes with the output of the command being run.
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -55,7 +57,7 @@ async function main() {
   const archive = `cadabra_${version}_${platform}_${arch}${platform === 'windows' ? '.zip' : '.tar.gz'}`;
   const baseURL = `https://github.com/${REPO}/releases/download/v${version}`;
 
-  console.log(`Downloading cadabra v${version} for ${platform}/${arch}...`);
+  console.error(`Downloading cadabra v${version} for ${platform}/${arch}...`);
   const [data, checksums] = await Promise.all([
     download(`${baseURL}/${archive}`),
     download(`${baseURL}/checksums.txt`),
@@ -96,7 +98,7 @@ async function main() {
   if (platform !== 'windows') {
     fs.chmodSync(exe, 0o755);
   }
-  console.log(`cadabra v${version} installed.`);
+  console.error(`cadabra v${version} installed.`);
 }
 
 main().catch((err) => fail(err.message));
