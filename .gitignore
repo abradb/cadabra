@@ -23,3 +23,9 @@ Thumbs.db
 
 # Environment
 .env*
+
+# npm package (built in CI)
+npm/native/
+npm/*.tgz
+npm/README.md
+npm/LICENSE

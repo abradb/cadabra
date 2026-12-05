@@ -61,66 +61,22 @@ jobs:
           # install.js downloads the release binaries, so the release must exist.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
           echo "VERSION=${TAG#v}" >> "$GITHUB_OUTPUT"
-      - name: Setup npm package
+      - name: Set package version
+        working-directory: npm
         run: |
-          mkdir -p npm-package/bin
-          cat > npm-package/package.json << EOF
-          {
-            "name": "@abradb/cadabra",
-            "version": "${{ steps.version.outputs.VERSION }}",
-            "description": "Declarative database schema management.",
-            "bin": { "cadabra": "bin/cadabra" },
-            "scripts": { "postinstall": "node install.js" },
-            "repository": { "type": "git", "url": "git+https://github.com/abradb/cadabra.git" },
-            "license": "MIT",
-            "keywords": ["database", "schema", "migration", "postgresql", "mysql", "declarative", "hcl"]
-          }
-          EOF
-      - name: Create install script
+          npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version
+          cp ../README.md ../LICENSE .
+      - name: Check the package installs and runs
+        working-directory: npm
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          cat > npm-package/install.js << 'INSTALLJS'
-          const os = require('os');
-          const fs = require('fs');
-          const path = require('path');
-          const https = require('https');
-          const { execSync } = require('child_process');
-
-          const VERSION = require('./package.json').version;
-          const REPO = 'abradb/cadabra';
-          const PLATFORM_MAP = { 'darwin': 'darwin', 'linux': 'linux', 'win32': 'windows' };
-          const ARCH_MAP = { 'x64': 'amd64', 'arm64': 'arm64' };
-          const platform = PLATFORM_MAP[os.platform()];
-          const arch = ARCH_MAP[os.arch()];
-
-          if (!platform || !arch) { console.error(`Unsupported platform: ${os.platform()} ${os.arch()}`); process.exit(1); }
-
-          const ext = platform === 'windows' ? '.exe' : '';
-          const url = `https://github.com/${REPO}/releases/download/v${VERSION}/cadabra_${VERSION}_${platform}_${arch}.tar.gz`;
-          const binDir = path.join(__dirname, 'bin');
-
-          if (!fs.existsSync(binDir)) fs.mkdirSync(binDir, { recursive: true });
-          console.log(`Downloading cadabra v${VERSION} for ${platform}/${arch}...`);
-
-          const tmpFile = path.join(binDir, 'cadabra.tar.gz');
-          const file = fs.createWriteStream(tmpFile);
-
-          function download(downloadUrl) {
-            https.get(downloadUrl, (response) => {
-              if (response.statusCode === 302 || response.statusCode === 301) { download(response.headers.location); return; }
-              response.pipe(file);
-              file.on('finish', () => {
-                file.close();
-                execSync(`tar -xzf "${tmpFile}" -C "${binDir}"`, { stdio: 'inherit' });
-                fs.unlinkSync(tmpFile);
-                if (platform !== 'windows') fs.chmodSync(path.join(binDir, `cadabra${ext}`), 0o755);
-                console.log('cadabra installed successfully.');
-              });
-            }).on('error', (err) => { console.error(`Download failed: ${err.message}`); process.exit(1); });
-          }
-
-          download(url);
-          INSTALLJS
+          npm pack
+          prefix="$RUNNER_TEMP/npm-global"
+          npm install -g --prefix "$prefix" "./abradb-cadabra-$VERSION.tgz"
+          "$prefix/bin/cadabra" --version | grep -Fx "$VERSION"
       - name: Publish to npm
+        working-directory: npm
         # Authenticates with GitHub's OIDC token via npm trusted publishing, which also
         # attaches provenance. Configured on npmjs.com for abradb/cadabra publish.yml.
-        run: cd npm-package && npm publish --access public
+        run: npm publish --access public

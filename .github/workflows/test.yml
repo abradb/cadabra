@@ -58,3 +58,33 @@ jobs:
       - name: Stop test databases
         if: always()
         run: docker compose down
+
+  # The npm package downloads the release binary on install, so test it against the
+  # latest release on each OS (including the .zip used on Windows).
+  npm-package:
+    name: npm package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the package globally and run it
+        shell: bash
+        working-directory: npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          version="${tag#v}"
+          npm version "$version" --no-git-tag-version
+          npm pack
+          prefix="$RUNNER_TEMP/npm-global"
+          npm install -g --prefix "$prefix" "./abradb-cadabra-$version.tgz"
+          # npm puts global commands in <prefix>/bin, or in <prefix> itself on Windows.
+          export PATH="$prefix/bin:$prefix:$PATH"
+          cadabra --version | tr -d '\r' | grep -Fx "$version"

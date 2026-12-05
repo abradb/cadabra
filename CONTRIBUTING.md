@@ -51,6 +51,7 @@ state/        State backends (live introspection, JSON file)
 planner/      Plan orchestration and terminal formatter
 examples/     Example .cadabra files
 integration/  Integration tests against real databases (build tag `integration`)
+npm/          npm package: a launcher plus an installer that downloads the release binary
 docker-compose.yml  Test databases for the integration tests
 ```
 

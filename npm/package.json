@@ -1,0 +1,34 @@
+{
+  "name": "@abradb/cadabra",
+  "version": "0.0.0",
+  "description": "Declarative database schema management.",
+  "bin": {
+    "cadabra": "bin/cadabra.js"
+  },
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "files": [
+    "bin/cadabra.js",
+    "install.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abradb/cadabra.git"
+  },
+  "homepage": "https://github.com/abradb/cadabra",
+  "bugs": "https://github.com/abradb/cadabra/issues",
+  "license": "MIT",
+  "keywords": [
+    "database",
+    "schema",
+    "migration",
+    "postgresql",
+    "mysql",
+    "declarative",
+    "hcl"
+  ]
+}
