@@ -1,13 +1,22 @@
 BINARY_NAME=cadabra
 GO=go
 
-.PHONY: build test lint fmt clean
+.PHONY: build test test-integration db-up db-down lint fmt clean
 
 build:
 	$(GO) build -o $(BINARY_NAME) .
 
 test:
 	$(GO) test ./... -v
+
+test-integration:
+	$(GO) test -tags integration ./integration/... -v -count=1
+
+db-up:
+	docker compose up -d --wait
+
+db-down:
+	docker compose down
 
 lint:
 	$(GO) vet ./...

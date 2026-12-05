@@ -12,6 +12,18 @@ go build -o cadabra .
 go test ./...
 ```
 
+### Integration tests
+
+Integration tests run `plan` → `apply` → `plan` and `inspect` round-trips against real PostgreSQL and MySQL. They need Docker and are behind the `integration` build tag, so `go test ./...` skips them.
+
+```bash
+make db-up              # docker compose up -d --wait (Postgres 19 on :5432, MySQL 26 on :3306)
+make test-integration   # go test -tags integration ./integration/...
+make db-down
+```
+
+Each test creates and drops its own database. To use other servers, set `CADABRA_TEST_POSTGRES_URL` and `CADABRA_TEST_MYSQL_URL` to admin connection URLs. CI runs the same compose file.
+
 ## Commit Messages
 
 We use [Conventional Commits](https://www.conventionalcommits.org/) to auto-generate changelogs and version bumps.
@@ -29,7 +41,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/) to auto-gene
 1. Fork the repo
 2. Create a branch: `feat/your-feature` or `fix/your-fix`
 3. Make your changes
-4. Run tests: `go test ./...`
+4. Run tests: `go test ./...` (and `make db-up test-integration` if you touched a provider, the planner or the diff engine)
 5. Run lint: `go vet ./...`
 6. Commit with a conventional commit message
 7. Open a PR against `main`
