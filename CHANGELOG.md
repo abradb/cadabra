@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3](https://github.com/abradb/cadabra/compare/v0.1.2...v0.1.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **examples:** give the advanced users table a primary key ([56b4959](https://github.com/abradb/cadabra/commit/56b4959daf0cb7a69726447e319bef284597ef0f))
+* make plan converge after apply on PostgreSQL and MySQL ([afa2b7b](https://github.com/abradb/cadabra/commit/afa2b7b9a66b67640c3ead3cbc5744167b7b3247))
+
 ## [0.1.2](https://github.com/abradb/cadabra/compare/v0.1.1...v0.1.2) (2026-04-20)
 
 
