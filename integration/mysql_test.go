@@ -176,7 +176,7 @@ var mysqlSeedSQL = []string{
 // newMySQLDB creates an empty database for one test and drops it afterwards.
 func newMySQLDB(t *testing.T) map[string]string {
 	t.Helper()
-	admin := adminConfig(t, "CADABRA_TEST_MYSQL_URL", mysqlDefaultURL)
+	admin := adminConfig(t, "CADABRA_TEST_MYSQL_URL", "CADABRA_TEST_MYSQL_PORT", mysqlDefaultURL)
 	name := uniqueDBName()
 
 	db := mysqlOpen(t, withName(admin, ""))

@@ -26,16 +26,21 @@ import (
 
 const composeHint = "is the test database running? Start it with `docker compose up -d --wait`"
 
-// adminConfig turns an admin URL into a provider config map.
-func adminConfig(t *testing.T, envVar, fallback string) map[string]string {
+// adminConfig turns an admin URL into a provider config map. urlEnv overrides the
+// whole URL; portEnv overrides just the port of the fallback URL (matching the port
+// overrides in docker-compose.yml).
+func adminConfig(t *testing.T, urlEnv, portEnv, fallback string) map[string]string {
 	t.Helper()
-	raw := os.Getenv(envVar)
+	raw := os.Getenv(urlEnv)
 	if raw == "" {
 		raw = fallback
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		t.Fatalf("parsing %s: %v", envVar, err)
+		t.Fatalf("parsing %s: %v", urlEnv, err)
+	}
+	if port := os.Getenv(portEnv); port != "" && os.Getenv(urlEnv) == "" {
+		u.Host = u.Hostname() + ":" + port
 	}
 	cfg := map[string]string{
 		"host": u.Hostname(),

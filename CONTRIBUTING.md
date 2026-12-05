@@ -22,7 +22,15 @@ make test-integration   # go test -tags integration ./integration/...
 make db-down
 ```
 
-Each test creates and drops its own database. To use other servers, set `CADABRA_TEST_POSTGRES_URL` and `CADABRA_TEST_MYSQL_URL` to admin connection URLs. CI runs the same compose file.
+Each test creates and drops its own database. CI runs the same compose file.
+
+If ports 5432 or 3306 are already in use on your machine, pick others. The same variables are read by compose and by the tests:
+
+```bash
+CADABRA_TEST_POSTGRES_PORT=55432 CADABRA_TEST_MYSQL_PORT=53306 make db-up test-integration
+```
+
+To run against servers you already have, set `CADABRA_TEST_POSTGRES_URL` and `CADABRA_TEST_MYSQL_URL` to admin connection URLs (the user must be able to create databases).
 
 ## Commit Messages
 

@@ -4,6 +4,8 @@
 #   make test-integration
 #   docker compose down
 #
+# Host ports default to 5432 and 3306. If those are taken, set
+# CADABRA_TEST_POSTGRES_PORT / CADABRA_TEST_MYSQL_PORT for both compose and the tests.
 # Data lives in tmpfs, so every `up` starts from an empty database.
 
 services:
@@ -14,7 +16,7 @@ services:
       POSTGRES_PASSWORD: cadabra
       POSTGRES_DB: cadabra
     ports:
-      - "5432:5432"
+      - "${CADABRA_TEST_POSTGRES_PORT:-5432}:5432"
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
@@ -29,7 +31,7 @@ services:
       MYSQL_ROOT_PASSWORD: cadabra
       MYSQL_DATABASE: cadabra
     ports:
-      - "3306:3306"
+      - "${CADABRA_TEST_MYSQL_PORT:-3306}:3306"
     tmpfs:
       - /var/lib/mysql
     healthcheck:

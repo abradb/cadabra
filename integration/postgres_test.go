@@ -188,7 +188,7 @@ CREATE INDEX idx_orders_customer ON orders (customer_id);
 // newPostgresDB creates an empty database for one test and drops it afterwards.
 func newPostgresDB(t *testing.T) map[string]string {
 	t.Helper()
-	admin := adminConfig(t, "CADABRA_TEST_POSTGRES_URL", pgDefaultURL)
+	admin := adminConfig(t, "CADABRA_TEST_POSTGRES_URL", "CADABRA_TEST_POSTGRES_PORT", pgDefaultURL)
 	if admin["sslmode"] == "" {
 		admin["sslmode"] = "disable"
 	}
