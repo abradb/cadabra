@@ -4,13 +4,16 @@
 #   make test-integration
 #   docker compose down
 #
+# Images default to the latest releases. Test another version with POSTGRES_VERSION
+# and MYSQL_VERSION, e.g. `POSTGRES_VERSION=15 MYSQL_VERSION=8.4 docker compose up -d --wait`.
+#
 # Host ports default to 5432 and 3306. If those are taken, set
 # CADABRA_TEST_POSTGRES_PORT / CADABRA_TEST_MYSQL_PORT for both compose and the tests.
 # Data lives in tmpfs, so every `up` starts from an empty database.
 
 services:
   postgres:
-    image: postgres:19-alpine
+    image: postgres:${POSTGRES_VERSION:-19}-alpine
     environment:
       POSTGRES_USER: cadabra
       POSTGRES_PASSWORD: cadabra
@@ -26,7 +29,7 @@ services:
       retries: 30
 
   mysql:
-    image: mysql:26
+    image: mysql:${MYSQL_VERSION:-26}
     environment:
       MYSQL_ROOT_PASSWORD: cadabra
       MYSQL_DATABASE: cadabra

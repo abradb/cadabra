@@ -24,6 +24,12 @@ make db-down
 
 Each test creates and drops its own database. CI runs the same compose file.
 
+The databases default to the latest PostgreSQL and MySQL. CI also tests every supported version: PostgreSQL 15–19 and MySQL 8.4, 9.7 and 26. To reproduce a specific one, set `POSTGRES_VERSION` or `MYSQL_VERSION`:
+
+```bash
+POSTGRES_VERSION=15 MYSQL_VERSION=8.4 make db-up test-integration
+```
+
 If ports 5432 or 3306 are already in use on your machine, pick others. The same variables are read by compose and by the tests:
 
 ```bash

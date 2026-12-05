@@ -12,7 +12,7 @@ Atlas paywalls views, triggers, functions, linting, and visualization behind $9/
 ## Features
 
 - **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, and identity columns
-- **Multi-database** support for PostgreSQL and MySQL with a generic type system
+- **Multi-database** support for PostgreSQL (15+) and MySQL (8.4+) with a generic type system, tested in CI against every supported version
 - **Terraform-style workflow** where `plan` shows a colored diff and `apply` executes it
 - **Reverse engineering** with `cadabra inspect` to introspect an existing database into `.cadabra` files
 - **SQL conversion** with `cadabra convert` to turn SQL DDL into `.cadabra` format
