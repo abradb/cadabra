@@ -88,8 +88,12 @@ jobs:
           npm pack
           prefix="$RUNNER_TEMP/npm-global"
           npm install -g --prefix "$prefix" --ignore-scripts="$IGNORE_SCRIPTS" "./abradb-cadabra-$version.tgz"
-          # npm puts global commands in <prefix>/bin, or in <prefix> itself on Windows.
-          export PATH="$prefix/bin:$prefix:$PATH"
+          # npm puts global commands in <prefix>/bin, or in <prefix> itself on Windows. On
+          # Windows, convert to a POSIX path first: PATH entries are split on ':', so a
+          # path like D:\a\_temp would be read as two entries.
+          bindir="$prefix/bin"
+          if [ "$RUNNER_OS" = Windows ]; then bindir=$(cygpath -u "$prefix"); fi
+          export PATH="$bindir:$PATH"
           cadabra --version | tr -d '\r' | grep -Fx "$version"
       - name: Show the installed files on failure
         if: failure()
