@@ -18,7 +18,18 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 	}
 
 	for _, schemaName := range schemaNames {
-		tables, err := p.introspectTables(ctx, schemaName)
+		enums, err := p.introspectEnums(ctx, schemaName)
+		if err != nil {
+			return nil, fmt.Errorf("introspect enums in %q: %w", schemaName, err)
+		}
+		result.Enums = append(result.Enums, enums...)
+
+		enumNames := make(map[string]bool, len(enums))
+		for _, e := range enums {
+			enumNames[e.Name] = true
+		}
+
+		tables, err := p.introspectTables(ctx, schemaName, enumNames)
 		if err != nil {
 			return nil, fmt.Errorf("introspect tables in %q: %w", schemaName, err)
 		}
@@ -28,7 +39,36 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 	return result, nil
 }
 
-func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName string) ([]*schema.Table, error) {
+func (p *PostgresProvider) introspectEnums(ctx context.Context, schemaName string) ([]*schema.Enum, error) {
+	rows, err := p.conn.Query(ctx,
+		`SELECT t.typname, e.enumlabel
+		 FROM pg_type t
+		 JOIN pg_enum e ON e.enumtypid = t.oid
+		 JOIN pg_namespace n ON n.oid = t.typnamespace
+		 WHERE n.nspname = $1
+		 ORDER BY t.typname, e.enumsortorder`, schemaName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var enums []*schema.Enum
+	for rows.Next() {
+		var name, label string
+		if err := rows.Scan(&name, &label); err != nil {
+			return nil, err
+		}
+		if len(enums) == 0 || enums[len(enums)-1].Name != name {
+			enums = append(enums, &schema.Enum{Name: name, SchemaName: schemaName})
+		}
+		e := enums[len(enums)-1]
+		e.Values = append(e.Values, label)
+	}
+
+	return enums, rows.Err()
+}
+
+func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName string, enumNames map[string]bool) ([]*schema.Table, error) {
 	rows, err := p.conn.Query(ctx,
 		`SELECT table_name FROM information_schema.tables
 		 WHERE table_schema = $1 AND table_type = 'BASE TABLE'
@@ -50,30 +90,38 @@ func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName stri
 		})
 	}
 
-	// Fill in columns, indexes, FKs, PKs for each table
+	// Fill in columns, indexes, FKs, PKs and checks for each table
 	for _, table := range tables {
-		if err := p.introspectColumns(ctx, table); err != nil {
+		if err := p.introspectColumns(ctx, table, enumNames); err != nil {
 			return nil, fmt.Errorf("columns for %s.%s: %w", schemaName, table.Name, err)
 		}
 		if err := p.introspectPrimaryKey(ctx, table); err != nil {
 			return nil, fmt.Errorf("primary key for %s.%s: %w", schemaName, table.Name, err)
 		}
-		if err := p.introspectIndexes(ctx, table); err != nil {
+		uniqueConstraints, err := p.introspectUniqueColumns(ctx, table)
+		if err != nil {
+			return nil, fmt.Errorf("unique constraints for %s.%s: %w", schemaName, table.Name, err)
+		}
+		if err := p.introspectIndexes(ctx, table, uniqueConstraints); err != nil {
 			return nil, fmt.Errorf("indexes for %s.%s: %w", schemaName, table.Name, err)
 		}
 		if err := p.introspectForeignKeys(ctx, table); err != nil {
 			return nil, fmt.Errorf("foreign keys for %s.%s: %w", schemaName, table.Name, err)
+		}
+		if err := p.introspectChecks(ctx, table); err != nil {
+			return nil, fmt.Errorf("check constraints for %s.%s: %w", schemaName, table.Name, err)
 		}
 	}
 
 	return tables, nil
 }
 
-func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.Table) error {
+func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.Table, enumNames map[string]bool) error {
 	rows, err := p.conn.Query(ctx,
 		`SELECT column_name, data_type, character_maximum_length,
 		        numeric_precision, numeric_scale, is_nullable,
-		        column_default, udt_name
+		        column_default, udt_name, is_identity, identity_generation,
+		        col_description(format('%I.%I', table_schema, table_name)::regclass, ordinal_position::int)
 		 FROM information_schema.columns
 		 WHERE table_schema = $1 AND table_name = $2
 		 ORDER BY ordinal_position`, table.SchemaName, table.Name)
@@ -92,16 +140,34 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 			isNullable string
 			colDefault *string
 			udtName    string
+			isIdentity string
+			identityGn *string
+			comment    *string
 		)
 
 		if err := rows.Scan(&colName, &dataType, &charMaxLen, &numPrec, &numScale,
-			&isNullable, &colDefault, &udtName); err != nil {
+			&isNullable, &colDefault, &udtName, &isIdentity, &identityGn, &comment); err != nil {
 			return err
 		}
 
 		col := &schema.Column{
 			Name:    colName,
 			NotNull: isNullable == "NO",
+			Comment: comment,
+		}
+
+		if isIdentity == "YES" && identityGn != nil {
+			generated := "always"
+			if strings.EqualFold(*identityGn, "BY DEFAULT") {
+				generated = "by_default"
+			}
+			col.Generated = &generated
+		}
+
+		// Defaults come back with casts, e.g. 'active'::user_status.
+		if colDefault != nil && !IsSerialType(*colDefault) {
+			normalized := schema.NormalizeDefault(*colDefault)
+			colDefault = &normalized
 		}
 
 		// Detect serial types via default expression
@@ -114,6 +180,9 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 				col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale, udtName)
 			}
 			col.Default = nil // serial columns don't need an explicit default
+		} else if dataType == "USER-DEFINED" && enumNames[udtName] {
+			col.Type = schema.ColumnType{Generic: "enum." + udtName}
+			col.Default = colDefault
 		} else {
 			col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale, udtName)
 			col.Default = colDefault
@@ -158,7 +227,69 @@ func (p *PostgresProvider) introspectPrimaryKey(ctx context.Context, table *sche
 	return rows.Err()
 }
 
-func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.Table) error {
+// introspectUniqueColumns marks columns that have a single-column UNIQUE constraint
+// (what `unique = true` creates) and returns the constraint names, so the index that
+// backs each constraint is not also reported as a separate index.
+func (p *PostgresProvider) introspectUniqueColumns(ctx context.Context, table *schema.Table) (map[string]bool, error) {
+	rows, err := p.conn.Query(ctx,
+		`SELECT con.conname, a.attname
+		 FROM pg_constraint con
+		 JOIN pg_class rel ON rel.oid = con.conrelid
+		 JOIN pg_namespace n ON n.oid = rel.relnamespace
+		 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
+		 WHERE con.contype = 'u' AND cardinality(con.conkey) = 1
+		   AND n.nspname = $1 AND rel.relname = $2`, table.SchemaName, table.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	names := make(map[string]bool)
+	for rows.Next() {
+		var conName, colName string
+		if err := rows.Scan(&conName, &colName); err != nil {
+			return nil, err
+		}
+		names[conName] = true
+		for _, col := range table.Columns {
+			if col.Name == colName {
+				col.Unique = true
+			}
+		}
+	}
+
+	return names, rows.Err()
+}
+
+func (p *PostgresProvider) introspectChecks(ctx context.Context, table *schema.Table) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT con.conname, pg_get_constraintdef(con.oid)
+		 FROM pg_constraint con
+		 JOIN pg_class rel ON rel.oid = con.conrelid
+		 JOIN pg_namespace n ON n.oid = rel.relnamespace
+		 WHERE con.contype = 'c' AND n.nspname = $1 AND rel.relname = $2
+		 ORDER BY con.conname`, table.SchemaName, table.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name, def string
+		if err := rows.Scan(&name, &def); err != nil {
+			return err
+		}
+		// pg_get_constraintdef returns e.g. CHECK ((total >= (0)::numeric))
+		table.Checks = append(table.Checks, &schema.Check{
+			Name: name,
+			Expr: schema.NormalizeCheckExpr(def),
+		})
+	}
+
+	return rows.Err()
+}
+
+func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.Table, skip map[string]bool) error {
 	rows, err := p.conn.Query(ctx,
 		`SELECT indexname, indexdef
 		 FROM pg_indexes
@@ -172,6 +303,11 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 		var indexName, indexDef string
 		if err := rows.Scan(&indexName, &indexDef); err != nil {
 			return err
+		}
+
+		// Skip indexes that back a column-level UNIQUE constraint
+		if skip[indexName] {
+			continue
 		}
 
 		// Skip primary key indexes
@@ -313,4 +449,6 @@ func containsStr(slice []string, s string) bool {
 }
 
 // Ensure PostgresProvider uses pgx. This is a compile-time check.
-var _ interface{ Query(context.Context, string, ...any) (pgx.Rows, error) } = (*pgx.Conn)(nil)
+var _ interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+} = (*pgx.Conn)(nil)

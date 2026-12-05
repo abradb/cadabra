@@ -13,9 +13,11 @@ func Diff(desired, current *Schema) []Operation {
 	desiredTables := tableMap(desired.Tables)
 	currentTables := tableMap(current.Tables)
 
+	// Iterate the slices, not the maps, so the plan is the same on every run.
+
 	// Tables to create (in desired but not current)
-	for key, dt := range desiredTables {
-		if _, exists := currentTables[key]; !exists {
+	for _, dt := range desired.Tables {
+		if _, exists := currentTables[tableKey(dt)]; !exists {
 			ops = append(ops, Operation{
 				Type:       OpCreateTable,
 				Table:      dt.Name,
@@ -26,8 +28,8 @@ func Diff(desired, current *Schema) []Operation {
 	}
 
 	// Tables to drop (in current but not desired)
-	for key, ct := range currentTables {
-		if _, exists := desiredTables[key]; !exists {
+	for _, ct := range current.Tables {
+		if _, exists := desiredTables[tableKey(ct)]; !exists {
 			// Drop all FKs referencing this table first
 			for _, otherTable := range current.Tables {
 				for _, fk := range otherTable.ForeignKeys {
@@ -51,8 +53,8 @@ func Diff(desired, current *Schema) []Operation {
 	}
 
 	// Tables that exist in both. diff their contents
-	for key, dt := range desiredTables {
-		ct, exists := currentTables[key]
+	for _, dt := range desired.Tables {
+		ct, exists := currentTables[tableKey(dt)]
 		if !exists {
 			continue
 		}
@@ -275,11 +277,14 @@ func diffForeignKeys(table, schemaName string, desired, current []*ForeignKey) [
 
 // Helper functions
 
+func tableKey(t *Table) string {
+	return t.SchemaName + "." + t.Name
+}
+
 func tableMap(tables []*Table) map[string]*Table {
 	m := make(map[string]*Table)
 	for _, t := range tables {
-		key := t.SchemaName + "." + t.Name
-		m[key] = t
+		m[tableKey(t)] = t
 	}
 	return m
 }
@@ -294,7 +299,7 @@ func columnsEqual(a, b *Column) bool {
 	if a.Unique != b.Unique {
 		return false
 	}
-	if !stringPtrEqual(a.Default, b.Default) {
+	if !defaultsEqual(a.Default, b.Default) {
 		return false
 	}
 	if !stringPtrEqual(a.Comment, b.Comment) {
@@ -352,6 +357,13 @@ func stringsEqual(a, b []string) bool {
 	return true
 }
 
+func defaultsEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return NormalizeDefault(*a) == NormalizeDefault(*b)
+}
+
 func stringPtrEqual(a, b *string) bool {
 	if a == nil && b == nil {
 		return true
@@ -405,7 +417,7 @@ func diffChecks(table, schemaName string, desired, current []*Check) []Operation
 		if !exists {
 			continue
 		}
-		if dc.Expr == cc.Expr {
+		if NormalizeCheckExpr(dc.Expr) == NormalizeCheckExpr(cc.Expr) {
 			continue
 		}
 		ops = append(ops, Operation{
@@ -441,8 +453,8 @@ func diffEnums(desired, current []*Enum) []Operation {
 	}
 
 	// Added enums
-	for key, de := range desiredMap {
-		if _, exists := currentMap[key]; !exists {
+	for _, de := range desired {
+		if _, exists := currentMap[de.SchemaName+"."+de.Name]; !exists {
 			ops = append(ops, Operation{
 				Type:       OpCreateEnum,
 				SchemaName: de.SchemaName,
@@ -452,8 +464,8 @@ func diffEnums(desired, current []*Enum) []Operation {
 	}
 
 	// Dropped enums
-	for key, ce := range currentMap {
-		if _, exists := desiredMap[key]; !exists {
+	for _, ce := range current {
+		if _, exists := desiredMap[ce.SchemaName+"."+ce.Name]; !exists {
 			ops = append(ops, Operation{
 				Type:       OpDropEnum,
 				SchemaName: ce.SchemaName,
@@ -463,8 +475,8 @@ func diffEnums(desired, current []*Enum) []Operation {
 	}
 
 	// Changed enums (values added/removed)
-	for key, de := range desiredMap {
-		ce, exists := currentMap[key]
+	for _, de := range desired {
+		ce, exists := currentMap[de.SchemaName+"."+de.Name]
 		if !exists {
 			continue
 		}

@@ -201,3 +201,36 @@ db "mysql" { host = "b" }
 		t.Fatal("expected error for multiple database blocks")
 	}
 }
+
+func TestParseBytes_ImplicitNotNull(t *testing.T) {
+	src := []byte(`
+table "t" {
+  column "id" {
+    type        = bigint
+    primary_key = true
+  }
+  column "seq" {
+    type = serial
+  }
+  column "ident" {
+    type      = bigint
+    generated = "always"
+  }
+  column "note" {
+    type = text
+  }
+}
+`)
+	s, err := ParseBytes(src, "test.cadabra")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	// The database makes these NOT NULL, so the parsed schema must say so or every
+	// plan shows a spurious change.
+	want := map[string]bool{"id": true, "seq": true, "ident": true, "note": false}
+	for _, col := range s.Tables[0].Columns {
+		if col.NotNull != want[col.Name] {
+			t.Errorf("column %q: NotNull = %v, want %v", col.Name, col.NotNull, want[col.Name])
+		}
+	}
+}

@@ -19,6 +19,18 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		stmts = append(stmts, sql...)
 	}
 
+	// Foreign keys of new tables go last, once every table they may reference exists.
+	// Emitting them with their CREATE TABLE fails whenever the referenced table is
+	// created later in the same plan.
+	for _, op := range ops {
+		if op.Type != schema.OpCreateTable {
+			continue
+		}
+		for _, fk := range op.TableDef.ForeignKeys {
+			stmts = append(stmts, addFKStmt(qualifyTable(op.SchemaName, op.Table), fk))
+		}
+	}
+
 	return stmts, nil
 }
 
@@ -85,12 +97,6 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 	for _, idx := range t.Indexes {
 		idxSQL := indexStmt(qualifiedName, idx)
 		stmts = append(stmts, idxSQL)
-	}
-
-	// Create foreign keys
-	for _, fk := range t.ForeignKeys {
-		fkSQL := addFKStmt(qualifiedName, fk)
-		stmts = append(stmts, fkSQL)
 	}
 
 	// Create check constraints
@@ -201,12 +207,9 @@ func generateAddIndex(op schema.Operation) ([]string, error) {
 }
 
 func generateDropIndex(op schema.Operation) ([]string, error) {
-	idxName := op.Index.Name
-	if op.SchemaName != "" {
-		idxName = op.SchemaName + "." + idxName
-	}
+	// Quote schema and index separately: "public"."idx", not "public.idx".
 	return []string{
-		fmt.Sprintf("DROP INDEX IF EXISTS %s;", quoteIdent(idxName)),
+		fmt.Sprintf("DROP INDEX IF EXISTS %s;", qualifyTable(op.SchemaName, op.Index.Name)),
 	}, nil
 }
 

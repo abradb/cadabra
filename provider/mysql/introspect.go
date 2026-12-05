@@ -3,12 +3,15 @@ package mysql
 import (
 	"database/sql"
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/abradb/cadabra/schema"
 )
 
-// introspectTables reads all tables for the connected database.
-func (p *MySQLProvider) introspectTables(db *sql.DB, database string) ([]*schema.Table, error) {
+// introspectTables reads all tables in database, labelling them with schemaLabel.
+func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel string) ([]*schema.Table, error) {
 	rows, err := db.Query(
 		`SELECT TABLE_NAME FROM information_schema.TABLES
 		 WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
@@ -26,7 +29,7 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database string) ([]*schema
 		}
 		tables = append(tables, &schema.Table{
 			Name:       name,
-			SchemaName: database,
+			SchemaName: schemaLabel,
 		})
 	}
 
@@ -34,11 +37,15 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database string) ([]*schema
 		if err := p.introspectColumns(db, database, table); err != nil {
 			return nil, fmt.Errorf("columns for %s: %w", table.Name, err)
 		}
+		// Foreign keys first: introspectIndexes skips the indexes MySQL creates for them.
+		if err := p.introspectForeignKeys(db, database, table); err != nil {
+			return nil, fmt.Errorf("foreign keys for %s: %w", table.Name, err)
+		}
 		if err := p.introspectIndexes(db, database, table); err != nil {
 			return nil, fmt.Errorf("indexes for %s: %w", table.Name, err)
 		}
-		if err := p.introspectForeignKeys(db, database, table); err != nil {
-			return nil, fmt.Errorf("foreign keys for %s: %w", table.Name, err)
+		if err := p.introspectChecks(db, database, table); err != nil {
+			return nil, fmt.Errorf("check constraints for %s: %w", table.Name, err)
 		}
 	}
 
@@ -49,7 +56,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 	rows, err := db.Query(
 		`SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
 		        NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE,
-		        COLUMN_DEFAULT, EXTRA, COLUMN_KEY
+		        COLUMN_DEFAULT, EXTRA, COLUMN_KEY, COLUMN_COMMENT
 		 FROM information_schema.COLUMNS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 		 ORDER BY ORDINAL_POSITION`, database, table.Name)
@@ -69,21 +76,25 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			colDefault *string
 			extra      string
 			columnKey  string
+			comment    string
 		)
 
 		if err := rows.Scan(&colName, &dataType, &charMaxLen, &numPrec, &numScale,
-			&isNullable, &colDefault, &extra, &columnKey); err != nil {
+			&isNullable, &colDefault, &extra, &columnKey, &comment); err != nil {
 			return err
 		}
 
 		col := &schema.Column{
 			Name:    colName,
 			NotNull: isNullable == "NO",
-			Default: colDefault,
+			Default: mysqlDefault(colDefault, dataType, extra),
+		}
+		if comment != "" {
+			col.Comment = &comment
 		}
 
 		// Detect auto_increment -> serial
-		if extra == "auto_increment" {
+		if strings.Contains(extra, "auto_increment") {
 			if dataType == "bigint" {
 				col.Type = schema.ColumnType{Generic: "bigserial"}
 			} else {
@@ -99,10 +110,6 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			col.PrimaryKey = true
 			table.PrimaryKey = append(table.PrimaryKey, colName)
 		}
-		if columnKey == "UNI" {
-			col.Unique = true
-		}
-
 		table.Columns = append(table.Columns, col)
 	}
 
@@ -149,7 +156,19 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 	}
 
 	for _, name := range idxOrder {
-		table.Indexes = append(table.Indexes, idxMap[name])
+		idx := idxMap[name]
+		// A column declared UNIQUE gets a single-column unique index named after the
+		// column. Report that as the column's `unique`, not as a separate index.
+		if col := findColumn(table, name); col != nil && idx.Unique && len(idx.Columns) == 1 && idx.Columns[0] == name {
+			col.Unique = true
+			continue
+		}
+		// MySQL requires an index on foreign key columns and, when none exists, creates
+		// one named after the constraint. It isn't declared, so don't report it.
+		if isForeignKeyIndex(table, idx) {
+			continue
+		}
+		table.Indexes = append(table.Indexes, idx)
 	}
 
 	return rows.Err()
@@ -219,4 +238,90 @@ func normalizeAction(action string) string {
 	default:
 		return ""
 	}
+}
+
+func (p *MySQLProvider) introspectChecks(db *sql.DB, database string, table *schema.Table) error {
+	rows, err := db.Query(
+		`SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+		 FROM information_schema.TABLE_CONSTRAINTS tc
+		 JOIN information_schema.CHECK_CONSTRAINTS cc
+		   ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+		   AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+		 WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK'
+		 ORDER BY tc.CONSTRAINT_NAME`, database, table.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name, clause string
+		if err := rows.Scan(&name, &clause); err != nil {
+			return err
+		}
+		table.Checks = append(table.Checks, &schema.Check{
+			Name: name,
+			Expr: schema.NormalizeCheckExpr(cleanCheckClause(clause)),
+		})
+	}
+
+	return rows.Err()
+}
+
+// charsetIntroducerRe matches charset introducers MySQL adds to string literals, e.g. _utf8mb4'x'.
+var charsetIntroducerRe = regexp.MustCompile(`_[a-z0-9]+'`)
+
+// cleanCheckClause turns MySQL's rendering of a check clause back into plain SQL:
+// it removes identifier backticks, unescapes quotes and drops charset introducers
+// such as _utf8mb4.
+func cleanCheckClause(clause string) string {
+	s := strings.ReplaceAll(clause, "`", "")
+	s = strings.ReplaceAll(s, `\'`, "'")
+	return charsetIntroducerRe.ReplaceAllString(s, "'")
+}
+
+// mysqlDefault converts information_schema's COLUMN_DEFAULT to SQL. MySQL returns
+// literal defaults unquoted (active, not 'active'). Expression defaults are marked
+// DEFAULT_GENERATED in EXTRA and returned as-is.
+func mysqlDefault(def *string, dataType, extra string) *string {
+	if def == nil {
+		return nil
+	}
+	var out string
+	switch {
+	case strings.Contains(extra, "DEFAULT_GENERATED"):
+		out = schema.NormalizeDefault(*def)
+	case isNumericType(dataType):
+		out = *def
+	default:
+		out = "'" + strings.ReplaceAll(*def, "'", "''") + "'"
+	}
+	return &out
+}
+
+func isNumericType(dataType string) bool {
+	switch strings.ToLower(dataType) {
+	case "tinyint", "smallint", "mediumint", "int", "integer", "bigint",
+		"decimal", "numeric", "float", "double", "real", "bit":
+		return true
+	}
+	return false
+}
+
+func findColumn(table *schema.Table, name string) *schema.Column {
+	for _, col := range table.Columns {
+		if col.Name == name {
+			return col
+		}
+	}
+	return nil
+}
+
+func isForeignKeyIndex(table *schema.Table, idx *schema.Index) bool {
+	for _, fk := range table.ForeignKeys {
+		if fk.Name == idx.Name && !idx.Unique && slices.Equal(fk.Columns, idx.Columns) {
+			return true
+		}
+	}
+	return false
 }

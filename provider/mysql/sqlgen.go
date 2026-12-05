@@ -19,6 +19,18 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		stmts = append(stmts, sql...)
 	}
 
+	// Foreign keys of new tables go last, once every table they may reference exists.
+	// Emitting them with their CREATE TABLE fails whenever the referenced table is
+	// created later in the same plan.
+	for _, op := range ops {
+		if op.Type != schema.OpCreateTable {
+			continue
+		}
+		for _, fk := range op.TableDef.ForeignKeys {
+			stmts = append(stmts, addFKStmt(op.Table, fk))
+		}
+	}
+
 	return stmts, nil
 }
 
@@ -71,6 +83,11 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 			fmt.Sprintf("PRIMARY KEY (%s)", backtickCols(t.PrimaryKey)))
 	}
 
+	for _, ck := range t.Checks {
+		colDefs = append(colDefs,
+			fmt.Sprintf("CONSTRAINT %s CHECK (%s)", backtick(ck.Name), ck.Expr))
+	}
+
 	stmt := fmt.Sprintf("CREATE TABLE %s (\n  %s\n);",
 		backtick(op.Table), strings.Join(colDefs, ",\n  "))
 
@@ -78,10 +95,6 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 
 	for _, idx := range t.Indexes {
 		stmts = append(stmts, indexStmt(op.Table, idx))
-	}
-
-	for _, fk := range t.ForeignKeys {
-		stmts = append(stmts, addFKStmt(op.Table, fk))
 	}
 
 	return stmts, nil

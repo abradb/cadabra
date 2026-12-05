@@ -247,9 +247,10 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 		}
 		table.Columns = append(table.Columns, col)
 
-		// Collect primary key columns
+		// Collect primary key columns. Both databases make them NOT NULL.
 		if col.PrimaryKey {
 			table.PrimaryKey = append(table.PrimaryKey, col.Name)
+			col.NotNull = true
 		}
 	}
 
@@ -300,6 +301,12 @@ func decodeColumn(hc hclColumn) (*schema.Column, error) {
 		return nil, fmt.Errorf("type: %w", err)
 	}
 	col.Type = colType
+
+	// Identity and serial columns are always NOT NULL in the database, so declare
+	// them that way too. Otherwise every plan would try to drop the constraint.
+	if col.Generated != nil || colType.Generic == "serial" || colType.Generic == "bigserial" {
+		col.NotNull = true
+	}
 
 	return col, nil
 }

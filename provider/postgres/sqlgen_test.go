@@ -193,3 +193,50 @@ func TestGenerateSQL_IdentityColumn(t *testing.T) {
 		t.Errorf("expected GENERATED ALWAYS AS IDENTITY, got: %s", stmts[0])
 	}
 }
+
+func TestGenerateSQL_NewTableForeignKeysComeLast(t *testing.T) {
+	// posts is created before users, so its foreign key can only be added once both exist.
+	ops := []schema.Operation{
+		{Type: schema.OpCreateTable, Table: "posts", SchemaName: "public", TableDef: &schema.Table{
+			Name: "posts", SchemaName: "public",
+			Columns:     []*schema.Column{{Name: "user_id", Type: schema.ColumnType{Generic: "integer"}}},
+			ForeignKeys: []*schema.ForeignKey{{Name: "fk_posts_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}}},
+		}},
+		{Type: schema.OpCreateTable, Table: "users", SchemaName: "public", TableDef: &schema.Table{
+			Name: "users", SchemaName: "public",
+			Columns: []*schema.Column{{Name: "id", Type: schema.ColumnType{Generic: "serial"}, PrimaryKey: true}},
+		}},
+	}
+
+	stmts, err := GenerateSQL(ops)
+	if err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	last := stmts[len(stmts)-1]
+	if !strings.Contains(last, "FOREIGN KEY") {
+		t.Fatalf("expected the foreign key last, got:\n%s", strings.Join(stmts, "\n"))
+	}
+	for _, s := range stmts[:len(stmts)-1] {
+		if strings.Contains(s, "FOREIGN KEY") {
+			t.Errorf("foreign key emitted before all tables exist:\n%s", strings.Join(stmts, "\n"))
+		}
+	}
+}
+
+func TestGenerateSQL_DropIndexQuotesSchemaSeparately(t *testing.T) {
+	ops := []schema.Operation{
+		{Type: schema.OpDropIndex, Table: "posts", SchemaName: "app", Index: &schema.Index{Name: "idx_title"}},
+		{Type: schema.OpDropIndex, Table: "posts", SchemaName: "public", Index: &schema.Index{Name: "idx_title"}},
+	}
+
+	stmts, err := GenerateSQL(ops)
+	if err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	if stmts[0] != `DROP INDEX IF EXISTS "app"."idx_title";` {
+		t.Errorf("got %s", stmts[0])
+	}
+	if stmts[1] != `DROP INDEX IF EXISTS "idx_title";` {
+		t.Errorf("got %s", stmts[1])
+	}
+}

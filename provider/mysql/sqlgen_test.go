@@ -135,3 +135,44 @@ func TestGenerateSQL_EnumOpsNoop(t *testing.T) {
 		t.Errorf("expected 0 statements for MySQL enum ops, got %d", len(stmts))
 	}
 }
+
+func TestGenerateSQL_CreateTableIncludesChecks(t *testing.T) {
+	ops := []schema.Operation{{
+		Type: schema.OpCreateTable, Table: "users",
+		TableDef: &schema.Table{
+			Name:    "users",
+			Columns: []*schema.Column{{Name: "age", Type: schema.ColumnType{Generic: "integer"}}},
+			Checks:  []*schema.Check{{Name: "age_positive", Expr: "age > 0"}},
+		},
+	}}
+
+	stmts, err := GenerateSQL(ops)
+	if err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	if !strings.Contains(stmts[0], "CONSTRAINT `age_positive` CHECK (age > 0)") {
+		t.Errorf("expected inline check constraint, got: %s", stmts[0])
+	}
+}
+
+func TestGenerateSQL_NewTableForeignKeysComeLast(t *testing.T) {
+	ops := []schema.Operation{
+		{Type: schema.OpCreateTable, Table: "posts", TableDef: &schema.Table{
+			Name:        "posts",
+			Columns:     []*schema.Column{{Name: "user_id", Type: schema.ColumnType{Generic: "integer"}}},
+			ForeignKeys: []*schema.ForeignKey{{Name: "fk_posts_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}}},
+		}},
+		{Type: schema.OpCreateTable, Table: "users", TableDef: &schema.Table{
+			Name:    "users",
+			Columns: []*schema.Column{{Name: "id", Type: schema.ColumnType{Generic: "serial"}, PrimaryKey: true}},
+		}},
+	}
+
+	stmts, err := GenerateSQL(ops)
+	if err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	if !strings.Contains(stmts[len(stmts)-1], "FOREIGN KEY") || strings.Count(strings.Join(stmts, "\n"), "FOREIGN KEY") != 1 {
+		t.Errorf("expected the foreign key once, last:\n%s", strings.Join(stmts, "\n"))
+	}
+}

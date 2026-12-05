@@ -65,13 +65,15 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 		Database: schema.DatabaseConfig{Type: "mysql"},
 	}
 
-	// In MySQL, "schema" is the database itself
-	database := p.database
-	if len(schemaNames) > 0 {
-		database = schemaNames[0]
+	// In MySQL, "schema" is the database itself. Tables declared without a schema get
+	// the default "public", which here means the database from the db block. Label the
+	// connected database "public" so introspected tables line up with declared ones.
+	database, label := p.database, "public"
+	if len(schemaNames) > 0 && schemaNames[0] != "" && schemaNames[0] != "public" && schemaNames[0] != p.database {
+		database, label = schemaNames[0], schemaNames[0]
 	}
 
-	tables, err := p.introspectTables(p.db, database)
+	tables, err := p.introspectTables(p.db, database, label)
 	if err != nil {
 		return nil, err
 	}
