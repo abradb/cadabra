@@ -105,12 +105,14 @@ go test ./schema -run TestDiff_AddColumn -v
 Integration tests run `plan` → `apply` → `plan` and `inspect` round-trips against real PostgreSQL and MySQL. They need Docker and are behind the `integration` build tag, so `go test ./...` skips them.
 
 ```bash
-make db-up              # docker compose up -d --wait (Postgres 19 on :5432, MySQL 26 on :3306)
+make db-up              # generates test TLS certificates, then docker compose up -d --wait (Postgres 19 on :5432, MySQL 26 on :3306)
 make test-integration   # go test -tags integration ./integration/...
 make db-down
 ```
 
 Each test creates and drops its own database. CI runs the same compose file.
+
+`make db-up` first runs `go run ./integration/gencerts`, which writes a throwaway CA and a `localhost` server certificate to `integration/.certs/` (gitignored). Both databases start with TLS so the tests can check every `sslmode`. If you start the databases with `docker compose up` directly, run that command first or the TLS tests will fail.
 
 The databases default to the latest PostgreSQL and MySQL. CI also tests every supported version: PostgreSQL 15–19 and MySQL 8.4, 9.7 and 26. To reproduce a specific one, set `POSTGRES_VERSION` or `MYSQL_VERSION`:
 

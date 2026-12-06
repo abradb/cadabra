@@ -10,6 +10,11 @@
 # Host ports default to 5432 and 3306. If those are taken, set
 # CADABRA_TEST_POSTGRES_PORT / CADABRA_TEST_MYSQL_PORT for both compose and the tests.
 # Data lives in tmpfs, so every `up` starts from an empty database.
+#
+# TLS: `make db-up` first writes a throwaway CA and server certificate to
+# integration/.certs (go run ./integration/gencerts). When they exist, both databases
+# start with TLS enabled so the tests can check sslmode verification. Without them the
+# databases start without TLS and the TLS tests fail with a hint.
 
 services:
   postgres:
@@ -22,6 +27,22 @@ services:
       - "${CADABRA_TEST_POSTGRES_PORT:-5432}:5432"
     tmpfs:
       - /var/lib/postgresql
+    volumes:
+      - ./integration/.certs:/certs:ro
+    # PostgreSQL requires the key to be owned by the server user with mode 0600, so copy
+    # the certificates in rather than using the bind-mounted files directly.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ -f /certs/server.crt ]; then
+          mkdir -p /etc/cadabra-tls
+          cp /certs/server.crt /certs/server.key /etc/cadabra-tls/
+          chown -R postgres:postgres /etc/cadabra-tls
+          chmod 600 /etc/cadabra-tls/server.key
+          exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/etc/cadabra-tls/server.crt -c ssl_key_file=/etc/cadabra-tls/server.key
+        fi
+        exec docker-entrypoint.sh postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cadabra -d cadabra"]
       interval: 2s
@@ -37,6 +58,20 @@ services:
       - "${CADABRA_TEST_MYSQL_PORT:-3306}:3306"
     tmpfs:
       - /var/lib/mysql
+    volumes:
+      - ./integration/.certs:/certs:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ -f /certs/server.crt ]; then
+          mkdir -p /etc/cadabra-tls
+          cp /certs/ca.crt /certs/server.crt /certs/server.key /etc/cadabra-tls/
+          chown -R mysql:mysql /etc/cadabra-tls
+          chmod 600 /etc/cadabra-tls/server.key
+          exec docker-entrypoint.sh mysqld --ssl-ca=/etc/cadabra-tls/ca.crt --ssl-cert=/etc/cadabra-tls/server.crt --ssl-key=/etc/cadabra-tls/server.key
+        fi
+        exec docker-entrypoint.sh mysqld
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -pcadabra --silent"]
       interval: 2s
