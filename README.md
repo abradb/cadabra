@@ -185,6 +185,8 @@ table "posts" {
 }
 ```
 
+Column `default` values, check `expr` values and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
+
 ## Type System
 
 Generic types that map across databases:
