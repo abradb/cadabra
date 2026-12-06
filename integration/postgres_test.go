@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/provider/postgres"
 	"github.com/abradb/cadabra/schema"
 )
 
@@ -209,9 +210,7 @@ func newPostgresDB(t *testing.T) map[string]string {
 
 func pgConnect(t *testing.T, cfg map[string]string) *pgx.Conn {
 	t.Helper()
-	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
-		cfg["user"], cfg["password"], cfg["host"], cfg["port"], cfg["name"], cfg["sslmode"])
-	conn, err := pgx.Connect(context.Background(), dsn)
+	conn, err := pgx.Connect(context.Background(), postgres.BuildDSN(cfg))
 	if err != nil {
 		t.Fatalf("connect to postgres: %v (%s)", err, composeHint)
 	}

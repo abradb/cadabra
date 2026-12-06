@@ -15,7 +15,7 @@ func TestBuildDSN_ReservedCharacters(t *testing.T) {
 		{"host": "::1", "port": "5432", "user": "app", "password": "p w'\"\\", "name": "mydb"},
 	}
 	for _, cfg := range cases {
-		dsn := buildDSN(cfg)
+		dsn := BuildDSN(cfg)
 		pc, err := pgx.ParseConfig(dsn)
 		if err != nil {
 			t.Fatalf("ParseConfig(%q): %v", dsn, err)
@@ -31,18 +31,18 @@ func TestBuildDSN_ReservedCharacters(t *testing.T) {
 }
 
 func TestBuildDSN_Defaults(t *testing.T) {
-	dsn := buildDSN(map[string]string{"name": "mydb"})
+	dsn := BuildDSN(map[string]string{"name": "mydb"})
 	if want := "postgres://postgres@localhost:5432/mydb?sslmode=prefer"; dsn != want {
-		t.Errorf("buildDSN = %q, want %q", dsn, want)
+		t.Errorf("BuildDSN = %q, want %q", dsn, want)
 	}
-	dsn = buildDSN(map[string]string{"name": "mydb", "password": "x", "sslmode": "disable"})
+	dsn = BuildDSN(map[string]string{"name": "mydb", "password": "x", "sslmode": "disable"})
 	if want := "postgres://postgres:x@localhost:5432/mydb?sslmode=disable"; dsn != want {
-		t.Errorf("buildDSN = %q, want %q", dsn, want)
+		t.Errorf("BuildDSN = %q, want %q", dsn, want)
 	}
 }
 
 func TestBuildDSN_TLSOptions(t *testing.T) {
-	dsn := buildDSN(map[string]string{
+	dsn := BuildDSN(map[string]string{
 		"host": "db.example.com", "name": "mydb", "sslmode": "verify-full",
 		"sslrootcert": "/etc/ssl/ca dir/root.pem", "sslcert": "/c.crt", "sslkey": "/c.key",
 	})
@@ -59,7 +59,7 @@ func TestBuildDSN_TLSOptions(t *testing.T) {
 
 	// pgx turns verify-full into hostname verification. With no sslrootcert it uses the
 	// system's trusted CAs.
-	pc, err := pgx.ParseConfig(buildDSN(map[string]string{"host": "db.example.com", "name": "mydb", "sslmode": "verify-full"}))
+	pc, err := pgx.ParseConfig(BuildDSN(map[string]string{"host": "db.example.com", "name": "mydb", "sslmode": "verify-full"}))
 	if err != nil {
 		t.Fatal(err)
 	}

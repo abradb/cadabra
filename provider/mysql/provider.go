@@ -38,7 +38,7 @@ func (p *MySQLProvider) Connect(config map[string]string) error {
 	p.config = config
 	p.database = config["name"]
 
-	cfg, err := buildConfig(config)
+	cfg, err := BuildConfig(config)
 	if err != nil {
 		return fmt.Errorf("invalid MySQL connection settings: %w", err)
 	}
@@ -56,10 +56,10 @@ func (p *MySQLProvider) Connect(config map[string]string) error {
 	return nil
 }
 
-// buildConfig builds the driver configuration from the db block settings. It is passed
+// BuildConfig builds the go-sql-driver/mysql configuration from the db block settings. It is passed
 // to the driver as a struct rather than a DSN string, so reserved characters in the
 // user, password or database name can't be read as part of another field.
-func buildConfig(config map[string]string) (*mysql.Config, error) {
+func BuildConfig(config map[string]string) (*mysql.Config, error) {
 	host := getOrDefault(config, "host", "localhost")
 	cfg := mysql.NewConfig()
 	cfg.User = getOrDefault(config, "user", "root")

@@ -8,9 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/abradb/cadabra/lang"
+	mysqlprovider "github.com/abradb/cadabra/provider/mysql"
 	"github.com/abradb/cadabra/schema"
 )
 
@@ -194,11 +195,15 @@ func newMySQLDB(t *testing.T) map[string]string {
 
 func mysqlOpen(t *testing.T, cfg map[string]string) *sql.DB {
 	t.Helper()
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s", cfg["user"], cfg["password"], cfg["host"], cfg["port"], cfg["name"])
-	db, err := sql.Open("mysql", dsn)
+	mc, err := mysqlprovider.BuildConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	connector, err := mysql.NewConnector(mc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sql.OpenDB(connector)
 	if err := db.Ping(); err != nil {
 		t.Fatalf("connect to mysql: %v (%s)", err, composeHint)
 	}

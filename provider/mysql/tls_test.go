@@ -57,7 +57,7 @@ func TestBuildConfig_SSLErrors(t *testing.T) {
 		"cert without key": {"sslmode": "require", "sslcert": "client.crt"},
 	}
 	for name, cfg := range cases {
-		if _, err := buildConfig(cfg); err == nil {
+		if _, err := BuildConfig(cfg); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}

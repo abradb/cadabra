@@ -31,7 +31,7 @@ func (p *PostgresProvider) Name() string {
 func (p *PostgresProvider) Connect(config map[string]string) error {
 	p.config = config
 
-	conn, err := pgx.Connect(context.Background(), buildDSN(config))
+	conn, err := pgx.Connect(context.Background(), BuildDSN(config))
 	if err != nil {
 		return fmt.Errorf("failed to connect to PostgreSQL: %w", err)
 	}
@@ -40,10 +40,10 @@ func (p *PostgresProvider) Connect(config map[string]string) error {
 	return nil
 }
 
-// buildDSN builds a postgres:// connection URL from the db block settings. Each part is
+// BuildDSN builds a postgres:// connection URL from the db block settings. Each part is
 // escaped, so reserved characters in the user, password or database name stay part of
-// that value.
-func buildDSN(config map[string]string) string {
+// that value. The URL contains the password, so never print it.
+func BuildDSN(config map[string]string) string {
 	host := getOrDefault(config, "host", "localhost")
 	port := getOrDefault(config, "port", "5432")
 	user := getOrDefault(config, "user", "postgres")

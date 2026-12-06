@@ -49,9 +49,9 @@ func requireConfig(t *testing.T, cfg map[string]string, mc *mysql.Config) {
 
 func mustConfig(t *testing.T, cfg map[string]string) *mysql.Config {
 	t.Helper()
-	mc, err := buildConfig(cfg)
+	mc, err := BuildConfig(cfg)
 	if err != nil {
-		t.Fatalf("buildConfig(%v): %v", cfg, err)
+		t.Fatalf("BuildConfig(%v): %v", cfg, err)
 	}
 	return mc
 }
