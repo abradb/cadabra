@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -90,7 +91,35 @@ func (p *PostgresProvider) GenerateSQL(ops []schema.Operation) ([]string, error)
 	return GenerateSQL(ops)
 }
 
+// Execute runs the statements in one transaction. Enum values that GenerateSQL adds
+// (its leading ALTER TYPE ... ADD VALUE statements) are committed first, in a
+// transaction of their own, when other statements follow: PostgreSQL can't use a new
+// enum value in the transaction that adds it.
 func (p *PostgresProvider) Execute(statements []string, progress func(i int)) error {
+	n := 0
+	for n < len(statements) && IsAddEnumValue(statements[n]) {
+		n++
+	}
+	if n == 0 || n == len(statements) {
+		return p.execTx(statements, 0, progress)
+	}
+	if err := p.execTx(statements[:n], 0, progress); err != nil {
+		return err
+	}
+	if err := p.execTx(statements[n:], n, progress); err != nil {
+		var execErr *provider.ExecError
+		if errors.As(err, &execErr) {
+			execErr.Committed = n
+			return execErr
+		}
+		return &provider.ExecError{Index: -1, Committed: n, Err: err}
+	}
+	return nil
+}
+
+// execTx runs statements in one transaction. offset is the position of the first one
+// in the statements passed to Execute.
+func (p *PostgresProvider) execTx(statements []string, offset int, progress func(i int)) error {
 	ctx := context.Background()
 
 	tx, err := p.conn.Begin(ctx)
@@ -105,10 +134,10 @@ func (p *PostgresProvider) Execute(statements []string, progress func(i int)) er
 	pgConn := tx.Conn().PgConn()
 	for i, stmt := range statements {
 		if progress != nil {
-			progress(i)
+			progress(offset + i)
 		}
 		if err := pgConn.ExecParams(ctx, stmt, nil, nil, nil, nil).Read().Err; err != nil {
-			return &provider.ExecError{Index: i, Statement: stmt, Err: err}
+			return &provider.ExecError{Index: offset + i, Statement: stmt, Err: err}
 		}
 	}
 

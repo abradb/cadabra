@@ -402,7 +402,7 @@ Generate a plan, display it, prompt for confirmation, then execute.
 
 If the plan deletes data or can lose it, `apply` warns about it again just before the confirmation prompt, and also with `--auto-approve`.
 
-On PostgreSQL the whole plan runs in one transaction, so if a statement fails, nothing is changed. MySQL can't roll back schema changes (it commits each `CREATE`, `ALTER` and `DROP` as it runs), so on MySQL `apply` warns before it starts, runs the statements one at a time, and if one fails, lists the statements that were applied and the ones that weren't. Fix the cause and run `cadabra plan` to see what is left. Back up a MySQL database before applying changes to data you can't lose.
+On PostgreSQL the whole plan runs in one transaction, so if a statement fails, nothing is changed. The one exception is new enum values: PostgreSQL can't use a value in the transaction that adds it, so `apply` adds them first, in a transaction of their own, and they stay added if the rest fails. MySQL can't roll back schema changes (it commits each `CREATE`, `ALTER` and `DROP` as it runs), so on MySQL `apply` warns before it starts, runs the statements one at a time, and if one fails, lists the statements that were applied and the ones that weren't. Fix the cause and run `cadabra plan` to see what is left. Back up a MySQL database before applying changes to data you can't lose.
 
 Flags:
 

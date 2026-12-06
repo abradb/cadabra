@@ -433,3 +433,18 @@ func TestGenerateSQL_DropConstraintBackedIndex(t *testing.T) {
 	}
 	requireStmts(t, stmts, `ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_a_b_key";`)
 }
+
+// Enum values are added first, so Execute can commit them before statements that use them.
+func TestGenerateSQL_AddEnumValuesFirst(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropColumn, Table: "t", SchemaName: "public", Column: &schema.Column{Name: "old"}},
+		{Type: schema.OpAlterEnum, SchemaName: "public",
+			Enum: &schema.Enum{Name: "s", Values: []string{"a", "b"}}, OldEnum: &schema.Enum{Name: "s", Values: []string{"a"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stmts) != 2 || !IsAddEnumValue(stmts[0]) || IsAddEnumValue(stmts[1]) {
+		t.Errorf("statements = %q", stmts)
+	}
+}

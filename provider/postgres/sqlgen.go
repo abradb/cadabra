@@ -24,6 +24,18 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		stmts = append(stmts, sql...)
 	}
 
+	// Enum values go first: adding one depends on nothing else in a plan, and Execute
+	// commits them before the rest, so the rest can use them.
+	var addValues, rest []string
+	for _, stmt := range stmts {
+		if IsAddEnumValue(stmt) {
+			addValues = append(addValues, stmt)
+		} else {
+			rest = append(rest, stmt)
+		}
+	}
+	stmts = append(addValues, rest...)
+
 	// Foreign keys of new tables go last, once every table they may reference exists.
 	// Emitting them with their CREATE TABLE fails whenever the referenced table is
 	// created later in the same plan.
@@ -540,4 +552,10 @@ func ptrStr(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// IsAddEnumValue reports whether stmt is an ALTER TYPE ... ADD VALUE statement made by
+// GenerateSQL.
+func IsAddEnumValue(stmt string) bool {
+	return strings.HasPrefix(stmt, "ALTER TYPE ") && strings.Contains(stmt, " ADD VALUE ")
 }

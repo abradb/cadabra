@@ -19,7 +19,7 @@ var applyStatements = []string{
 func TestApplyError_NonTransactionalListsAppliedStatements(t *testing.T) {
 	cause := errors.New("Duplicate entry 'x' for key 'u'")
 	err := newApplyError(applyStatements, false, fmt.Errorf("wrapped: %w",
-		&provider.ExecError{Index: 1, Statement: applyStatements[1], Err: cause}))
+		&provider.ExecError{Index: 1, Statement: applyStatements[1], Err: cause, Committed: 1}))
 
 	if got := err.Applied(); len(got) != 1 || got[0] != applyStatements[0] {
 		t.Errorf("Applied = %q", got)
@@ -35,7 +35,7 @@ func TestApplyError_NonTransactionalListsAppliedStatements(t *testing.T) {
 	for _, want := range []string{
 		"statement 2 of 3 failed: Duplicate entry",
 		"Applied (1 of 3):\n  ALTER TABLE `t` ADD COLUMN `a` INT;",
-		"Not applied (2, starting with the failed statement):\n  CREATE UNIQUE INDEX",
+		"Not applied (2):\n  CREATE UNIQUE INDEX",
 		"stay applied",
 	} {
 		if !strings.Contains(msg, want) {
@@ -102,5 +102,20 @@ func TestApplyWarnings_NonTransactional(t *testing.T) {
 	plan.Transactional, plan.SQL = false, applyStatements[:1]
 	if w := ApplyWarnings(plan); len(w) != 0 {
 		t.Errorf("single statement warnings = %q", w)
+	}
+}
+
+// Enum values committed in a transaction of their own stay added when the rest fails.
+func TestApplyError_TransactionalWithCommittedEnumValues(t *testing.T) {
+	stmts := []string{`ALTER TYPE "s" ADD VALUE 'c';`, `ALTER TABLE "t" ALTER COLUMN "s" SET DEFAULT 'c';`, `DROP TABLE "x";`}
+	err := newApplyError(stmts, true, &provider.ExecError{Index: 2, Statement: stmts[2], Err: errors.New("boom"), Committed: 1})
+	if len(err.Applied()) != 1 || len(err.NotApplied()) != 2 {
+		t.Errorf("applied %q, not applied %q", err.Applied(), err.NotApplied())
+	}
+	msg := err.Error()
+	for _, want := range []string{"enum values were added first", "Applied (1 of 3):\n  ALTER TYPE", "Not applied (2):"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message lacks %q:\n%s", want, msg)
+		}
 	}
 }

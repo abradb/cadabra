@@ -223,7 +223,7 @@ func (p *MySQLProvider) Execute(statements []string, progress func(i int)) error
 			progress(i)
 		}
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
-			return &provider.ExecError{Index: i, Statement: stmt, Err: err}
+			return &provider.ExecError{Index: i, Statement: stmt, Err: err, Committed: i}
 		}
 	}
 	return nil

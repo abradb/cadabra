@@ -79,12 +79,20 @@ type Rendering struct {
 
 // ExecError is returned by Provider.Execute when a statement fails.
 type ExecError struct {
-	Index     int    // position of the failed statement in the statements passed to Execute
+	Index     int    // position of the failed statement in the statements passed to Execute; -1 if unknown
 	Statement string // the statement that failed
 	Err       error
+
+	// Committed is how many of the statements, from the start, were committed before
+	// the failure and stay applied: all before Index for a provider without
+	// transactional DDL, and for one with it, any committed in an earlier transaction.
+	Committed int
 }
 
 func (e *ExecError) Error() string {
+	if e.Statement == "" {
+		return e.Err.Error()
+	}
 	return fmt.Sprintf("failed to execute %q: %v", e.Statement, e.Err)
 }
 
