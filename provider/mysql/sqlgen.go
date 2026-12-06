@@ -73,6 +73,11 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return generateDropCheck(op)
 	case schema.OpCreateEnum, schema.OpDropEnum, schema.OpAlterEnum:
 		return nil, errEnumBlock
+	case schema.OpAddPrimaryKey:
+		return []string{fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s);",
+			backtick(op.Table), backtickCols(op.PrimaryKey))}, nil
+	case schema.OpDropPrimaryKey:
+		return []string{fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY;", backtick(op.Table))}, nil
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}

@@ -196,6 +196,10 @@ func printModifyOp(w io.Writer, op schema.Operation) {
 		green.Fprintf(w, "    + check %q (%s) will be added\n", op.Check.Name, op.Check.Expr)
 	case schema.OpDropCheck:
 		red.Fprintf(w, "    - check %q will be removed\n", op.Check.Name)
+	case schema.OpAddPrimaryKey:
+		green.Fprintf(w, "    + primary key (%s) will be added\n", strings.Join(op.PrimaryKey, ", "))
+	case schema.OpDropPrimaryKey:
+		red.Fprintf(w, "    - primary key (%s) will be removed\n", strings.Join(op.PrimaryKey, ", "))
 	}
 }
 

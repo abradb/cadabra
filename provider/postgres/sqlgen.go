@@ -73,6 +73,17 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return generateDropEnum(op)
 	case schema.OpAlterEnum:
 		return generateAlterEnum(op)
+	case schema.OpAddPrimaryKey:
+		return []string{fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s);",
+			qualifyTable(op.SchemaName, op.Table), quoteCols(op.PrimaryKey))}, nil
+	case schema.OpDropPrimaryKey:
+		name := op.TableDef.PrimaryKeyName
+		if name == "" {
+			// Not read from the database (e.g. a state file): use PostgreSQL's default name.
+			name = op.Table + "_pkey"
+		}
+		return []string{fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;",
+			qualifyTable(op.SchemaName, op.Table), quoteIdent(name))}, nil
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}

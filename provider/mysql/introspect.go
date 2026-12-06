@@ -56,7 +56,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 	rows, err := db.Query(
 		`SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
 		        NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE,
-		        COLUMN_DEFAULT, EXTRA, COLUMN_KEY, COLUMN_COMMENT
+		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
 		 FROM information_schema.COLUMNS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 		 ORDER BY ORDINAL_POSITION`, database, table.Name)
@@ -75,12 +75,11 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			isNullable string
 			colDefault *string
 			extra      string
-			columnKey  string
 			comment    string
 		)
 
 		if err := rows.Scan(&colName, &dataType, &charMaxLen, &numPrec, &numScale,
-			&isNullable, &colDefault, &extra, &columnKey, &comment); err != nil {
+			&isNullable, &colDefault, &extra, &comment); err != nil {
 			return err
 		}
 
@@ -105,11 +104,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale)
 		}
 
-		// Primary key
-		if columnKey == "PRI" {
-			col.PrimaryKey = true
-			table.PrimaryKey = append(table.PrimaryKey, colName)
-		}
+		// The primary key is read in key order by introspectIndexes.
 		table.Columns = append(table.Columns, col)
 	}
 
@@ -138,8 +133,12 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 			return err
 		}
 
-		// Skip PRIMARY key index
+		// The PRIMARY index is the primary key, in key order.
 		if indexName == "PRIMARY" {
+			table.PrimaryKey = append(table.PrimaryKey, colName)
+			if col := findColumn(table, colName); col != nil {
+				col.PrimaryKey = true
+			}
 			continue
 		}
 

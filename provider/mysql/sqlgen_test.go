@@ -228,3 +228,16 @@ func TestGenerateSQL_RejectsOperationWithoutSQL(t *testing.T) {
 		t.Errorf("expected an error naming the operation, got %v", err)
 	}
 }
+
+func TestGenerateSQL_PrimaryKey(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropPrimaryKey, Table: "t", PrimaryKey: []string{"a"}, TableDef: &schema.Table{Name: "t"}},
+		{Type: schema.OpAddPrimaryKey, Table: "t", PrimaryKey: []string{"b", "a"}, TableDef: &schema.Table{Name: "t"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts,
+		"ALTER TABLE `t` DROP PRIMARY KEY;",
+		"ALTER TABLE `t` ADD PRIMARY KEY (`b`, `a`);")
+}

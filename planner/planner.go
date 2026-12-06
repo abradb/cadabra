@@ -191,7 +191,8 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			s.TablesToDestroy++
 		case schema.OpAddColumn, schema.OpDropColumn, schema.OpAlterColumn,
 			schema.OpAddIndex, schema.OpDropIndex,
-			schema.OpAddForeignKey, schema.OpDropForeignKey:
+			schema.OpAddForeignKey, schema.OpDropForeignKey,
+			schema.OpAddPrimaryKey, schema.OpDropPrimaryKey:
 			key := op.SchemaName + "." + op.Table
 			if !modifiedTables[key] {
 				modifiedTables[key] = true

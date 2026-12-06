@@ -1,6 +1,9 @@
 package schema
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // OperationType represents the kind of migration operation.
 type OperationType int
@@ -20,6 +23,8 @@ const (
 	OpCreateEnum
 	OpDropEnum
 	OpAlterEnum
+	OpAddPrimaryKey
+	OpDropPrimaryKey
 )
 
 // String returns a human-readable name for the operation type.
@@ -53,6 +58,10 @@ func (ot OperationType) String() string {
 		return "DropEnum"
 	case OpAlterEnum:
 		return "AlterEnum"
+	case OpAddPrimaryKey:
+		return "AddPrimaryKey"
+	case OpDropPrimaryKey:
+		return "DropPrimaryKey"
 	default:
 		return "Unknown"
 	}
@@ -68,10 +77,11 @@ type Operation struct {
 	NewColumn  *Column // for AlterColumn (the "after" state)
 	Index      *Index
 	ForeignKey *ForeignKey
-	Check      *Check // for AddCheck, DropCheck
-	Enum       *Enum  // for CreateEnum, DropEnum, AlterEnum
-	OldEnum    *Enum  // for AlterEnum (the "before" state)
-	TableDef   *Table // for CreateTable (full table definition)
+	Check      *Check   // for AddCheck, DropCheck
+	Enum       *Enum    // for CreateEnum, DropEnum, AlterEnum
+	OldEnum    *Enum    // for AlterEnum (the "before" state)
+	TableDef   *Table   // for CreateTable (full table definition); the table for primary key ops
+	PrimaryKey []string // for AddPrimaryKey, DropPrimaryKey: the key's columns
 }
 
 // Priority returns the execution priority for dependency ordering.
@@ -82,6 +92,8 @@ func (o Operation) Priority() int {
 		return 0
 	case OpDropIndex:
 		return 1
+	case OpDropPrimaryKey:
+		return 1 // after the foreign keys that use it, before DROP COLUMN removes it
 	case OpDropColumn:
 		return 2
 	case OpDropTable:
@@ -92,8 +104,8 @@ func (o Operation) Priority() int {
 		return 5
 	case OpAlterColumn:
 		return 6
-	case OpAddIndex:
-		return 7
+	case OpAddIndex, OpAddPrimaryKey:
+		return 7 // after columns exist, before foreign keys that may reference them
 	case OpAddCheck:
 		return 8
 	case OpAddForeignKey:
@@ -131,6 +143,8 @@ func (o Operation) Describe() string {
 		return fmt.Sprintf("%s on foreign key %q of table %s", o.Type, o.ForeignKey.Name, table)
 	case o.Check != nil:
 		return fmt.Sprintf("%s on check %q of table %s", o.Type, o.Check.Name, table)
+	case len(o.PrimaryKey) > 0:
+		return fmt.Sprintf("%s (%s) on table %s", o.Type, strings.Join(o.PrimaryKey, ", "), table)
 	default:
 		return fmt.Sprintf("%s on table %s", o.Type, table)
 	}

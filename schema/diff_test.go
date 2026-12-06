@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -386,5 +387,96 @@ func TestDiff_EmptyCommentIsNoComment(t *testing.T) {
 	}
 	if ops := Diff(table(&empty), table(nil)); len(ops) != 0 {
 		t.Errorf("an empty comment should match no comment, got %d operations", len(ops))
+	}
+}
+
+func opTypes(ops []Operation) string {
+	var out []string
+	for _, op := range ops {
+		s := op.Type.String() + " " + op.Table
+		if op.ForeignKey != nil {
+			s += "." + op.ForeignKey.Name
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, ", ")
+}
+
+func TestDiff_AddPrimaryKeyToExistingColumn(t *testing.T) {
+	current := &Schema{Tables: []*Table{{
+		Name: "users", SchemaName: "public",
+		Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}}},
+	}}}
+	desired := &Schema{Tables: []*Table{{
+		Name: "users", SchemaName: "public",
+		Columns:    []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true}},
+		PrimaryKey: []string{"id"},
+	}}}
+
+	if got, want := opTypes(Diff(desired, current)), "AlterColumn users, AddPrimaryKey users"; got != want {
+		t.Errorf("ops = %s, want %s", got, want)
+	}
+	if ops := Diff(desired, desired); len(ops) != 0 {
+		t.Errorf("same primary key should have no changes, got %s", opTypes(ops))
+	}
+}
+
+func TestDiff_PrimaryKeyColumnOrderMatters(t *testing.T) {
+	table := func(pk ...string) *Schema {
+		return &Schema{Tables: []*Table{{
+			Name: "t", SchemaName: "public",
+			Columns: []*Column{
+				{Name: "a", Type: ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true},
+				{Name: "b", Type: ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true},
+			},
+			PrimaryKey: pk,
+		}}}
+	}
+	if got, want := opTypes(Diff(table("b", "a"), table("a", "b"))), "DropPrimaryKey t, AddPrimaryKey t"; got != want {
+		t.Errorf("ops = %s, want %s", got, want)
+	}
+}
+
+func TestDiff_ChangePrimaryKeyRebuildsDependentForeignKeys(t *testing.T) {
+	build := func(pk string) *Schema {
+		return &Schema{Tables: []*Table{
+			{
+				Name: "users", SchemaName: "public",
+				Columns: []*Column{
+					{Name: "id", Type: ColumnType{Generic: "integer"}, NotNull: true},
+					{Name: "uuid", Type: ColumnType{Generic: "uuid"}, NotNull: true, Unique: true},
+				},
+				PrimaryKey: []string{pk},
+			},
+			{
+				Name: "posts", SchemaName: "public",
+				Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}},
+				ForeignKeys: []*ForeignKey{
+					{Name: "fk_posts_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}},
+				},
+			},
+		}}
+	}
+	current, desired := build("id"), build("uuid")
+
+	got := opTypes(Diff(desired, current))
+	want := "DropForeignKey posts.fk_posts_user, DropPrimaryKey users, AddPrimaryKey users, AddForeignKey posts.fk_posts_user"
+	if got != want {
+		t.Errorf("ops = %s\nwant %s", got, want)
+	}
+}
+
+func TestDiff_DropPrimaryKey(t *testing.T) {
+	current := &Schema{Tables: []*Table{{
+		Name: "t", SchemaName: "public",
+		Columns:    []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true}},
+		PrimaryKey: []string{"id"},
+	}}}
+	desired := &Schema{Tables: []*Table{{
+		Name: "t", SchemaName: "public",
+		Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}, NotNull: true}},
+	}}}
+	if got, want := opTypes(Diff(desired, current)), "DropPrimaryKey t"; got != want {
+		t.Errorf("ops = %s, want %s", got, want)
 	}
 }

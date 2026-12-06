@@ -27,6 +27,10 @@ type Table struct {
 	ForeignKeys []*ForeignKey
 	Checks      []*Check
 	PrimaryKey  []string // column names composing the primary key
+
+	// PrimaryKeyName is the primary key constraint's name when it was read from a
+	// database. It is used to drop the constraint and is not compared.
+	PrimaryKeyName string `json:"-"`
 }
 
 // Column represents a table column.

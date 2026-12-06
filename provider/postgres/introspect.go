@@ -196,24 +196,25 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 
 func (p *PostgresProvider) introspectPrimaryKey(ctx context.Context, table *schema.Table) error {
 	rows, err := p.conn.Query(ctx,
-		`SELECT kcu.column_name
-		 FROM information_schema.table_constraints tc
-		 JOIN information_schema.key_column_usage kcu
-		   ON tc.constraint_name = kcu.constraint_name
-		   AND tc.table_schema = kcu.table_schema
-		 WHERE tc.constraint_type = 'PRIMARY KEY'
-		   AND tc.table_schema = $1 AND tc.table_name = $2
-		 ORDER BY kcu.ordinal_position`, table.SchemaName, table.Name)
+		`SELECT con.conname, a.attname
+		 FROM pg_constraint con
+		 JOIN pg_class rel ON rel.oid = con.conrelid
+		 JOIN pg_namespace n ON n.oid = rel.relnamespace
+		 CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+		 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+		 WHERE con.contype = 'p' AND n.nspname = $1 AND rel.relname = $2
+		 ORDER BY k.ord`, table.SchemaName, table.Name)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var colName string
-		if err := rows.Scan(&colName); err != nil {
+		var conName, colName string
+		if err := rows.Scan(&conName, &colName); err != nil {
 			return err
 		}
+		table.PrimaryKeyName = conName
 		table.PrimaryKey = append(table.PrimaryKey, colName)
 
 		// Mark the column as primary key

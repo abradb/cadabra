@@ -61,6 +61,10 @@ func Diff(desired, current *Schema) []Operation {
 		ops = append(ops, diffTable(dt, ct)...)
 	}
 
+	// Foreign keys that use a primary key being replaced must be dropped first and
+	// added back afterwards.
+	ops = append(ops, rebuildForeignKeysOnPrimaryKeys(desired, current, ops)...)
+
 	// Sort by priority for correct execution order
 	sort.SliceStable(ops, func(i, j int) bool {
 		return ops[i].Priority() < ops[j].Priority()
@@ -78,6 +82,28 @@ func diffTable(desired, current *Table) []Operation {
 
 	// Diff columns
 	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns)...)
+
+	// Diff the primary key
+	if !stringsEqual(desired.PrimaryKey, current.PrimaryKey) {
+		if len(current.PrimaryKey) > 0 {
+			ops = append(ops, Operation{
+				Type:       OpDropPrimaryKey,
+				Table:      tableName,
+				SchemaName: schemaName,
+				TableDef:   current,
+				PrimaryKey: current.PrimaryKey,
+			})
+		}
+		if len(desired.PrimaryKey) > 0 {
+			ops = append(ops, Operation{
+				Type:       OpAddPrimaryKey,
+				Table:      tableName,
+				SchemaName: schemaName,
+				TableDef:   desired,
+				PrimaryKey: desired.PrimaryKey,
+			})
+		}
+	}
 
 	// Diff indexes
 	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current.Indexes)...)
@@ -511,4 +537,87 @@ func diffEnums(desired, current []*Enum) []Operation {
 	}
 
 	return ops
+}
+
+// rebuildForeignKeysOnPrimaryKeys returns the operations that drop every current foreign
+// key referencing a primary key that is being dropped, and add back the ones that are
+// still declared. Neither database lets a primary key be dropped while a foreign key
+// depends on it.
+func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) []Operation {
+	type fkKey struct{ schema, table, name string }
+	dropping := map[fkKey]bool{}
+	adding := map[fkKey]bool{}
+	var droppedPKs []Operation
+	for _, op := range ops {
+		switch op.Type {
+		case OpDropForeignKey:
+			dropping[fkKey{op.SchemaName, op.Table, op.ForeignKey.Name}] = true
+		case OpAddForeignKey:
+			adding[fkKey{op.SchemaName, op.Table, op.ForeignKey.Name}] = true
+		case OpDropPrimaryKey:
+			droppedPKs = append(droppedPKs, op)
+		}
+	}
+	if len(droppedPKs) == 0 {
+		return nil
+	}
+
+	desiredTables := tableMap(desired.Tables)
+	var out []Operation
+	for _, ct := range current.Tables {
+		for _, fk := range ct.ForeignKeys {
+			uses := false
+			for _, pk := range droppedPKs {
+				if fk.References == pk.Table && sameStringSet(fk.RefColumns, pk.PrimaryKey) {
+					uses = true
+				}
+			}
+			key := fkKey{ct.SchemaName, ct.Name, fk.Name}
+			if !uses || dropping[key] {
+				continue
+			}
+			out = append(out, Operation{
+				Type:       OpDropForeignKey,
+				Table:      ct.Name,
+				SchemaName: ct.SchemaName,
+				ForeignKey: fk,
+			})
+			dropping[key] = true
+
+			// Add it back if it is still declared and not already being re-created.
+			dt := desiredTables[tableKey(ct)]
+			if dt == nil || adding[key] {
+				continue
+			}
+			for _, dfk := range dt.ForeignKeys {
+				if dfk.Name == fk.Name {
+					out = append(out, Operation{
+						Type:       OpAddForeignKey,
+						Table:      dt.Name,
+						SchemaName: dt.SchemaName,
+						ForeignKey: dfk,
+					})
+					adding[key] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[string]int, len(a))
+	for _, s := range a {
+		seen[s]++
+	}
+	for _, s := range b {
+		if seen[s] == 0 {
+			return false
+		}
+		seen[s]--
+	}
+	return true
 }
