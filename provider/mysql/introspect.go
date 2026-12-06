@@ -311,23 +311,155 @@ func (p *MySQLProvider) introspectChecks(db *sql.DB, database string, table *sch
 		}
 		table.Checks = append(table.Checks, &schema.Check{
 			Name: name,
-			Expr: schema.NormalizeCheckExpr(cleanCheckClause(clause)),
+			Expr: schema.NormalizeCheckExpr(cleanCheckClause(clause, p.reserved)),
 		})
 	}
 
 	return rows.Err()
 }
 
-// charsetIntroducerRe matches charset introducers MySQL adds to string literals, e.g. _utf8mb4'x'.
-var charsetIntroducerRe = regexp.MustCompile(`_[a-z0-9]+'`)
+// cleanCheckClause turns MySQL's rendering of a check clause (information_schema's
+// CHECK_CLAUSE) back into the SQL it stands for:
+//
+//   - CHECK_CLAUSE escapes the expression once more: every ' is written \' and every \
+//     is written \\. That is undone first.
+//   - Charset introducers before string literals, such as _utf8mb4'x', are dropped.
+//   - A quote inside a literal, which MySQL writes as \', is written as two quotes, as
+//     in standard SQL. Other backslash escapes are kept.
+//   - Backticks are removed from a name only when it doesn't need them: a plain name that
+//     is not a reserved word. `order` and `my col` keep theirs, so the expression stays
+//     valid SQL.
+//
+// reserved reports whether a name is a reserved word; nil means unknown, and then every
+// name keeps its backticks.
+func cleanCheckClause(clause string, reserved map[string]bool) string {
+	s := unescapeClause(clause)
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\'':
+			end := literalEnd(s, i)
+			b.WriteString(standardQuotes(s[i:end]))
+			i = end
+		case c == '`':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '`' {
+					if end+1 < len(s) && s[end+1] == '`' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			name := s[i+1 : min(end, len(s))]
+			if reserved != nil && plainNameRe.MatchString(name) && !reserved[strings.ToUpper(name)] {
+				b.WriteString(name)
+			} else {
+				b.WriteString(s[i:min(end+1, len(s))])
+			}
+			i = end + 1
+		case c == '_' && (i == 0 || !isNameChar(s[i-1])):
+			// A charset introducer: _ and a charset name directly before a literal.
+			j := i + 1
+			for j < len(s) && isNameChar(s[j]) {
+				j++
+			}
+			if j > i+1 && j < len(s) && s[j] == '\'' {
+				i = j
+				continue
+			}
+			b.WriteString(s[i:j])
+			i = j
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}
 
-// cleanCheckClause turns MySQL's rendering of a check clause back into plain SQL:
-// it removes identifier backticks, unescapes quotes and drops charset introducers
-// such as _utf8mb4.
-func cleanCheckClause(clause string) string {
-	s := strings.ReplaceAll(clause, "`", "")
-	s = strings.ReplaceAll(s, `\'`, "'")
-	return charsetIntroducerRe.ReplaceAllString(s, "'")
+// plainNameRe matches names that are valid SQL without backticks, unless reserved.
+var plainNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
+
+func isNameChar(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// unescapeClause undoes the escaping CHECK_CLAUSE adds: \' is ' and \\ is \.
+func unescapeClause(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && (s[i+1] == '\'' || s[i+1] == '\\') {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// literalEnd returns the index just past the string literal starting at s[start],
+// allowing for doubled quotes and backslash escapes inside it.
+func literalEnd(s string, start int) int {
+	for i := start + 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '\'':
+			if i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+// standardQuotes rewrites a MySQL string literal's \' escapes as doubled quotes.
+func standardQuotes(lit string) string {
+	if !strings.Contains(lit, `\'`) {
+		return lit
+	}
+	var b strings.Builder
+	for i := 0; i < len(lit); i++ {
+		if lit[i] == '\\' && i+1 < len(lit) {
+			if lit[i+1] == '\'' {
+				b.WriteString("''")
+			} else {
+				b.WriteByte(lit[i])
+				b.WriteByte(lit[i+1])
+			}
+			i++
+			continue
+		}
+		b.WriteByte(lit[i])
+	}
+	return b.String()
+}
+
+// reservedWords returns MySQL's reserved words, upper-cased, or nil if the server
+// doesn't list them.
+func reservedWords(db *sql.DB) map[string]bool {
+	rows, err := db.Query(`SELECT WORD FROM information_schema.KEYWORDS WHERE RESERVED = 1`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	words := map[string]bool{}
+	for rows.Next() {
+		var w string
+		if err := rows.Scan(&w); err != nil {
+			return nil
+		}
+		words[strings.ToUpper(w)] = true
+	}
+	if rows.Err() != nil || len(words) == 0 {
+		return nil
+	}
+	return words
 }
 
 // mysqlDefault converts information_schema's COLUMN_DEFAULT to SQL. MySQL returns

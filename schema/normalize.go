@@ -176,7 +176,8 @@ func hasTopLevelAndOr(s string) bool {
 // ExprEqual reports whether two SQL expressions (check constraints, index predicates)
 // are the same after normalization. Beyond NormalizeCheckExpr, it ignores case and
 // spacing outside string literals, and treats the spellings the databases rewrite to
-// as equal: != and <>, PostgreSQL's ~~ operators and LIKE, = ANY (ARRAY[...]) and IN.
+// as equal: != and <>, PostgreSQL's ~~ operators and LIKE, = ANY (ARRAY[...]) and IN,
+// and a plain name with and without MySQL's backticks.
 func ExprEqual(a, b string) bool {
 	return exprKey(a) == exprKey(b)
 }
@@ -189,12 +190,16 @@ var (
 	anyArrayRe = regexp.MustCompile(`(=any|<>all)\(\(?array\[([^\]]*)\]\)?\)`)
 	// notLikeRe matches MySQL's rendering of NOT LIKE: not x like y.
 	notLikeRe = regexp.MustCompile(`(^|[(\s])not ([a-z_][a-z0-9_.]*) (like|ilike) `)
+	// backtickNameRe matches a MySQL name in backticks that would be the same name
+	// without them, e.g. `order`.
+	backtickNameRe = regexp.MustCompile("`([A-Za-z_][A-Za-z0-9_$]*)`")
 )
 
 // exprKey returns the form of an expression that ExprEqual compares.
 func exprKey(expr string) string {
 	s := lowerOutsideQuotes(NormalizeCheckExpr(expr))
 	s = mapOutsideQuotes(s, func(part string) string {
+		part = backtickNameRe.ReplaceAllString(part, "$1")
 		part = strings.ReplaceAll(part, "!=", "<>")
 		return likeOperatorRe.ReplaceAllStringFunc(part, func(op string) string { return likeWords[op] })
 	})

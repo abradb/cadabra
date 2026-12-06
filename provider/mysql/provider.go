@@ -27,6 +27,7 @@ type MySQLProvider struct {
 	db       *sql.DB
 	config   map[string]string
 	database string
+	reserved map[string]bool // reserved words, read by Introspect
 }
 
 func (p *MySQLProvider) Name() string {
@@ -166,6 +167,7 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 		database, label = schemaNames[0], schemaNames[0]
 	}
 
+	p.reserved = reservedWords(p.db)
 	tables, err := p.introspectTables(p.db, database, label, &result.Warnings)
 	if err != nil {
 		return nil, err
