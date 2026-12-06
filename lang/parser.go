@@ -1,6 +1,7 @@
 package lang
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,14 +123,14 @@ func ParseDir(dir string) (*schema.Schema, error) {
 		}
 		hclFile, diags := parser.ParseHCL(src, file)
 		if diags.HasErrors() {
-			return nil, fmt.Errorf("parse error in %s: %s", file, diags.Error())
+			return nil, fmt.Errorf("syntax error:\n%s", formatDiagnostics(diags))
 		}
 		bodies = append(bodies, hclFile.Body)
 	}
 
 	// Merge all file bodies into one
 	merged := hcl.MergeBodies(bodies)
-	s, err := decodeBody(merged)
+	s, err := decodeBody(merged, columnSources(bodies))
 	if err != nil {
 		return nil, err
 	}
@@ -179,9 +180,9 @@ func ParseBytes(src []byte, filename string) (*schema.Schema, error) {
 	parser := hclparse.NewParser()
 	hclFile, diags := parser.ParseHCL(src, filename)
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("parse error: %s", diags.Error())
+		return nil, fmt.Errorf("syntax error:\n%s", formatDiagnostics(diags))
 	}
-	s, err := decodeBody(hclFile.Body)
+	s, err := decodeBody(hclFile.Body, columnSources([]hcl.Body{hclFile.Body}))
 	if err != nil {
 		return nil, err
 	}
@@ -189,14 +190,16 @@ func ParseBytes(src []byte, filename string) (*schema.Schema, error) {
 	return s, nil
 }
 
-func decodeBody(body hcl.Body) (*schema.Schema, error) {
+// decodeBody decodes the merged body of the schema files. columns gives, for the n-th
+// table block, where each of its columns is declared, for error messages.
+func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, error) {
 	var root hclRoot
 
 	evalCtx := buildEvalContext()
 
 	diags := gohcl.DecodeBody(body, evalCtx, &root)
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("decode error: %s", diags.Error())
+		return nil, fmt.Errorf("invalid schema file:\n%s", formatDiagnostics(diags))
 	}
 
 	result := &schema.Schema{}
@@ -219,9 +222,13 @@ func decodeBody(body hcl.Body) (*schema.Schema, error) {
 	}
 
 	// Parse tables
-	for _, ht := range root.Tables {
+	for i, ht := range root.Tables {
 		table, err := decodeTable(ht)
 		if err != nil {
+			var ce *columnError
+			if errors.As(err, &ce) && i < len(columns) && columns[i][ce.column] != "" {
+				return nil, fmt.Errorf("%s: table %q: %w", columns[i][ce.column], ht.Name, err)
+			}
 			return nil, fmt.Errorf("table %q: %w", ht.Name, err)
 		}
 		result.Tables = append(result.Tables, table)
@@ -239,13 +246,13 @@ func decodeDatabase(hd hclDatabase, ctx *hcl.EvalContext) (*schema.DatabaseConfi
 	// Decode remaining attributes dynamically
 	attrs, diags := hd.Remain.JustAttributes()
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("database %q: %s", hd.Type, diags.Error())
+		return nil, fmt.Errorf("db %q block:\n%s", hd.Type, formatDiagnostics(diags))
 	}
 
 	for name, attr := range attrs {
 		val, diags := attr.Expr.Value(ctx)
 		if diags.HasErrors() {
-			return nil, fmt.Errorf("database %q attribute %q: %s", hd.Type, name, diags.Error())
+			return nil, fmt.Errorf("db %q block, %s:\n%s", hd.Type, name, formatDiagnostics(diags))
 		}
 
 		switch val.Type() {
@@ -293,7 +300,7 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 	for _, hc := range ht.Columns {
 		col, err := decodeColumn(hc)
 		if err != nil {
-			return nil, fmt.Errorf("column %q: %w", hc.Name, err)
+			return nil, &columnError{column: hc.Name, err: err}
 		}
 		table.Columns = append(table.Columns, col)
 
@@ -372,7 +379,7 @@ func decodeColumn(hc hclColumn) (*schema.Column, error) {
 	//   function call `native("JSONB[]")` -> "__native__:JSONB[]"
 	colType, err := ParseColumnType(hc.Type)
 	if err != nil {
-		return nil, fmt.Errorf("type: %w", err)
+		return nil, fmt.Errorf("type: %w", typeHint(err, hc.Type))
 	}
 	col.Type = colType
 
@@ -442,4 +449,57 @@ func findColumn(t *schema.Table, name string) *schema.Column {
 		}
 	}
 	return nil
+}
+
+// columnError is an error in a column block.
+type columnError struct {
+	column string
+	err    error
+}
+
+func (e *columnError) Error() string { return fmt.Sprintf("column %q: %v", e.column, e.err) }
+func (e *columnError) Unwrap() error { return e.err }
+
+// typeHint adds advice to an error parsing a column type: the generic type the name is
+// probably a typo of, and native() for types specific to a database.
+func typeHint(err error, raw string) error {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if i := strings.Index(name, "("); i >= 0 {
+		name = strings.TrimSpace(name[:i])
+	}
+	hint := fmt.Sprintf(`use native(%q) for a type specific to your database`, strings.TrimSpace(raw))
+	if s := closestType(name); s != "" {
+		hint = fmt.Sprintf("did you mean %s? Or %s", s, hint)
+	}
+	return fmt.Errorf("%w\n  Hint: %s", err, hint)
+}
+
+// columnBlockSchema finds the column blocks of a table block.
+var columnBlockSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
+	{Type: "column", LabelNames: []string{"name"}},
+}}
+
+// columnSources returns, for each table block in order, where each of its columns is
+// declared ("schema.cadabra:12"), for error messages.
+func columnSources(bodies []hcl.Body) []map[string]string {
+	var out []map[string]string
+	for _, body := range bodies {
+		content, _, _ := body.PartialContent(sourceSchema)
+		if content == nil {
+			continue
+		}
+		for _, b := range content.Blocks {
+			if b.Type != "table" {
+				continue
+			}
+			cols := map[string]string{}
+			if inner, _, _ := b.Body.PartialContent(columnBlockSchema); inner != nil {
+				for _, cb := range inner.Blocks {
+					cols[cb.Labels[0]] = fmt.Sprintf("%s:%d", cb.DefRange.Filename, cb.DefRange.Start.Line)
+				}
+			}
+			out = append(out, cols)
+		}
+	}
+	return out
 }
