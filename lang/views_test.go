@@ -101,3 +101,40 @@ CREATE TEMP VIEW scratch AS SELECT 1;`)
 		t.Errorf("warnings = %q", s.Warnings)
 	}
 }
+
+func TestParseAndWrite_MaterializedViews(t *testing.T) {
+	src := `
+materialized_view "totals" {
+  schema    = "reports"
+  as        = "SELECT user_id, count(*) AS n FROM orders GROUP BY user_id"
+  with_data = false
+
+  index "totals_user" {
+    columns = ["user_id"]
+    unique  = true
+  }
+}
+`
+	s, err := ParseBytes([]byte(src), "m.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.Views[0]
+	if !v.Materialized || !v.WithNoData || v.SchemaName != "reports" || len(v.Indexes) != 1 || !v.Indexes[0].Unique || v.Source != "m.cadabra:2" {
+		t.Fatalf("view = %+v", v)
+	}
+	var b bytes.Buffer
+	if err := WriteSchema(s, &b); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseBytes(b.Bytes(), "out.cadabra")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b.String())
+	}
+	if ops := schema.Diff(back, s); len(ops) != 0 || !back.Views[0].WithNoData {
+		t.Errorf("round trip differs:\n%s", b.String())
+	}
+	if !strings.Contains(b.String(), "with_data = false") {
+		t.Errorf("output:\n%s", b.String())
+	}
+}

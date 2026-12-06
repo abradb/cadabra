@@ -236,3 +236,45 @@ func TestValidate_Views(t *testing.T) {
 		t.Errorf("a ; in a string is not a second statement:\n%v", err)
 	}
 }
+
+func TestDiff_MaterializedViews(t *testing.T) {
+	idx := func(name string, cols ...string) *Index { return &Index{Name: name, Columns: cols} }
+	current := &Schema{Views: []*View{
+		{Name: "m", SchemaName: "public", Definition: "SELECT a FROM t", Materialized: true, Indexes: []*Index{idx("m_a", "a"), idx("m_old", "a")}},
+		{Name: "was_view", SchemaName: "public", Definition: "SELECT 1"},
+	}}
+	desired := viewSchema("postgres",
+		&View{Name: "m", SchemaName: "public", Definition: "select a from t", Materialized: true, Indexes: []*Index{idx("m_a", "a"), idx("m_new", "a")}},
+		&View{Name: "was_view", SchemaName: "public", Definition: "SELECT 1", Materialized: true})
+	got := opsOf(Diff(desired, current))
+	if got != "DropView was_view (rebuild), DropIndex m, CreateView was_view (rebuild), AddIndex m" {
+		t.Errorf("ops = %s", got)
+	}
+	// A new query rebuilds it, with its indexes.
+	desired.Views[0].Definition = "SELECT a, b FROM t"
+	desired.Views[0].Columns = []ViewColumn{{Name: "a"}, {Name: "b"}} // a new column last doesn't help
+	current.Views[0].Columns = []ViewColumn{{Name: "a"}}
+	if got := opsOf(Diff(desired, current)); !strings.Contains(got, "CreateView m (rebuild)") || strings.Contains(got, "Index") {
+		t.Errorf("ops = %s", got)
+	}
+}
+
+func TestValidate_MaterializedViews(t *testing.T) {
+	s := &Schema{
+		Database: DatabaseConfig{Type: "mysql"},
+		Tables: []*Table{{Name: "t", SchemaName: "public", Columns: []*Column{{Name: "a", Type: ColumnType{Generic: "integer"}}},
+			Indexes: []*Index{{Name: "idx", Columns: []string{"a"}}}}},
+		Views: []*View{{Name: "m", SchemaName: "public", Definition: "SELECT a FROM t", Materialized: true, Source: "m.cadabra:1",
+			Indexes: []*Index{{Name: "m_a"}}}},
+	}
+	err := Validate(s)
+	if err == nil || !strings.Contains(err.Error(), `m.cadabra:1: materialized view "m": MySQL has no materialized views`) ||
+		!strings.Contains(err.Error(), `index "m_a" has no columns`) {
+		t.Errorf("err = %v", err)
+	}
+	s.Database.Type = "postgres"
+	s.Views[0].Indexes = []*Index{{Name: "idx", Columns: []string{"a"}}}
+	if err := Validate(s); err == nil || !strings.Contains(err.Error(), `the name is already used by index "idx" of materialized view "m"`) {
+		t.Errorf("err = %v", err)
+	}
+}

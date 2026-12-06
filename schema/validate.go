@@ -67,11 +67,10 @@ func (v *validator) run() {
 		managedSchemas[t.SchemaName] = true
 	}
 
-	v.views(tables)
-
 	// PostgreSQL index names are unique per schema; MySQL foreign key and check
 	// constraint names are unique per database.
 	indexNames := map[string]string{}
+	v.views(tables, indexNames)
 	mysqlConstraints := map[string]string{}
 
 	for _, t := range v.s.Tables {
@@ -204,9 +203,10 @@ func (v *validator) run() {
 	}
 }
 
-// views checks the declared views: a name no other view or table of the schema has, and
-// a query that is one statement.
-func (v *validator) views(tables map[string]*Table) {
+// views checks the declared views: a name no other view or table of the schema has, a
+// query that is one statement, and a materialized view's indexes. indexNames records
+// the index names used per schema (see run).
+func (v *validator) views(tables map[string]*Table, indexNames map[string]string) {
 	seen := map[string]*View{}
 	for _, view := range v.s.Views {
 		where := fmt.Sprintf("%s %q", view.Kind(), view.Label())
@@ -219,6 +219,23 @@ func (v *validator) views(tables map[string]*Table) {
 		if t := tables[view.SchemaName+"."+view.Name]; t != nil {
 			v.add(view.Source, "%s has the name of table %q (at %s). A view and a table of the same schema can't "+
 				"have the same name", where, tableLabel(t), t.Source)
+		}
+		if view.Materialized && v.mysql {
+			v.add(view.Source, "%s: MySQL has no materialized views. Use a view, or a table your application fills", where)
+		}
+		for _, idx := range view.Indexes {
+			iw := fmt.Sprintf("%s: index %q", where, idx.Name)
+			if len(idx.Columns) == 0 {
+				v.add(view.Source, "%s has no columns", iw)
+			}
+			if dup := firstDuplicate(idx.Columns); dup != "" {
+				v.add(view.Source, "%s lists column %q more than once", iw, dup)
+			}
+			key := orPublic(view.SchemaName) + "." + idx.Name
+			if other, ok := indexNames[key]; ok {
+				v.add(view.Source, "%s: the name is already used by %s. Index names must be unique per schema", iw, other)
+			}
+			indexNames[key] = fmt.Sprintf("index %q of %s", idx.Name, where)
 		}
 		if strings.TrimSpace(view.Definition) == "" {
 			v.add(view.Source, "%s has an empty query (as)", where)

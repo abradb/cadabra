@@ -16,6 +16,21 @@ func destructiveChange(op schema.Operation, dbType string) string {
 	switch op.Type {
 	case schema.OpDropTable:
 		return fmt.Sprintf("drops table %s and all its rows", tableLabel(op))
+	case schema.OpDropView:
+		// A rebuilt materialized view is described by its CreateView.
+		if op.View.Materialized && !op.Rebuild {
+			return fmt.Sprintf("drops materialized view %q and the rows it stores", op.View.Label())
+		}
+	case schema.OpCreateView:
+		if !op.Rebuild || !op.View.Materialized {
+			return ""
+		}
+		if op.View.WithNoData {
+			return fmt.Sprintf("drops materialized view %q and creates it again empty (with_data = false): it has no rows "+
+				"until it is refreshed", op.View.Label())
+		}
+		return fmt.Sprintf("drops materialized view %q and creates it again, which runs its query to fill it again, "+
+			"while queries that read it wait", op.View.Label())
 	case schema.OpDropColumn:
 		switch {
 		case op.Rebuild && op.Column.Computed != nil && op.NewColumn != nil && op.NewColumn.Computed == nil:

@@ -218,6 +218,18 @@ CREATE VIEW public.customer_orders AS
 
 
 --
+-- Name: order_totals; Type: MATERIALIZED VIEW; Schema: public; Owner: -
+--
+
+CREATE MATERIALIZED VIEW public.order_totals AS
+ SELECT customer_id,
+    sum(total) AS total
+   FROM public.orders
+  GROUP BY customer_id
+  WITH NO DATA;
+
+
+--
 -- Name: invoices id; Type: DEFAULT; Schema: billing; Owner: -
 --
 
@@ -308,6 +320,13 @@ CREATE INDEX idx_orders_customer ON public.orders USING btree (customer_id, stat
 
 
 --
+-- Name: order_totals_customer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX order_totals_customer ON public.order_totals USING btree (customer_id);
+
+
+--
 -- Name: customers customers_touch; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -336,6 +355,13 @@ ALTER TABLE ONLY public.order_items
 
 ALTER TABLE ONLY public.orders
     ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: order_totals; Type: MATERIALIZED VIEW DATA; Schema: public; Owner: -
+--
+
+REFRESH MATERIALIZED VIEW public.order_totals;
 
 
 --

@@ -113,11 +113,21 @@ func writeEnum(e *schema.Enum, w io.Writer) {
 }
 
 func writeView(v *schema.View, w io.Writer) {
-	fmt.Fprintf(w, "view %s {\n", hclString(v.Name))
+	block := "view"
+	if v.Materialized {
+		block = "materialized_view"
+	}
+	fmt.Fprintf(w, "%s %s {\n", block, hclString(v.Name))
 	if v.SchemaName != "" && v.SchemaName != "public" {
 		fmt.Fprintf(w, "  schema = %s\n", hclString(v.SchemaName))
 	}
 	fmt.Fprintf(w, "  as = %s\n", hclString(v.Definition))
+	if v.Materialized && v.WithNoData {
+		fmt.Fprintln(w, "  with_data = false")
+	}
+	for _, idx := range v.Indexes {
+		writeIndex(idx, w)
+	}
 	fmt.Fprintln(w, "}")
 }
 

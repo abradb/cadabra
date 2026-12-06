@@ -249,3 +249,104 @@ view "active_users" {
 	apply(t, inspectDir, result)
 	requireNoChanges(t, plan(t, inspectDir))
 }
+
+const pgMaterialized = `
+materialized_view "user_totals" {
+  as = "SELECT user_id, sum(total) AS spent, count(*) AS orders FROM orders GROUP BY user_id"
+
+  index "user_totals_user" {
+    columns = ["user_id"]
+    unique  = true
+  }
+}
+
+materialized_view "empty_totals" {
+  as        = "SELECT user_id FROM orders"
+  with_data = false
+}
+
+view "top_users" {
+  as = "SELECT user_id FROM user_totals WHERE spent > 100"
+}
+`
+
+func TestPostgres_MaterializedViews(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, viewTables+pgMaterialized)
+	first := applyAndConverge(t, dir)
+	if len(first.Destructive) != 0 {
+		t.Errorf("creating is not destructive: %q", first.Destructive)
+	}
+	conn := pgConnect(t, cfg)
+	defer conn.Close(context.Background())
+	var populated, empty bool
+	if err := conn.QueryRow(context.Background(), `SELECT
+		(SELECT relispopulated FROM pg_class WHERE relname = 'user_totals'),
+		(SELECT relispopulated FROM pg_class WHERE relname = 'empty_totals')`).Scan(&populated, &empty); err != nil || !populated || empty {
+		t.Errorf("populated = %v, %v (%v)", populated, empty, err)
+	}
+
+	// Refreshing the empty one doesn't change the plan.
+	pgExec(t, cfg, "REFRESH MATERIALIZED VIEW empty_totals")
+	requireNoChanges(t, plan(t, dir))
+
+	_, out := inspectRoundTrip(t, "postgres", cfg, newPostgresDB(t), []string{"public"})
+	if !strings.Contains(out, `materialized_view "user_totals"`) || !strings.Contains(out, `index "user_totals_user"`) {
+		t.Errorf("inspect lost the materialized view or its index:\n%s", out)
+	}
+
+	// A new index only adds the index.
+	withIndex := strings.Replace(pgMaterialized, `  with_data = false
+}`, `  with_data = false
+
+  index "empty_totals_user" {
+    columns = ["user_id"]
+  }
+}`, 1)
+	writeProject(t, dir, "postgres", cfg, viewTables+withIndex)
+	result := applyAndConverge(t, dir)
+	if len(result.Operations) != 1 || result.Operations[0].Type != schema.OpAddIndex || result.Operations[0].View == nil {
+		t.Errorf("expected only the index:\n%s", describeOps(result.Operations))
+	}
+
+	// A new query rebuilds the view, and the view that uses it, and is flagged.
+	changed := strings.Replace(withIndex, "sum(total) AS spent", "sum(total) * 2 AS spent", 1)
+	writeProject(t, dir, "postgres", cfg, viewTables+changed)
+	result = applyAndConverge(t, dir)
+	requireViewOp(t, result.Operations, schema.OpCreateView, "user_totals", true)
+	requireViewOp(t, result.Operations, schema.OpCreateView, "top_users", true)
+	if d := strings.Join(result.Destructive, "\n"); !strings.Contains(d, `drops materialized view "user_totals" and creates it again, which runs its query`) {
+		t.Errorf("destructive = %q", result.Destructive)
+	}
+
+	// Removed: dropped, and flagged. top_users was the last view declared in public, so
+	// views there are no longer managed, and it stays.
+	writeProject(t, dir, "postgres", cfg, viewTables+`
+materialized_view "user_totals" {
+  as = "SELECT user_id, sum(total) * 2 AS spent, count(*) AS orders FROM orders GROUP BY user_id"
+}
+`)
+	result = applyAndConverge(t, dir)
+	if d := strings.Join(result.Destructive, "\n"); !strings.Contains(d, `drops materialized view "empty_totals"`) {
+		t.Errorf("destructive = %q", result.Destructive)
+	}
+	for _, op := range result.Operations {
+		if op.View != nil && op.View.Name == "top_users" {
+			t.Errorf("views are no longer managed in public:\n%s", describeOps(result.Operations))
+		}
+	}
+}
+
+func TestMySQL_MaterializedViewsRejected(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, viewTables+`
+materialized_view "totals" {
+  as = "select 1 AS one"
+}
+`)
+	if err := planError(t, dir).Error(); !strings.Contains(err, `materialized view "totals": MySQL has no materialized views`) {
+		t.Errorf("error:\n%s", err)
+	}
+}

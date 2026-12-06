@@ -65,7 +65,7 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName string, warnings *[]string) ([]*schema.View, error) {
 	rows, err := p.conn.Query(ctx,
 		`SELECT c.oid, c.relname, c.relkind = 'm', pg_get_viewdef(c.oid, true),
-		        COALESCE(array_to_string(c.reloptions, ', '), '')
+		        COALESCE(array_to_string(c.reloptions, ', '), ''), c.relispopulated
 		 FROM pg_class c
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
 		 WHERE n.nspname = $1 AND c.relkind IN ('v', 'm')
@@ -86,13 +86,17 @@ func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName strin
 			name, def    string
 			materialized bool
 			options      string
+			populated    bool
 		)
-		if err := rows.Scan(&oid, &name, &materialized, &def, &options); err != nil {
+		if err := rows.Scan(&oid, &name, &materialized, &def, &options, &populated); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		v := &schema.View{Name: name, SchemaName: schemaName, Materialized: materialized,
 			Definition: schema.CleanViewDefinition(schema.DialectStandard, def)}
+		// Written by inspect, so that applying its output creates the view as empty, but
+		// not compared: refreshing the view fills it.
+		v.WithNoData = materialized && !populated
 		if options != "" {
 			*warnings = append(*warnings, fmt.Sprintf("%s %q has options (%s) that cadabra can't declare, so they are "+
 				"left out. A plan that replaces or rebuilds the view drops them", v.Kind(), v.Label(), options))
@@ -111,6 +115,14 @@ func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName strin
 		}
 		if err := p.introspectViewUses(ctx, f.oid, f.view); err != nil {
 			return nil, fmt.Errorf("dependencies of %s: %w", f.view.Label(), err)
+		}
+		if f.view.Materialized {
+			// A materialized view's indexes, read as a table's are.
+			owner := &schema.Table{Name: f.view.Name, SchemaName: schemaName}
+			if err := p.introspectIndexes(ctx, owner, nil, warnings); err != nil {
+				return nil, fmt.Errorf("indexes of %s: %w", f.view.Label(), err)
+			}
+			f.view.Indexes, f.view.SkippedIndexes = owner.Indexes, owner.SkippedIndexes
 		}
 		out = append(out, f.view)
 	}

@@ -898,6 +898,22 @@ func CheckSkippedIndexes(desired, current *Schema) error {
 			}
 		}
 	}
+	currentViews := map[string]*View{}
+	for _, v := range current.Views {
+		currentViews[viewKey(v)] = v
+	}
+	for _, dv := range desired.Views {
+		cv := currentViews[viewKey(dv)]
+		if cv == nil {
+			continue
+		}
+		for _, idx := range dv.Indexes {
+			if reason, ok := cv.SkippedIndexes[idx.Name]; ok {
+				return fmt.Errorf("materialized view %q: index %q already exists in the database, but cadabra can't "+
+					"manage it because %s. Remove the index block, or give it another name", dv.Label(), idx.Name, reason)
+			}
+		}
+	}
 	return nil
 }
 

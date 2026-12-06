@@ -10,7 +10,7 @@ import (
 
 // ParseSQL converts SQL DDL, such as the output of pg_dump --schema-only or mysqldump
 // --no-data, into a Schema. It reads CREATE TABLE, CREATE INDEX, CREATE TYPE ... AS ENUM,
-// CREATE VIEW, COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
+// CREATE VIEW, CREATE MATERIALIZED VIEW, COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
 // key, unique, foreign key, check), ADD COLUMN, and ALTER COLUMN ... SET DEFAULT,
 // SET NOT NULL and ADD GENERATED ... AS IDENTITY. A column whose default is nextval of
 // its sequence becomes serial or bigserial. Types without a generic equivalent are kept
@@ -67,7 +67,6 @@ var skippedObjects = []struct {
 	words []string
 	what  string
 }{
-	{[]string{"CREATE", "MATERIALIZED", "VIEW"}, "materialized view"},
 	{[]string{"CREATE", "RECURSIVE", "VIEW"}, "recursive view"},
 	{[]string{"CREATE", "TEMP", "VIEW"}, "temporary view"},
 	{[]string{"CREATE", "TEMPORARY", "VIEW"}, "temporary view"},
@@ -97,7 +96,12 @@ func (c *sqlConverter) statement(p *sqlParser) error {
 	case p.accept("COMMENT", "ON", "COLUMN"):
 		return c.commentOnColumn(p)
 	case acceptCreateView(p):
-		return c.createView(p)
+		return c.createView(p, false)
+	case p.accept("CREATE", "MATERIALIZED", "VIEW"):
+		return c.createView(p, true)
+	case p.accept("REFRESH", "MATERIALIZED", "VIEW"):
+		c.refresh(p)
+		return nil
 	case p.peek("CREATE", "FULLTEXT", "INDEX"), p.peek("CREATE", "SPATIAL", "INDEX"):
 		c.warn("skipped %s: cadabra can only manage B-tree indexes", p.summary())
 		return nil
@@ -174,10 +178,11 @@ func acceptCreateView(p *sqlParser) bool {
 	return false
 }
 
-// createView reads a view: its name and query. A view with a column list, options or
-// a check option is left out, as cadabra can't declare those. A view created again
+// createView reads a view or materialized view: its name and query, and whether a
+// materialized view is created WITH NO DATA. A view with a column list, options or a
+// check option is left out, as cadabra can't declare those. A view created again
 // replaces the first, as mysqldump creates a placeholder view before the real one.
-func (c *sqlConverter) createView(p *sqlParser) error {
+func (c *sqlConverter) createView(p *sqlParser, materialized bool) error {
 	p.accept("IF", "NOT", "EXISTS")
 	schemaName, name, ok := p.qualifiedName()
 	if !ok {
@@ -187,8 +192,23 @@ func (c *sqlConverter) createView(p *sqlParser) error {
 		c.warn("skipped %s: cadabra can't declare a view's column list or options. Name the columns in the query instead", p.summary())
 		return nil
 	}
+	for materialized && (p.accept("USING") || p.accept("TABLESPACE")) {
+		p.next() // the table access method or tablespace, which cadabra leaves to the database
+	}
 	if !p.accept("AS") {
 		return p.errorf("view %q: expected AS and a query", name)
+	}
+	// A materialized view's query runs to WITH [NO] DATA, if any.
+	withNoData := false
+	if n := len(p.st.toks); materialized && n-p.pos > 2 {
+		last := func(i int) string { return strings.ToUpper(p.st.toks[n-i].text) }
+		switch {
+		case last(3) == "WITH" && last(2) == "NO" && last(1) == "DATA":
+			withNoData = true
+			p.st.toks = p.st.toks[:n-3]
+		case last(2) == "WITH" && last(1) == "DATA":
+			p.st.toks = p.st.toks[:n-2]
+		}
 	}
 	// The query runs to the end, or to a WITH ... CHECK OPTION.
 	end := len(p.st.toks)
@@ -217,7 +237,8 @@ func (c *sqlConverter) createView(p *sqlParser) error {
 	if query == "" {
 		return p.errorf("view %q: expected a query after AS", name)
 	}
-	v := &schema.View{Name: name, SchemaName: orPublic(schemaName), Definition: query}
+	v := &schema.View{Name: name, SchemaName: orPublic(schemaName), Definition: query,
+		Materialized: materialized, WithNoData: withNoData}
 	for i, other := range c.s.Views {
 		if other.SchemaName == v.SchemaName && other.Name == v.Name {
 			c.s.Views[i] = v
@@ -225,6 +246,29 @@ func (c *sqlConverter) createView(p *sqlParser) error {
 		}
 	}
 	c.s.Views = append(c.s.Views, v)
+	return nil
+}
+
+// refresh reads REFRESH MATERIALIZED VIEW, which pg_dump writes after creating a
+// materialized view WITH NO DATA to fill it: the view is declared with data.
+func (c *sqlConverter) refresh(p *sqlParser) {
+	p.accept("CONCURRENTLY")
+	schemaName, name, ok := p.qualifiedName()
+	if !ok || p.accept("WITH", "NO", "DATA") {
+		return
+	}
+	if v := c.materializedView(schemaName, name); v != nil {
+		v.WithNoData = false
+	}
+}
+
+// materializedView returns the materialized view of that name created so far, or nil.
+func (c *sqlConverter) materializedView(schemaName, name string) *schema.View {
+	for _, v := range c.s.Views {
+		if v.Materialized && v.SchemaName == orPublic(schemaName) && v.Name == name {
+			return v
+		}
+	}
 	return nil
 }
 
@@ -822,7 +866,13 @@ func (c *sqlConverter) createIndex(p *sqlParser, unique bool) error {
 		return p.errorf("index %q: expected a table name", name)
 	}
 	t := c.tables[orPublic(schemaName)+"."+tableName]
-	if t == nil {
+	var indexes *[]*schema.Index
+	switch v := c.materializedView(schemaName, tableName); {
+	case t != nil:
+		indexes = &t.Indexes
+	case v != nil:
+		t, indexes = &schema.Table{Name: v.Name, SchemaName: v.SchemaName}, &v.Indexes
+	default:
 		c.warn("skipped index %q: table %q is not created in this SQL", name, tableName)
 		return nil
 	}
@@ -861,7 +911,7 @@ func (c *sqlConverter) createIndex(p *sqlParser, unique bool) error {
 			p.next() // WITH (...), TABLESPACE, NULLS DISTINCT, ...
 		}
 	}
-	t.Indexes = append(t.Indexes, idx)
+	*indexes = append(*indexes, idx)
 	return nil
 }
 

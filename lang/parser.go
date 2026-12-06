@@ -21,6 +21,16 @@ type hclRoot struct {
 	Tables    []hclTable    `hcl:"table,block"`
 	Enums     []hclEnum     `hcl:"enum,block"`
 	Views     []hclView     `hcl:"view,block"`
+
+	MaterializedViews []hclMaterializedView `hcl:"materialized_view,block"`
+}
+
+type hclMaterializedView struct {
+	Name       string     `hcl:"name,label"`
+	SchemaName *string    `hcl:"schema,optional"`
+	As         string     `hcl:"as"`
+	WithData   *bool      `hcl:"with_data,optional"`
+	Indexes    []hclIndex `hcl:"index,block"`
 }
 
 type hclView struct {
@@ -157,6 +167,7 @@ var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "table", LabelNames: []string{"name"}},
 	{Type: "enum", LabelNames: []string{"name"}},
 	{Type: "view", LabelNames: []string{"name"}},
+	{Type: "materialized_view", LabelNames: []string{"name"}},
 }}
 
 // setSources records the file and line each table, enum and view is declared at, for
@@ -175,7 +186,8 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 	}
 	tables, enums := sources["table"], sources["enum"]
-	if views := sources["view"]; len(views) == len(s.Views) {
+	// Views are decoded before materialized views.
+	if views := append(sources["view"], sources["materialized_view"]...); len(views) == len(s.Views) {
 		for i, v := range s.Views {
 			v.Source = views[i]
 		}
@@ -241,6 +253,15 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 	// Parse views
 	for _, hv := range root.Views {
 		result.Views = append(result.Views, decodeView(hv.Name, hv.SchemaName, hv.As))
+	}
+	for _, hm := range root.MaterializedViews {
+		v := decodeView(hm.Name, hm.SchemaName, hm.As)
+		v.Materialized = true
+		v.WithNoData = hm.WithData != nil && !*hm.WithData
+		for _, hi := range hm.Indexes {
+			v.Indexes = append(v.Indexes, decodeIndex(hi))
+		}
+		result.Views = append(result.Views, v)
 	}
 
 	// Parse tables

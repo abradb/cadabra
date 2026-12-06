@@ -175,3 +175,20 @@ func TestCheckViews_DroppedViews(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDestructive_MaterializedViews(t *testing.T) {
+	m := &schema.View{Name: "m", SchemaName: "public", Materialized: true}
+	empty := &schema.View{Name: "e", SchemaName: "public", Materialized: true, WithNoData: true}
+	got := destructiveChanges([]schema.Operation{
+		{Type: schema.OpDropView, View: m},
+		{Type: schema.OpDropView, View: m, Rebuild: true},
+		{Type: schema.OpCreateView, View: m, Rebuild: true},
+		{Type: schema.OpCreateView, View: empty, Rebuild: true},
+		{Type: schema.OpCreateView, View: m},
+		{Type: schema.OpDropView, View: &schema.View{Name: "v"}},
+	}, "postgres")
+	if len(got) != 3 || !strings.Contains(got[0], `drops materialized view "m" and the rows it stores`) ||
+		!strings.Contains(got[1], "runs its query to fill it again") || !strings.Contains(got[2], "creates it again empty") {
+		t.Errorf("destructive = %q", got)
+	}
+}
