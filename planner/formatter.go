@@ -276,7 +276,7 @@ func columnChanges(old, new *schema.Column) []string {
 	if old.Stored != new.Stored {
 		out = append(out, fmt.Sprintf("stored: %v -> %v", old.Stored, new.Stored))
 	}
-	if optional(old.OnUpdate) != optional(new.OnUpdate) {
+	if !schema.OnUpdateEqual(new, old) {
 		out = append(out, fmt.Sprintf("on_update: %s -> %s", showOptional(old.OnUpdate), showOptional(new.OnUpdate)))
 	}
 	if !schema.CharsetsEqual(old, new) {

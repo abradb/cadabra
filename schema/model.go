@@ -71,7 +71,8 @@ type Column struct {
 	Stored   bool    `json:",omitempty"`
 
 	// OnUpdate is MySQL's ON UPDATE CURRENT_TIMESTAMP for timestamp and datetime
-	// columns, as CURRENT_TIMESTAMP or CURRENT_TIMESTAMP(n) (see NormalizeOnUpdate).
+	// columns, as CURRENT_TIMESTAMP or CURRENT_TIMESTAMP(n) (see NormalizeOnUpdate), or
+	// OnUpdateNone for none. nil leaves the database's as it is.
 	OnUpdate *string `json:",omitempty"`
 
 	// Charset and Collation are a MySQL column's character set and collation, when
@@ -442,9 +443,16 @@ type Enum struct {
 // synonyms, with an optional fractional seconds precision.
 var onUpdateRe = regexp.MustCompile(`(?i)^\s*(current_timestamp|now|localtime|localtimestamp)\s*(?:\(\s*([0-6]?)\s*\))?\s*$`)
 
+// OnUpdateNone is the on_update value that removes a column's ON UPDATE.
+const OnUpdateNone = "none"
+
 // NormalizeOnUpdate returns an ON UPDATE value in the form MySQL reports it,
-// CURRENT_TIMESTAMP or CURRENT_TIMESTAMP(n), and whether it is one MySQL accepts.
+// CURRENT_TIMESTAMP or CURRENT_TIMESTAMP(n), or OnUpdateNone, and whether it is one
+// cadabra accepts.
 func NormalizeOnUpdate(v string) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(v), OnUpdateNone) {
+		return OnUpdateNone, true
+	}
 	m := onUpdateRe.FindStringSubmatch(v)
 	if m == nil {
 		return "", false

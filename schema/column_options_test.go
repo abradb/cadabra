@@ -71,3 +71,29 @@ func TestValidate_MySQLColumnOptions(t *testing.T) {
 		`column "ok": charset is supported only on MySQL`,
 		`column "ok": collation is supported only on MySQL`)
 }
+
+// A column that doesn't declare on_update leaves the database's alone; "none" removes it.
+func TestOnUpdateEqual(t *testing.T) {
+	col := func(v string) *Column {
+		if v == "" {
+			return &Column{}
+		}
+		return &Column{OnUpdate: &v}
+	}
+	for _, tc := range []struct {
+		declared, current string
+		want              bool
+	}{
+		{"", "CURRENT_TIMESTAMP", true},
+		{"", "", true},
+		{"now()", "CURRENT_TIMESTAMP", true},
+		{"CURRENT_TIMESTAMP(3)", "CURRENT_TIMESTAMP", false},
+		{"CURRENT_TIMESTAMP", "", false},
+		{"none", "CURRENT_TIMESTAMP", false},
+		{"NONE", "", true},
+	} {
+		if got := OnUpdateEqual(col(tc.declared), col(tc.current)); got != tc.want {
+			t.Errorf("declared %q, current %q: %v, want %v", tc.declared, tc.current, got, tc.want)
+		}
+	}
+}

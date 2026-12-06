@@ -30,6 +30,12 @@ func destructiveChange(op schema.Operation, dbType string) string {
 			return fmt.Sprintf("changes column %q of table %s from %s to %s, which can truncate, round or reject existing values",
 				op.NewColumn.Name, tableLabel(op), op.OldColumn.Type.String(), op.NewColumn.Type.String())
 		}
+		// Removing ON UPDATE CURRENT_TIMESTAMP: the column stops recording changes.
+		if o, n := op.OldColumn.OnUpdate, op.NewColumn.OnUpdate; o != nil && n != nil &&
+			*o != schema.OnUpdateNone && *n == schema.OnUpdateNone {
+			return fmt.Sprintf("removes ON UPDATE %s from column %q of table %s, so it no longer changes when its row is updated",
+				*o, op.NewColumn.Name, tableLabel(op))
+		}
 		// A new character set converts the values, replacing characters it can't hold.
 		from, to := op.OldColumn.DeclaredCharset(), op.NewColumn.DeclaredCharset()
 		if to == "" && op.OldColumn.TableCollation != "" {

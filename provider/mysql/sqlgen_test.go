@@ -571,3 +571,16 @@ func TestNormalizeSchema_Utf8IsUtf8mb3(t *testing.T) {
 		t.Errorf("got %+v, %+v", a, *b.OnUpdate)
 	}
 }
+
+// MODIFY COLUMN replaces the whole definition, so it keeps an ON UPDATE the column
+// doesn't declare, and on_update = "none" removes it.
+func TestGenerateSQL_ModifyKeepsOnUpdate(t *testing.T) {
+	onUpdate, none, comment := "CURRENT_TIMESTAMP", "none", "changed"
+	current := &schema.Column{Name: "at", Type: schema.ColumnType{Generic: "timestamp"}, OnUpdate: &onUpdate}
+	declared := &schema.Column{Name: "at", Type: schema.ColumnType{Generic: "timestamp"}, Comment: &comment}
+	requireStmts(t, alterColumnSQL(t, current, declared),
+		"ALTER TABLE `users` MODIFY COLUMN `at` TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'changed';")
+	declared.OnUpdate = &none
+	requireStmts(t, alterColumnSQL(t, current, declared),
+		"ALTER TABLE `users` MODIFY COLUMN `at` TIMESTAMP COMMENT 'changed';")
+}

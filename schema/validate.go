@@ -307,8 +307,8 @@ func (v *validator) column(t *Table, c *Column) {
 			v.add(t.Source, "%s: on_update is MySQL's ON UPDATE CURRENT_TIMESTAMP, which PostgreSQL doesn't have. "+
 				"Remove it, and set the column in the application or with a trigger, which cadabra doesn't manage", where)
 		case !ok:
-			v.add(t.Source, "%s: on_update = %q is not valid. Use \"CURRENT_TIMESTAMP\", or \"CURRENT_TIMESTAMP(n)\" "+
-				"for a column with n fractional second digits", where, *c.OnUpdate)
+			v.add(t.Source, "%s: on_update = %q is not valid. Use \"CURRENT_TIMESTAMP\", \"CURRENT_TIMESTAMP(n)\" "+
+				"for a column with n fractional second digits, or \"none\" to remove it", where, *c.OnUpdate)
 		case c.Computed != nil:
 			v.add(t.Source, "%s: a computed column can't have on_update", where)
 		}

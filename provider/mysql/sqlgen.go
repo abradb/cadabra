@@ -223,8 +223,13 @@ func modifyColumnDef(op schema.Operation) (string, error) {
 		return cp
 	}
 	o, n := without(op.OldColumn), without(op.NewColumn)
-	if schema.ColumnsEqual(&o, &n) {
+	if schema.ColumnsEqual(&n, &o) {
 		return "", nil
+	}
+	// MODIFY COLUMN replaces the whole definition, so keep what the column doesn't
+	// declare, which cadabra leaves as it is.
+	if n.OnUpdate == nil {
+		n.OnUpdate = o.OnUpdate
 	}
 	return columnDef(&n)
 }
@@ -429,7 +434,9 @@ func columnDef(col *schema.Column) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("column %q: on_update = %q is not CURRENT_TIMESTAMP", col.Name, *col.OnUpdate)
 		}
-		parts = append(parts, "ON UPDATE "+onUpdate)
+		if onUpdate != schema.OnUpdateNone {
+			parts = append(parts, "ON UPDATE "+onUpdate)
+		}
 	}
 	if col.Comment != nil {
 		parts = append(parts, "COMMENT "+quoteString(*col.Comment))

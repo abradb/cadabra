@@ -73,10 +73,15 @@ func TestMySQL_OnUpdateAndCollations(t *testing.T) {
 		t.Errorf("only the columns whose collation isn't the database's should have one:\n%s", out)
 	}
 
-	// Removing on_update removes it, and a new character set is flagged.
-	writeProject(t, dir, "mysql", cfg, mysqlColumnOptionsHCL("", "utf8mb4"))
+	// Leaving on_update out leaves it alone.
+	writeProject(t, dir, "mysql", cfg, mysqlColumnOptionsHCL("", "latin1"))
+	requireNoChanges(t, plan(t, dir))
+
+	// on_update = "none" removes it, and both that and a new character set are flagged.
+	writeProject(t, dir, "mysql", cfg, mysqlColumnOptionsHCL(`    on_update = "none"`, "utf8mb4"))
 	change := applyAndConverge(t, dir)
-	if len(change.Destructive) != 1 || !strings.Contains(change.Destructive[0], `character set of column "legacy"`) {
+	if d := strings.Join(change.Destructive, "\n"); len(change.Destructive) != 2 ||
+		!strings.Contains(d, `character set of column "legacy"`) || !strings.Contains(d, `removes ON UPDATE CURRENT_TIMESTAMP from column "updated_at"`) {
 		t.Errorf("destructive = %v", change.Destructive)
 	}
 	if sql := strings.Join(change.SQL, "\n"); !strings.Contains(sql, "MODIFY COLUMN `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP;") {

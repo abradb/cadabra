@@ -263,7 +263,7 @@ Some changes can't be made in place, so cadabra drops the column and adds it bac
 
 #### MySQL column options
 
-On MySQL, `on_update = "CURRENT_TIMESTAMP"` (or `"CURRENT_TIMESTAMP(3)"` for a column with fractional seconds) sets a `timestamp` or `datetime` column to the current time whenever its row changes. `charset` and `collation` set a column's character set and collation; without them the column has its table's. With only `charset`, the column can have any collation of that character set. PostgreSQL has none of these, so `validate` rejects them there.
+On MySQL, `on_update = "CURRENT_TIMESTAMP"` (or `"CURRENT_TIMESTAMP(3)"` for a column with fractional seconds) sets a `timestamp` or `datetime` column to the current time whenever its row changes. A column without `on_update` keeps whatever the database has, also when cadabra changes the column for another reason; `on_update = "none"` removes it, which `plan` flags. `charset` and `collation` set a column's character set and collation; without them the column has its table's. With only `charset`, the column can have any collation of that character set. PostgreSQL has none of these, so `validate` rejects them there.
 
 ```hcl
 column "updated_at" {
@@ -277,7 +277,7 @@ column "code" {
 }
 ```
 
-`cadabra inspect` writes a column's `collation` when it isn't the database's default, so applying the output to an empty database gives the column the same one. A change of character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost. Earlier versions of cadabra didn't read these options: after upgrading, `plan` shows removing `ON UPDATE` from columns that have it, and changing columns whose collation isn't their table's, until you declare them (`cadabra inspect` shows how).
+`cadabra inspect` writes a column's `collation` when it isn't the database's default, so applying the output to an empty database gives the column the same one. A change of character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost. Earlier versions of cadabra didn't read these options: after upgrading, `plan` shows changing columns whose collation isn't their table's, until you declare them (`cadabra inspect` shows how).
 
 #### Partial indexes
 

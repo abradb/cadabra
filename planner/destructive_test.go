@@ -181,3 +181,12 @@ func TestDestructiveChange_Charset(t *testing.T) {
 		t.Errorf("a collation of the same character set: %q", d)
 	}
 }
+
+func TestDestructiveChange_RemovesOnUpdate(t *testing.T) {
+	onUpdate, none := "CURRENT_TIMESTAMP", "none"
+	op := schema.Operation{Type: schema.OpAlterColumn, Table: "t",
+		OldColumn: &schema.Column{Name: "at", OnUpdate: &onUpdate}, NewColumn: &schema.Column{Name: "at", OnUpdate: &none}}
+	if d := destructiveChange(op, "mysql"); !strings.Contains(d, `removes ON UPDATE CURRENT_TIMESTAMP from column "at"`) {
+		t.Errorf("got %q", d)
+	}
+}

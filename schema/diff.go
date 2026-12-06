@@ -464,8 +464,9 @@ func tableMap(tables []*Table) map[string]*Table {
 	return m
 }
 
-// ColumnsEqual reports whether two columns have the same definition, ignoring the
-// primary key, which is compared at table level.
+// ColumnsEqual reports whether declared column a has the definition of current column
+// b, ignoring the primary key, which is compared at table level. Attributes a doesn't
+// declare that cadabra leaves alone, such as MySQL's ON UPDATE, match any.
 func ColumnsEqual(a, b *Column) bool {
 	return columnsEqual(a, b)
 }
@@ -496,16 +497,27 @@ func columnsEqual(a, b *Column) bool {
 	if a.Computed != nil && !ExprEqual(*a.Computed, *b.Computed) {
 		return false
 	}
-	if onUpdate(a) != onUpdate(b) || !charsetsEqual(a, b) {
+	if !OnUpdateEqual(a, b) || !charsetsEqual(a, b) {
 		return false
 	}
 	return true
 }
 
-// onUpdate returns a column's ON UPDATE value in the form MySQL reports it.
+// OnUpdateEqual reports whether declared column a has the ON UPDATE of current column
+// b. A column that doesn't declare on_update leaves the database's alone, so it matches
+// any; on_update = "none" matches a column without one.
+func OnUpdateEqual(a, b *Column) bool {
+	if a.OnUpdate == nil {
+		return true
+	}
+	return onUpdate(a) == onUpdate(b)
+}
+
+// onUpdate returns a column's ON UPDATE value in the form MySQL reports it, or
+// OnUpdateNone for none.
 func onUpdate(c *Column) string {
 	if c.OnUpdate == nil {
-		return ""
+		return OnUpdateNone
 	}
 	if v, ok := NormalizeOnUpdate(*c.OnUpdate); ok {
 		return v
