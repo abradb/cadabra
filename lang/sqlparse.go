@@ -437,9 +437,23 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 				fkName = t.Name + "_" + name + "_fkey"
 			}
 			sub := p.rest(func(tok token, depth int) bool {
-				return depth == 0 && tok.kind == tokWord && columnStop[strings.ToUpper(tok.text)] &&
-					!(strings.EqualFold(tok.text, "ON") || strings.EqualFold(tok.text, "NULL") ||
-						strings.EqualFold(tok.text, "DEFAULT") || strings.EqualFold(tok.text, "NOT"))
+				if depth > 0 || tok.kind != tokWord {
+					return false
+				}
+				// The words a foreign key shares with column constraints are the key's
+				// only in ON DELETE / ON UPDATE <action>, SET NULL, SET DEFAULT and
+				// NOT DEFERRABLE. Otherwise they start the column's next constraint,
+				// e.g. NOT NULL after ON DELETE SET NULL.
+				switch w := strings.ToUpper(tok.text); w {
+				case "ON":
+					return !referentialActionFollows(p, tok)
+				case "NULL", "DEFAULT":
+					return p.wordBefore(tok) != "SET"
+				case "NOT":
+					return p.wordAfter(tok) != "DEFERRABLE"
+				default:
+					return columnStop[w]
+				}
 			})
 			if err := c.references(sub, t, fkName, []string{name}); err != nil {
 				return err
@@ -884,6 +898,35 @@ func (p *sqlParser) wordAfter(tok token) string {
 		}
 	}
 	return ""
+}
+
+// wordBefore returns the word just before tok, upper-cased, or "" when tok is first or
+// follows something else, such as a parenthesis.
+func (p *sqlParser) wordBefore(tok token) string {
+	for i, t := range p.st.toks {
+		if t.start == tok.start && i > 0 && p.st.toks[i-1].kind == tokWord {
+			return strings.ToUpper(p.st.toks[i-1].text)
+		}
+	}
+	return ""
+}
+
+// referentialActionFollows reports whether the ON at tok starts a foreign key's
+// ON DELETE or ON UPDATE action, rather than MySQL's ON UPDATE CURRENT_TIMESTAMP.
+func referentialActionFollows(p *sqlParser, on token) bool {
+	for i, t := range p.st.toks {
+		if t.start != on.start || i+2 >= len(p.st.toks) {
+			continue
+		}
+		event, action := strings.ToUpper(p.st.toks[i+1].text), strings.ToUpper(p.st.toks[i+2].text)
+		switch {
+		case event == "DELETE":
+			return true
+		case event == "UPDATE":
+			return action == "CASCADE" || action == "RESTRICT" || action == "SET" || action == "NO"
+		}
+	}
+	return false
 }
 
 // name reads a name: unquoted (folded to lower case, except on MySQL) or quoted.

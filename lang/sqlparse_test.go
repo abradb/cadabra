@@ -354,3 +354,48 @@ func TestParseSQL_MySQLColumnOptions(t *testing.T) {
 		t.Errorf("warnings: %v", s.Warnings)
 	}
 }
+
+// Column constraints after an inline REFERENCES belong to the column, not to the
+// foreign key: NOT NULL after ON DELETE SET NULL, and DEFAULT after SET DEFAULT.
+func TestParseSQL_ConstraintsAfterReferences(t *testing.T) {
+	s, err := ParseSQL(`CREATE TABLE p (id integer PRIMARY KEY);
+CREATE TABLE c (
+  a integer REFERENCES p ON DELETE SET NULL NOT NULL,
+  b integer REFERENCES p (id) ON DELETE SET DEFAULT DEFAULT 0 NOT NULL,
+  c integer REFERENCES p (id) ON UPDATE CASCADE ON DELETE CASCADE NOT DEFERRABLE INITIALLY IMMEDIATE NOT NULL UNIQUE,
+  d integer REFERENCES p (id) MATCH FULL DEFAULT 7 CHECK (d > 0),
+  e integer REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED NULL,
+  f integer NOT NULL REFERENCES p (id) ON DELETE SET NULL
+);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.Tables[1]
+	fks := map[string]*schema.ForeignKey{}
+	for _, fk := range c.ForeignKeys {
+		fks[fk.Columns[0]] = fk
+	}
+	for _, tc := range []struct {
+		col, onDelete, onUpdate, def string
+		notNull, unique              bool
+	}{
+		{"a", "set null", "", "", true, false},
+		{"b", "set default", "", "0", true, false},
+		{"c", "cascade", "cascade", "", true, true},
+		{"d", "", "", "7", false, false},
+		{"e", "", "", "", false, false},
+		{"f", "set null", "", "", true, false},
+	} {
+		col, fk := findColumn(c, tc.col), fks[tc.col]
+		if fk == nil || fk.OnDelete != tc.onDelete || fk.OnUpdate != tc.onUpdate || fk.References != "p" {
+			t.Errorf("%s: foreign key %+v", tc.col, fk)
+		}
+		if col.NotNull != tc.notNull || col.Unique != tc.unique || (col.Default == nil) != (tc.def == "") ||
+			(col.Default != nil && *col.Default != tc.def) {
+			t.Errorf("%s: column %+v (default %v)", tc.col, col, ptr(col.Default))
+		}
+	}
+	if len(c.Checks) != 1 || c.Checks[0].Expr != "d > 0" {
+		t.Errorf("checks = %+v", c.Checks)
+	}
+}
