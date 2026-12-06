@@ -300,3 +300,26 @@ func TestWriteSchema_EnumReferencesKeepTheirSchema(t *testing.T) {
 		t.Errorf("parsed output differs in %d operations:\n%s", len(ops), out)
 	}
 }
+
+func TestWriteSchema_ComputedColumns(t *testing.T) {
+	expr, virtualExpr := `concat(name, '"${x}"')`, "price * 2"
+	s := &schema.Schema{Tables: []*schema.Table{{Name: "t", SchemaName: "public", Columns: []*schema.Column{
+		{Name: "label", Type: schema.ColumnType{Generic: "text"}, Computed: &expr, Stored: true},
+		{Name: "double", Type: schema.ColumnType{Generic: "integer"}, Computed: &virtualExpr},
+	}}}}
+	var buf bytes.Buffer
+	if err := WriteSchema(s, &buf); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseBytes(buf.Bytes(), "computed.cadabra")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	cols := got.Tables[0].Columns
+	if *cols[0].Computed != expr || !cols[0].Stored || *cols[1].Computed != virtualExpr || cols[1].Stored {
+		t.Errorf("parsed back as %+v %+v\n%s", cols[0], cols[1], buf.String())
+	}
+	if strings.Count(buf.String(), "stored") != 1 {
+		t.Errorf("stored should be written only when set:\n%s", buf.String())
+	}
+}

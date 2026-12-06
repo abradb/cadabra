@@ -190,6 +190,16 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 
 	oldIdentity, newIdentity := identityMode(oldCol), identityMode(newCol)
 
+	// A computed column becomes a plain one, keeping its values. Any other change to a
+	// computed expression re-creates the column (see schema.Diff), as PostgreSQL before
+	// 17 can't change one in place.
+	switch {
+	case oldCol.Computed != nil && newCol.Computed == nil:
+		alter("DROP EXPRESSION")
+	case newCol.Computed != nil && (oldCol.Computed == nil || !schema.ExprEqual(*oldCol.Computed, *newCol.Computed) || !newCol.Stored):
+		return nil, fmt.Errorf("cannot change how column %q of table %q is computed in place", newCol.Name, op.Table)
+	}
+
 	// Identity is dropped first: an identity column can't get a default or lose NOT NULL.
 	if oldIdentity != "" && newIdentity == "" {
 		alter("DROP IDENTITY")
@@ -359,6 +369,15 @@ func columnDef(col *schema.Column) (string, error) {
 	// Identity column
 	if mode := identityMode(col); mode != "" {
 		parts = append(parts, "GENERATED "+mode+" AS IDENTITY")
+	}
+
+	// Computed column. Validation allows only stored ones: virtual ones need
+	// PostgreSQL 18.
+	if col.Computed != nil {
+		if !col.Stored {
+			return "", fmt.Errorf("column %q: computed columns on PostgreSQL must be stored (stored = true)", col.Name)
+		}
+		parts = append(parts, "GENERATED ALWAYS AS ("+*col.Computed+") STORED")
 	}
 
 	if col.NotNull {

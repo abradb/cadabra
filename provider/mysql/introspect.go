@@ -55,7 +55,7 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *schema.Table) error {
 	rows, err := db.Query(
 		`SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
-		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
+		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION
 		 FROM information_schema.COLUMNS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 		 ORDER BY ORDINAL_POSITION`, database, table.Name)
@@ -73,10 +73,11 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			colDefault *string
 			extra      string
 			comment    string
+			generation sql.NullString
 		)
 
 		if err := rows.Scan(&colName, &dataType, &columnType,
-			&isNullable, &colDefault, &extra, &comment); err != nil {
+			&isNullable, &colDefault, &extra, &comment, &generation); err != nil {
 			return err
 		}
 
@@ -87,6 +88,15 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 		}
 		if comment != "" {
 			col.Comment = &comment
+		}
+
+		// A computed column: EXTRA says VIRTUAL GENERATED or STORED GENERATED, and the
+		// expression is escaped like a check clause.
+		if strings.Contains(extra, "VIRTUAL GENERATED") || strings.Contains(extra, "STORED GENERATED") {
+			expr := schema.NormalizeCheckExpr(cleanCheckClause(generation.String, p.reserved))
+			col.Computed = &expr
+			col.Stored = strings.Contains(extra, "STORED GENERATED")
+			col.Default = nil
 		}
 
 		// AUTO_INCREMENT on int and bigint is serial and bigserial. On any other type

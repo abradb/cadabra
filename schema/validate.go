@@ -281,6 +281,23 @@ func (v *validator) column(t *Table, c *Column) {
 		}
 	}
 
+	switch {
+	case c.Computed == nil && c.Stored:
+		v.add(t.Source, "%s: stored applies only to computed columns. Add computed = \"<expression>\", or remove stored", where)
+	case c.Computed == nil:
+	case strings.TrimSpace(*c.Computed) == "":
+		v.add(t.Source, "%s: computed is empty", where)
+	case c.Default != nil:
+		v.add(t.Source, "%s: a computed column can't also have a default. Remove one of them", where)
+	case c.Generated != nil:
+		v.add(t.Source, "%s: a computed column can't also be an identity column (generated). Remove one of them", where)
+	case c.Type.Native == nil && (strings.EqualFold(c.Type.Generic, "serial") || strings.EqualFold(c.Type.Generic, "bigserial")):
+		v.add(t.Source, "%s: a computed column can't be serial. Use an integer type", where)
+	case !v.mysql && !c.Stored:
+		v.add(t.Source, "%s: computed columns on PostgreSQL must set stored = true. cadabra supports only stored "+
+			"computed columns there, which every supported PostgreSQL version has", where)
+	}
+
 	if name, ok := c.Type.EnumName(); ok {
 		ref := name
 		if c.Type.EnumSchema != "" {

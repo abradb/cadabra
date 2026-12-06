@@ -17,11 +17,23 @@ func destructiveChange(op schema.Operation, dbType string) string {
 	case schema.OpDropTable:
 		return fmt.Sprintf("drops table %s and all its rows", tableLabel(op))
 	case schema.OpDropColumn:
+		switch {
+		case op.Rebuild && op.Column.Computed != nil:
+			return fmt.Sprintf("drops computed column %q of table %s and adds it back to change how it is computed, "+
+				"which computes its values again and rebuilds the indexes, keys and checks that use it", op.Column.Name, tableLabel(op))
+		case op.Rebuild:
+			return fmt.Sprintf("drops column %q of table %s and its data, to add it back as a computed column", op.Column.Name, tableLabel(op))
+		}
 		return fmt.Sprintf("drops column %q of table %s and its data", op.Column.Name, tableLabel(op))
 	case schema.OpAlterColumn:
 		if !op.OldColumn.Type.Equal(op.NewColumn.Type) && !typeChangeKeepsData(op.OldColumn.Type, op.NewColumn.Type, dbType) {
 			return fmt.Sprintf("changes column %q of table %s from %s to %s, which can truncate, round or reject existing values",
 				op.NewColumn.Name, tableLabel(op), op.OldColumn.Type.String(), op.NewColumn.Type.String())
+		}
+		// MySQL turns a plain column into a stored computed one in place.
+		if op.OldColumn.Computed == nil && op.NewColumn.Computed != nil {
+			return fmt.Sprintf("makes column %q of table %s computed, which replaces its values with computed ones",
+				op.NewColumn.Name, tableLabel(op))
 		}
 	}
 	return ""

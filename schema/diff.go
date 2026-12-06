@@ -61,7 +61,7 @@ func Diff(desired, current *Schema) []Operation {
 		if !exists {
 			continue
 		}
-		ops = append(ops, diffTable(dt, ct)...)
+		ops = append(ops, diffTable(dt, ct, desired.Database.Type)...)
 	}
 
 	// Foreign keys that use a primary key or unique key being dropped or replaced must
@@ -114,16 +114,20 @@ func createSchemas(desired, current *Schema) []Operation {
 
 // diffTable compares two versions of the same table and returns the operations
 // needed to transform current into desired.
-func diffTable(desired, current *Table) []Operation {
+func diffTable(desired, current *Table, dbType string) []Operation {
 	var ops []Operation
 	schemaName := desired.SchemaName
 	tableName := desired.Name
 
+	// Columns the database can't change in place are dropped and added again, and so
+	// are the keys, indexes, foreign keys and checks that use them.
+	rebuilt := rebuiltColumns(desired, current, dbType)
+
 	// Diff columns
-	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns)...)
+	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns, rebuilt)...)
 
 	// Diff the primary key
-	if !stringsEqual(desired.PrimaryKey, current.PrimaryKey) {
+	if !stringsEqual(desired.PrimaryKey, current.PrimaryKey) || usesAny(current.PrimaryKey, rebuilt) {
 		if len(current.PrimaryKey) > 0 {
 			ops = append(ops, Operation{
 				Type:       OpDropPrimaryKey,
@@ -145,18 +149,115 @@ func diffTable(desired, current *Table) []Operation {
 	}
 
 	// Diff indexes
-	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current)...)
+	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current, rebuilt)...)
 
 	// Diff foreign keys
-	ops = append(ops, diffForeignKeys(tableName, schemaName, desired.ForeignKeys, current.ForeignKeys)...)
+	ops = append(ops, diffForeignKeys(tableName, schemaName, desired.ForeignKeys, current.ForeignKeys, rebuilt)...)
 
 	// Diff check constraints
-	ops = append(ops, diffChecks(tableName, schemaName, desired.Checks, current.Checks)...)
+	ops = append(ops, diffChecks(tableName, schemaName, desired.Checks, current.Checks, rebuilt)...)
 
 	return ops
 }
 
-func diffColumns(table, schemaName string, desired, current []*Column) []Operation {
+// rebuiltColumns returns the columns of a table that change in a way the database can't
+// make in place, so they are dropped and added again: on PostgreSQL, a computed
+// column's expression, or a plain column becoming computed; on MySQL, a computed
+// column changing between stored and virtual, or a plain column becoming or ceasing to
+// be a virtual one. Other changes to computed columns are made in place: PostgreSQL can
+// turn a computed column into a plain one, and MySQL can change a computed column's
+// expression and turn a plain column into a stored one and back.
+func rebuiltColumns(desired, current *Table, dbType string) map[string]bool {
+	currentCols := map[string]*Column{}
+	for _, c := range current.Columns {
+		currentCols[c.Name] = c
+	}
+	rebuilt := map[string]bool{}
+	for _, dc := range desired.Columns {
+		cc := currentCols[dc.Name]
+		if cc == nil {
+			continue
+		}
+		was, is := cc.Computed != nil, dc.Computed != nil
+		switch {
+		case !was && !is:
+			continue
+		case dbType == "mysql":
+			if (was && is && cc.Stored != dc.Stored) || (was != is && !(was && cc.Stored) && !(is && dc.Stored)) {
+				rebuilt[dc.Name] = true
+			}
+		case is && (!was || !ExprEqual(*dc.Computed, *cc.Computed) || dc.Stored != cc.Stored):
+			rebuilt[dc.Name] = true
+		}
+	}
+	return rebuilt
+}
+
+// usesAny reports whether any of cols is in set.
+func usesAny(cols []string, set map[string]bool) bool {
+	for _, c := range cols {
+		if set[c] {
+			return true
+		}
+	}
+	return false
+}
+
+// exprUsesAny reports whether a SQL expression mentions one of the columns in set, as a
+// name outside string literals: plain (in any case), or quoted with double quotes or
+// backticks. A false match only rebuilds a check that didn't need it.
+func exprUsesAny(expr string, set map[string]bool) bool {
+	if len(set) == 0 {
+		return false
+	}
+	lower := map[string]bool{}
+	for c := range set {
+		lower[strings.ToLower(c)] = true
+	}
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		switch {
+		case c == '\'':
+			i = quotedEnd(expr, i, '\'')
+		case c == '"' || c == '`':
+			end := quotedEnd(expr, i, c)
+			name := strings.ReplaceAll(expr[i+1:max(i+1, end-1)], string([]byte{c, c}), string(c))
+			if set[name] {
+				return true
+			}
+			i = end
+		case isWordChar(c):
+			j := i
+			for j < len(expr) && (isWordChar(expr[j]) || expr[j] == '$') {
+				j++
+			}
+			if lower[strings.ToLower(expr[i:j])] {
+				return true
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return false
+}
+
+// quotedEnd returns the index just past the quoted text starting at s[start], where a
+// doubled quote character stands for itself.
+func quotedEnd(s string, start int, quote byte) int {
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == quote {
+			if i+1 < len(s) && s[i+1] == quote {
+				i++
+				continue
+			}
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+func diffColumns(table, schemaName string, desired, current []*Column, rebuilt map[string]bool) []Operation {
 	var ops []Operation
 
 	desiredMap := make(map[string]*Column)
@@ -199,6 +300,12 @@ func diffColumns(table, schemaName string, desired, current []*Column) []Operati
 		if !exists {
 			continue
 		}
+		if rebuilt[dc.Name] {
+			ops = append(ops,
+				Operation{Type: OpDropColumn, Table: table, SchemaName: schemaName, Column: cc, Rebuild: true},
+				Operation{Type: OpAddColumn, Table: table, SchemaName: schemaName, Column: dc, Rebuild: true})
+			continue
+		}
 		if columnsEqual(dc, cc) {
 			continue
 		}
@@ -214,7 +321,7 @@ func diffColumns(table, schemaName string, desired, current []*Column) []Operati
 	return ops
 }
 
-func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table) []Operation {
+func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table, rebuilt map[string]bool) []Operation {
 	var ops []Operation
 	current := currentTable.Indexes
 
@@ -259,7 +366,7 @@ func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table
 		if !exists {
 			continue
 		}
-		if indexesEqual(di, ci) {
+		if indexesEqual(di, ci) && !usesAny(ci.Columns, rebuilt) && !exprUsesAny(ci.Where, rebuilt) {
 			continue
 		}
 		ops = append(ops, Operation{
@@ -280,7 +387,7 @@ func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table
 	return ops
 }
 
-func diffForeignKeys(table, schemaName string, desired, current []*ForeignKey) []Operation {
+func diffForeignKeys(table, schemaName string, desired, current []*ForeignKey, rebuilt map[string]bool) []Operation {
 	var ops []Operation
 
 	desiredMap := make(map[string]*ForeignKey)
@@ -323,7 +430,7 @@ func diffForeignKeys(table, schemaName string, desired, current []*ForeignKey) [
 		if !exists {
 			continue
 		}
-		if foreignKeysEqual(dfk, cfk) {
+		if foreignKeysEqual(dfk, cfk) && !usesAny(cfk.Columns, rebuilt) {
 			continue
 		}
 		ops = append(ops, Operation{
@@ -381,6 +488,12 @@ func columnsEqual(a, b *Column) bool {
 		return false
 	}
 	if !stringPtrEqual(a.Generated, b.Generated) {
+		return false
+	}
+	if (a.Computed == nil) != (b.Computed == nil) || a.Stored != b.Stored {
+		return false
+	}
+	if a.Computed != nil && !ExprEqual(*a.Computed, *b.Computed) {
 		return false
 	}
 	return true
@@ -482,7 +595,7 @@ func stringPtrEqual(a, b *string) bool {
 	return *a == *b
 }
 
-func diffChecks(table, schemaName string, desired, current []*Check) []Operation {
+func diffChecks(table, schemaName string, desired, current []*Check, rebuilt map[string]bool) []Operation {
 	var ops []Operation
 
 	desiredMap := make(map[string]*Check)
@@ -525,7 +638,7 @@ func diffChecks(table, schemaName string, desired, current []*Check) []Operation
 		if !exists {
 			continue
 		}
-		if ExprEqual(dc.Expr, cc.Expr) {
+		if ExprEqual(dc.Expr, cc.Expr) && !exprUsesAny(cc.Expr, rebuilt) {
 			continue
 		}
 		ops = append(ops, Operation{
@@ -630,6 +743,11 @@ func rebuildForeignKeysOnDroppedKeys(desired, current *Schema, ops []Operation) 
 		case OpDropIndex:
 			if op.Index.Unique && op.Index.Where == "" {
 				dropped = append(dropped, droppedKey{op.SchemaName, op.Table, op.Index.Columns})
+			}
+		case OpDropColumn:
+			// A column dropped to be added again (Rebuild) loses its unique key too.
+			if op.Column.Unique {
+				dropped = append(dropped, droppedKey{op.SchemaName, op.Table, []string{op.Column.Name}})
 			}
 		case OpAlterColumn:
 			if op.OldColumn.Unique && !op.NewColumn.Unique {

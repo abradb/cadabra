@@ -52,6 +52,8 @@ type hclColumn struct {
 	Default    *string `hcl:"default,optional"`
 	Comment    *string `hcl:"comment,optional"`
 	Generated  *string `hcl:"generated,optional"`
+	Computed   *string `hcl:"computed,optional"`
+	Stored     *bool   `hcl:"stored,optional"`
 }
 
 type hclIndex struct {
@@ -364,6 +366,10 @@ func decodeColumn(hc hclColumn) (*schema.Column, error) {
 		Default:   hc.Default,
 		Comment:   hc.Comment,
 		Generated: hc.Generated,
+		Computed:  hc.Computed,
+	}
+	if hc.Stored != nil {
+		col.Stored = *hc.Stored
 	}
 
 	if hc.NotNull != nil {

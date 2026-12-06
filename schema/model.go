@@ -62,6 +62,13 @@ type Column struct {
 	Comment    *string // nil means no comment
 	Generated  *string // nil = not identity, "always" or "by_default"
 
+	// Computed is the SQL expression of a generated (computed) column, whose value the
+	// database computes from other columns; nil for any other column. Stored keeps the
+	// computed values in the table; otherwise they are computed when read (virtual,
+	// MySQL only).
+	Computed *string `json:",omitempty"`
+	Stored   bool    `json:",omitempty"`
+
 	// UniqueName is the name of the constraint (PostgreSQL) or index (MySQL) behind
 	// Unique, when it was read from a database. It is used to drop that constraint and
 	// is not compared or stored in the state file.

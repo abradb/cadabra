@@ -469,11 +469,13 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 			col.NotNull = true
 			p.group()
 		case p.accept("GENERATED", "ALWAYS", "AS"), p.accept("AS"):
-			p.group()
-			p.accept("STORED")
+			expr, ok := p.groupText()
+			if !ok {
+				return p.errorf("column %q: expected the computed expression in parentheses", name)
+			}
+			col.Computed = &expr
+			col.Stored = p.accept("STORED")
 			p.accept("VIRTUAL")
-			c.warn("column %q of table %q is a generated (computed) column, which cadabra can't declare. "+
-				"It is written as a plain column", name, t.Name)
 		case p.accept("AUTO_INCREMENT"):
 			autoIncrement = true
 		case p.accept("COMMENT"):

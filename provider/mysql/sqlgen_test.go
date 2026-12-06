@@ -515,3 +515,23 @@ func TestGenerateSQL_CreateSchemaCreatesDatabase(t *testing.T) {
 		t.Errorf("got %q, want %q", stmts, want)
 	}
 }
+
+func TestGenerateSQL_ComputedColumns(t *testing.T) {
+	expr, comment := "price * 2", "x"
+	virtual := &schema.Column{Name: "total", Type: schema.ColumnType{Generic: "integer"}, Computed: &expr, NotNull: true, Comment: &comment}
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddColumn, Table: "users", Column: virtual}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, "ALTER TABLE `users` ADD COLUMN `total` INT GENERATED ALWAYS AS (price * 2) VIRTUAL NOT NULL COMMENT 'x';")
+
+	// MySQL changes a stored computed column's expression in place, and turns it into a
+	// plain column.
+	stored := &schema.Column{Name: "total", Type: schema.ColumnType{Generic: "integer"}, Computed: &expr, Stored: true}
+	newExpr := "price * 3"
+	changed := *stored
+	changed.Computed = &newExpr
+	requireStmts(t, alterColumnSQL(t, stored, &changed), "ALTER TABLE `users` MODIFY COLUMN `total` INT GENERATED ALWAYS AS (price * 3) STORED;")
+	plain := &schema.Column{Name: "total", Type: schema.ColumnType{Generic: "integer"}}
+	requireStmts(t, alterColumnSQL(t, stored, plain), "ALTER TABLE `users` MODIFY COLUMN `total` INT;")
+}

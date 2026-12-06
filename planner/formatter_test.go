@@ -52,3 +52,18 @@ func TestFormatPlan_CreateSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestComputedWarnings(t *testing.T) {
+	old, new, same := "(price * (qty)::numeric)", "price * qty", "price*qty"
+	col := func(expr *string) *schema.Column { return &schema.Column{Name: "total", Computed: expr, Stored: true} }
+	ops := []schema.Operation{
+		{Type: schema.OpDropColumn, Table: "items", Column: col(&old), Rebuild: true},
+		{Type: schema.OpDropColumn, Table: "other", Column: col(&old), Rebuild: true},
+		{Type: schema.OpAddColumn, Table: "items", Column: col(&new), Rebuild: true},
+		{Type: schema.OpAlterColumn, Table: "lines", OldColumn: col(&new), NewColumn: col(&same)},
+	}
+	got := computedWarnings(ops)
+	if len(got) != 1 || !strings.Contains(got[0], `column "total" of table "items" differs from the database's ((price * (qty)::numeric))`) {
+		t.Errorf("warnings = %q", got)
+	}
+}

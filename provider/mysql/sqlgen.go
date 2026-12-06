@@ -391,6 +391,15 @@ func columnDef(col *schema.Column) (string, error) {
 
 	parts := []string{backtick(col.Name), myType}
 
+	// Computed column: MySQL's own clause comes right after the type.
+	if col.Computed != nil {
+		storage := "VIRTUAL"
+		if col.Stored {
+			storage = "STORED"
+		}
+		parts = append(parts, "GENERATED ALWAYS AS ("+*col.Computed+") "+storage)
+	}
+
 	// AUTO_INCREMENT for serial types and generated = "by_default"
 	if autoIncrement {
 		parts = append(parts, "NOT NULL", "AUTO_INCREMENT")

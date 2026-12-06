@@ -185,12 +185,18 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 			col.Generated = &generated
 		}
 
-		if generatedCol != "" {
-			// A generated column's expression is stored like a default. cadabra can't
-			// declare generated columns, so don't pass the expression off as a default.
+		// A computed column's expression is stored like a default.
+		switch {
+		case generatedCol == "s" && colDefault != nil:
+			expr := schema.NormalizeCheckExpr(*colDefault)
+			col.Computed, col.Stored = &expr, true
+			colDefault = nil
+		case generatedCol != "":
+			// Virtual (PostgreSQL 18), which cadabra doesn't declare on PostgreSQL. Don't
+			// pass the expression off as a default.
 			*warnings = append(*warnings, fmt.Sprintf(
-				"column %q of table %q is a generated column (GENERATED ALWAYS AS (%s) STORED); "+
-					"cadabra can't declare generated columns, so it is written as a plain column",
+				"column %q of table %q is a virtual generated column (GENERATED ALWAYS AS (%s) VIRTUAL); "+
+					"cadabra can only declare stored ones on PostgreSQL, so it is written as a plain column",
 				colName, table.Name, ptrStr(colDefault)))
 			colDefault = nil
 		}

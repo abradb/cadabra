@@ -198,6 +198,12 @@ func writeColumn(s *schema.Schema, t *schema.Table, col *schema.Column, primaryK
 	if col.Generated != nil {
 		fmt.Fprintf(w, "    generated = %s\n", hclString(*col.Generated))
 	}
+	if col.Computed != nil {
+		fmt.Fprintf(w, "    computed = %s\n", hclString(*col.Computed))
+		if col.Stored {
+			fmt.Fprintln(w, "    stored = true")
+		}
+	}
 
 	fmt.Fprintln(w, "  }")
 }

@@ -151,6 +151,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		return nil, err
 	}
 	ops := schema.Diff(desired, current)
+	warnings = append(warnings, computedWarnings(ops)...)
 
 	// 4. Generate SQL
 	var sqlStmts []string
@@ -289,4 +290,34 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 	}
 
 	return s
+}
+
+// computedWarnings explains a computed column planned to change only because its
+// expression is written differently from how the database stores it: the database
+// rewrites expressions (PostgreSQL adds casts and parentheses), and plan compares the
+// text without asking the database.
+func computedWarnings(ops []schema.Operation) []string {
+	var out []string
+	dropped := map[string]*schema.Column{}
+	for _, op := range ops {
+		var old, new *schema.Column
+		switch {
+		case op.Type == schema.OpDropColumn && op.Rebuild:
+			dropped[op.SchemaName+"\x00"+op.Table+"\x00"+op.Column.Name] = op.Column
+			continue
+		case op.Type == schema.OpAddColumn && op.Rebuild && dropped[op.SchemaName+"\x00"+op.Table+"\x00"+op.Column.Name] != nil:
+			old, new = dropped[op.SchemaName+"\x00"+op.Table+"\x00"+op.Column.Name], op.Column
+		case op.Type == schema.OpAlterColumn:
+			old, new = op.OldColumn, op.NewColumn
+		default:
+			continue
+		}
+		if old.Computed == nil || new.Computed == nil || schema.ExprEqual(*old.Computed, *new.Computed) {
+			continue
+		}
+		out = append(out, fmt.Sprintf("the computed expression of column %q of table %q differs from the database's (%s). "+
+			"If it is the same expression written differently, write it as stored, which is how cadabra inspect prints it, "+
+			"or every plan will change the column", new.Name, op.Table, *old.Computed))
+	}
+	return out
 }

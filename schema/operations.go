@@ -85,6 +85,10 @@ type Operation struct {
 	OldEnum    *Enum    // for AlterEnum (the "before" state)
 	TableDef   *Table   // for CreateTable (full table definition); the table for primary key ops
 	PrimaryKey []string // for AddPrimaryKey, DropPrimaryKey: the key's columns
+
+	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
+	// can't change in place, such as a computed column whose expression changes.
+	Rebuild bool `json:",omitempty"`
 }
 
 // Priority returns the execution priority for dependency ordering.

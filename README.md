@@ -11,7 +11,7 @@ Atlas paywalls views, triggers, functions, linting, and visualization behind $9/
 
 ## Features
 
-- **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, and identity columns
+- **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, identity columns and computed columns
 - **Multi-database** support for PostgreSQL (15+) and MySQL (8.4+) with a generic type system, tested in CI against every supported version
 - **Terraform-style workflow** where `plan` shows a colored diff and `apply` executes it
 - **Reverse engineering** with `cadabra inspect` to introspect an existing database into `.cadabra` files
@@ -235,13 +235,31 @@ table "posts" {
 }
 ```
 
-Column `default` values, check `expr` values, index `where` predicates and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
+Column `default` values, column `computed` expressions, check `expr` values, index `where` predicates and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
 
 Check `expr` values and index `where` predicates are compared with the database's own rendering of them, which differs from what you wrote (PostgreSQL stores `status IN ('a', 'b')` as `status = ANY (ARRAY['a', 'b'])`, MySQL lower-cases keywords). cadabra ignores differences in case, spacing and parentheses, the usual rewrites (`!=`, `LIKE`, `IN`) and the casts PostgreSQL adds to literals and to text columns. Other casts, such as `price::integer`, are compared, and dollar-quoted (`$$...$$`) and escape (`E'...'`) strings are compared exactly, as plain strings are. On PostgreSQL, when the text still differs, `plan` asks the database how it would store the declared expression, on an empty temporary copy of the table in a transaction that is rolled back, and plans a change only if the two really differ. PostgreSQL evaluates the constant parts of an expression (immutable functions with constant arguments) when it stores it, so this runs with a 5 second statement timeout and a 2 second lock timeout. An expression whose parentheses don't balance, or that contains `;`, `--`, `/*` or `$` outside string literals, is not sent at all. If the database can't render an expression for any of these reasons, or another (for example on a read-only connection), `plan` warns and the difference is planned as a change. Writing expressions the way `cadabra inspect` prints them avoids all of this.
 
 #### Identity columns
 
 `generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected. MySQL also requires an auto-increment column (`serial`, `bigserial` or `generated = "by_default"`) to be the first column of a key: the primary key, an index, or `unique = true`. `validate` checks this.
+
+#### Computed columns
+
+A computed (generated) column's value is computed by the database from other columns of the row. Set `computed` to the SQL expression, and `stored = true` to store the values in the table:
+
+```hcl
+column "total" {
+  type     = "numeric(12,2)"
+  computed = "price * quantity"
+  stored   = true
+}
+```
+
+On PostgreSQL computed columns must be stored. On MySQL, leaving out `stored` makes a virtual column, computed when it is read. A computed column can't have a `default` or be an identity or serial column.
+
+The database stores the expression in its own form: PostgreSQL adds casts and parentheses (`price * quantity` on an `integer` and a `numeric` column becomes `price * (quantity)::numeric`), and MySQL adds parentheses and backticks. cadabra ignores the same differences as for check expressions, but doesn't ask the database to compare computed expressions, so write them the way `cadabra inspect` prints them. Otherwise `plan` warns that the expression differs and plans to change the column every time.
+
+Some changes can't be made in place, so cadabra drops the column and adds it back: on PostgreSQL a new expression or a plain column becoming computed, and on MySQL a change between stored and virtual, or a plain column becoming or ceasing to be virtual. The indexes, keys, foreign keys and checks that use the column are dropped and added back with it. `plan` flags this as a change that can lose data. Views that use the column, and on MySQL other computed columns, aren't rebuilt: PostgreSQL refuses to drop a column a view depends on, MySQL refuses to drop one another computed column uses, and a MySQL view that uses it is left invalid. Other changes are made in place: on PostgreSQL a computed column becoming a plain one, which keeps its values, and on MySQL a new expression, or a plain column becoming stored computed (which replaces its values, and is flagged) and back.
 
 #### Partial indexes
 
@@ -433,7 +451,7 @@ cadabra inspect --url "postgres://..." --schemas "public,analytics"
 
 Types without a generic equivalent are written as `native("...")`, e.g. `native("integer[]")` or `native("int unsigned")`.
 
-Some indexes can't be declared in an `index` block: indexes on expressions (e.g. `lower(email)`), non-B-tree indexes (GIN, GiST, FULLTEXT, ...), and indexes with `INCLUDE` columns, `DESC` columns, prefix lengths or non-default operator classes or collations. `inspect` leaves them out and prints a warning to stderr. `plan` and `apply` never drop or change them, and declaring an index with the same name is an error. Generated (computed) columns are written as plain columns, with a warning.
+Some indexes can't be declared in an `index` block: indexes on expressions (e.g. `lower(email)`), non-B-tree indexes (GIN, GiST, FULLTEXT, ...), and indexes with `INCLUDE` columns, `DESC` columns, prefix lengths or non-default operator classes or collations. `inspect` leaves them out and prints a warning to stderr. `plan` and `apply` never drop or change them, and declaring an index with the same name is an error. Virtual computed columns on PostgreSQL 18 and later are written as plain columns, with a warning.
 
 ### `cadabra convert`
 

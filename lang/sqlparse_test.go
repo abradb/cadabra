@@ -293,3 +293,41 @@ func TestParseSQL_ErrorNamesStatement(t *testing.T) {
 		t.Errorf("expected an error naming the statement, got %v", err)
 	}
 }
+
+func TestParseSQL_ComputedColumns(t *testing.T) {
+	s, err := ParseSQL(`CREATE TABLE t (
+  price integer,
+  total integer GENERATED ALWAYS AS (price * 2) STORED NOT NULL,
+  label text GENERATED ALWAYS AS (lower(name))
+);
+CREATE TABLE m (
+  ` + "`a`" + ` int,
+  ` + "`b`" + ` int AS (` + "`a`" + ` + 1) VIRTUAL,
+  ` + "`c`" + ` int GENERATED ALWAYS AS (` + "`a`" + ` * 2) STORED COMMENT 'x'
+) ENGINE=InnoDB;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		table, column, expr string
+		stored, notNull     bool
+	}{
+		{"t", "total", "price * 2", true, true},
+		{"t", "label", "lower(name)", false, false},
+		{"m", "b", "`a` + 1", false, false},
+		{"m", "c", "`a` * 2", true, false},
+	} {
+		var col *schema.Column
+		for _, tbl := range s.Tables {
+			if tbl.Name == tc.table {
+				col = findColumn(tbl, tc.column)
+			}
+		}
+		if col == nil || col.Computed == nil || *col.Computed != tc.expr || col.Stored != tc.stored || col.NotNull != tc.notNull {
+			t.Errorf("%s.%s = %+v", tc.table, tc.column, col)
+		}
+	}
+	if len(s.Warnings) != 0 {
+		t.Errorf("warnings: %v", s.Warnings)
+	}
+}

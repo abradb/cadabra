@@ -199,14 +199,27 @@ func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 	switch op.Type {
 	case schema.OpAddColumn:
 		desc := describeColumn(op.Column)
+		if op.Rebuild {
+			green.Fprintf(w, "    + column %q (%s) will be added back\n", op.Column.Name, desc)
+			break
+		}
 		green.Fprintf(w, "    + column %q (%s) will be added\n", op.Column.Name, desc)
 	case schema.OpDropColumn:
+		if op.Rebuild {
+			red.Fprintf(w, "    - column %q will be dropped and added back, because the database can't make this change in place. "+
+				"Indexes, keys and checks that use it are rebuilt\n", op.Column.Name)
+			break
+		}
 		red.Fprintf(w, "    - column %q will be removed, with its data\n", op.Column.Name)
 	case schema.OpAlterColumn:
 		yellow.Fprintf(w, "    ~ column %q will be altered\n", op.NewColumn.Name)
 		printColumnChanges(w, op.OldColumn, op.NewColumn)
-		if destructiveChange(op, dbType) != "" {
-			red.Fprintf(w, "        the type change can lose data\n")
+		if d := destructiveChange(op, dbType); d != "" {
+			if op.OldColumn.Type.Equal(op.NewColumn.Type) {
+				red.Fprintf(w, "        its values are replaced by computed ones\n")
+			} else {
+				red.Fprintf(w, "        the type change can lose data\n")
+			}
 		}
 	case schema.OpAddIndex:
 		desc := describeIndex(op.Index)
@@ -257,6 +270,12 @@ func columnChanges(old, new *schema.Column) []string {
 	if optional(old.Generated) != optional(new.Generated) {
 		out = append(out, fmt.Sprintf("generated: %s -> %s", showQuoted(old.Generated), showQuoted(new.Generated)))
 	}
+	if (old.Computed == nil) != (new.Computed == nil) || (old.Computed != nil && !schema.ExprEqual(*old.Computed, *new.Computed)) {
+		out = append(out, fmt.Sprintf("computed: %s -> %s", showOptional(old.Computed), showOptional(new.Computed)))
+	}
+	if old.Stored != new.Stored {
+		out = append(out, fmt.Sprintf("stored: %v -> %v", old.Stored, new.Stored))
+	}
 	return out
 }
 
@@ -296,6 +315,13 @@ func describeColumn(col *schema.Column) string {
 	}
 	if col.Default != nil {
 		parts = append(parts, fmt.Sprintf("default: %s", *col.Default))
+	}
+	if col.Computed != nil {
+		storage := "virtual"
+		if col.Stored {
+			storage = "stored"
+		}
+		parts = append(parts, fmt.Sprintf("computed (%s): %s", storage, *col.Computed))
 	}
 	return strings.Join(parts, ", ")
 }

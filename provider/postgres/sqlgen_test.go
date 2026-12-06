@@ -541,3 +541,27 @@ func TestMapType_EnumIsQualifiedWithItsSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateSQL_ComputedColumns(t *testing.T) {
+	expr := "price * 2"
+	stored := &schema.Column{Name: "total", Type: schema.ColumnType{Generic: "integer"}, Computed: &expr, Stored: true, NotNull: true}
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddColumn, Table: "users", Column: stored}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, `ALTER TABLE "users" ADD COLUMN "total" INTEGER GENERATED ALWAYS AS (price * 2) STORED NOT NULL;`)
+
+	// Computed to plain keeps the values.
+	plain := &schema.Column{Name: "total", Type: schema.ColumnType{Generic: "integer"}, NotNull: true}
+	requireStmts(t, alterColumnSQL(t, stored, plain), `ALTER TABLE "users" ALTER COLUMN "total" DROP EXPRESSION;`)
+
+	// Virtual computed columns and in-place expression changes are refused.
+	virtual := *stored
+	virtual.Stored = false
+	if _, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddColumn, Table: "users", Column: &virtual}}); err == nil {
+		t.Error("expected an error for a virtual computed column")
+	}
+	if _, err := GenerateSQL([]schema.Operation{{Type: schema.OpAlterColumn, Table: "users", OldColumn: plain, NewColumn: stored}}); err == nil {
+		t.Error("expected an error for making a column computed in place")
+	}
+}

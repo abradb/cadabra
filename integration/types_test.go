@@ -55,13 +55,14 @@ func TestPostgres_InspectTypes(t *testing.T) {
 		`type = "timestamptz(3)"`,
 		`type = "char(2)"`,
 		`type = "enum.mood"`,
+		`computed = "id * 2"`,
 	} {
 		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output is missing %s:\n%s", want, out)
 		}
 	}
-	if len(inspected.Warnings) != 1 || !strings.Contains(inspected.Warnings[0], `"total"`) {
-		t.Errorf("expected a warning about the generated column, got %v", inspected.Warnings)
+	if len(inspected.Warnings) != 0 {
+		t.Errorf("expected no warnings, got %v", inspected.Warnings)
 	}
 }
 
