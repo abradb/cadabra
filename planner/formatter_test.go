@@ -67,3 +67,27 @@ func TestComputedWarnings(t *testing.T) {
 		t.Errorf("warnings = %q", got)
 	}
 }
+
+// A flagged column change shows why it is flagged.
+func TestFormatPlan_DestructiveReason(t *testing.T) {
+	text := schema.ColumnType{Generic: "text"}
+	expr := "a * 2"
+	ops := []schema.Operation{
+		{Type: schema.OpAlterColumn, Table: "t", OldColumn: &schema.Column{Name: "c", Type: text, IntrospectedCollation: "latin1_swedish_ci"},
+			NewColumn: &schema.Column{Name: "c", Type: text, Charset: "utf8mb4"}},
+		{Type: schema.OpDropColumn, Table: "t", Column: &schema.Column{Name: "v", Type: text, Computed: &expr}, Rebuild: true},
+	}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Desired: &schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}}}
+	var b strings.Builder
+	FormatPlan(plan, &b)
+	out := b.String()
+	for _, want := range []string{`this changes the character set of column "c" of table "t" from latin1 to utf8mb4`,
+		"MySQL can't roll this back"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "computed ones") {
+		t.Errorf("wrong reason:\n%s", out)
+	}
+}

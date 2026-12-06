@@ -208,6 +208,9 @@ func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 		if op.Rebuild {
 			red.Fprintf(w, "    - column %q will be dropped and added back, because the database can't make this change in place. "+
 				"Indexes, keys and checks that use it are rebuilt\n", op.Column.Name)
+			if dbType == "mysql" {
+				red.Fprintf(w, "      MySQL can't roll this back: if a statement fails after the column is dropped, it stays dropped\n")
+			}
 			break
 		}
 		red.Fprintf(w, "    - column %q will be removed, with its data\n", op.Column.Name)
@@ -216,7 +219,7 @@ func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 		printColumnChanges(w, op.OldColumn, op.NewColumn)
 		if d := destructiveChange(op, dbType); d != "" {
 			if op.OldColumn.Type.Equal(op.NewColumn.Type) {
-				red.Fprintf(w, "        its values are replaced by computed ones\n")
+				red.Fprintf(w, "        this %s\n", d)
 			} else {
 				red.Fprintf(w, "        the type change can lose data\n")
 			}
