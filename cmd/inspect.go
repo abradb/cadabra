@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"github.com/abradb/cadabra/provider"
 	_ "github.com/abradb/cadabra/provider/mysql"
 	_ "github.com/abradb/cadabra/provider/postgres"
+	"github.com/abradb/cadabra/schema"
 	"github.com/spf13/cobra"
 )
 
@@ -71,14 +74,10 @@ func runInspect(cmd *cobra.Command, args []string) error {
 	}
 
 	// Introspect
-	schema, err := prov.Introspect(schemaNames)
+	s, err := prov.Introspect(schemaNames)
 	if err != nil {
 		return fmt.Errorf("introspection failed: %w", err)
 	}
-
-	// Set the database config for output
-	schema.Database.Type = providerType
-	schema.Database.Config = config
 
 	// Output
 	if inspectOutput != "" {
@@ -93,17 +92,29 @@ func runInspect(cmd *cobra.Command, args []string) error {
 		}
 		defer f.Close()
 
-		if err := lang.WriteSchema(schema, f); err != nil {
+		if err := writeInspected(f, cmd.ErrOrStderr(), providerType, config, s); err != nil {
 			return err
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "Schema written to %s\n", outPath)
-	} else {
-		// Write to stdout
-		if err := lang.WriteSchema(schema, cmd.OutOrStdout()); err != nil {
-			return err
-		}
+		return nil
 	}
 
+	// Write to stdout
+	return writeInspected(cmd.OutOrStdout(), cmd.ErrOrStderr(), providerType, config, s)
+}
+
+// writeInspected writes the introspected schema, with a db block built from the
+// connection settings, to out. The password is never written: the db block reads it
+// from DB_PASSWORD, and a hint saying so goes to errOut.
+func writeInspected(out, errOut io.Writer, providerType string, config map[string]string, s *schema.Schema) error {
+	s.Database.Type = providerType
+	s.Database.Config = config
+	if err := lang.WriteSchema(s, out); err != nil {
+		return err
+	}
+	if config["password"] != "" {
+		fmt.Fprintf(errOut, "The password was not written to the output. Set %s before running plan or apply.\n", lang.PasswordEnvVar)
+	}
 	return nil
 }
 
@@ -112,6 +123,11 @@ func runInspect(cmd *cobra.Command, args []string) error {
 func parseConnectionURL(rawURL string) (string, map[string]string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
+		// url.Error repeats the whole URL, password included. Report only the reason.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return "", nil, urlErr.Err
+		}
 		return "", nil, err
 	}
 

@@ -150,3 +150,56 @@ func TestHCLString_Escapes(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteSchema_DBBlock(t *testing.T) {
+	s := &schema.Schema{Database: schema.DatabaseConfig{
+		Type: "postgres",
+		Config: map[string]string{
+			"sslmode":     "disable",
+			"name":        "app${x}",
+			"password":    "hunter2",
+			"sslpassword": "keypass",
+			"bad key\n":   "x",
+			"user":        "u",
+			"host":        "localhost",
+			"port":        "5432",
+			"application": "cadabra",
+		},
+	}}
+	// Map iteration order is random; the output must not be.
+	var first string
+	for i := 0; i < 20; i++ {
+		var buf bytes.Buffer
+		if err := WriteSchema(s, &buf); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = buf.String()
+		} else if buf.String() != first {
+			t.Fatalf("output is not deterministic:\n%s\nvs\n%s", first, buf.String())
+		}
+	}
+	want := `db "postgres" {
+  host = "localhost"
+  port = "5432"
+  user = "u"
+  password = env("DB_PASSWORD")
+  name = "app$${x}"
+  application = "cadabra"
+  sslmode = "disable"
+}
+
+`
+	if first != want {
+		t.Errorf("got:\n%s\nwant:\n%s", first, want)
+	}
+
+	t.Setenv("DB_PASSWORD", "from-env")
+	parsed, err := ParseBytes([]byte(first), "db.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Database.Config["password"] != "from-env" || parsed.Database.Config["name"] != "app${x}" {
+		t.Errorf("parsed config = %v", parsed.Database.Config)
+	}
+}

@@ -4,22 +4,26 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/abradb/cadabra/schema"
 )
 
+// PasswordEnvVar is the environment variable the db block written by WriteSchema reads
+// the password from.
+const PasswordEnvVar = "DB_PASSWORD"
+
 // WriteSchema writes a Schema as HCL text to the given writer.
 // Used by the inspect command to reverse-engineer DB -> .cadabra files.
+//
+// The password is never written. If the db config has one, the db block reads it with
+// env("DB_PASSWORD") instead.
 func WriteSchema(s *schema.Schema, w io.Writer) error {
 	// Database block
 	if s.Database.Type != "" {
-		fmt.Fprintf(w, "db %s {\n", hclString(s.Database.Type))
-		for k, v := range s.Database.Config {
-			fmt.Fprintf(w, "  %s = %s\n", k, hclString(v))
-		}
-		fmt.Fprintln(w, "}")
+		writeDatabase(s.Database, w)
 		fmt.Fprintln(w, "")
 	}
 
@@ -40,6 +44,55 @@ func WriteSchema(s *schema.Schema, w io.Writer) error {
 	}
 
 	return nil
+}
+
+// dbKeyOrder is the order of the well-known db block settings; any others follow
+// alphabetically.
+var dbKeyOrder = []string{"host", "port", "user", "password", "name"}
+
+// hclIdentRe matches names that can be written as HCL attribute names.
+var hclIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+
+func writeDatabase(db schema.DatabaseConfig, w io.Writer) {
+	fmt.Fprintf(w, "db %s {\n", hclString(db.Type))
+
+	rank := make(map[string]int, len(dbKeyOrder))
+	for i, k := range dbKeyOrder {
+		rank[k] = i
+	}
+	keys := make([]string, 0, len(db.Config))
+	for k := range db.Config {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		ri, iKnown := rank[keys[i]]
+		rj, jKnown := rank[keys[j]]
+		switch {
+		case iKnown && jKnown:
+			return ri < rj
+		case iKnown != jKnown:
+			return iKnown
+		default:
+			return keys[i] < keys[j]
+		}
+	})
+
+	for _, k := range keys {
+		v := db.Config[k]
+		switch {
+		case k == "password":
+			if v != "" {
+				fmt.Fprintf(w, "  password = env(%s)\n", hclString(PasswordEnvVar))
+			}
+		case strings.Contains(strings.ToLower(k), "password"):
+			// Other secrets (e.g. an sslpassword query parameter) are left out entirely.
+		case !hclIdentRe.MatchString(k):
+			// Not a valid attribute name, so it can't be a setting cadabra reads.
+		default:
+			fmt.Fprintf(w, "  %s = %s\n", k, hclString(v))
+		}
+	}
+	fmt.Fprintln(w, "}")
 }
 
 func writeEnum(e *schema.Enum, w io.Writer) {

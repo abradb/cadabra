@@ -167,7 +167,8 @@ func describeOps(ops []schema.Operation) string {
 }
 
 // inspectInto mirrors `cadabra inspect --output dir`: introspect the database and
-// write the result (including the db block) to dir/main.cadabra.
+// write the result (including the db block) to dir/main.cadabra. It sets DB_PASSWORD
+// for the rest of the test so the generated db block can connect.
 func inspectInto(t *testing.T, providerType string, cfg map[string]string, schemaNames []string, dir string) *schema.Schema {
 	t.Helper()
 	prov, err := provider.Get(providerType)
@@ -194,6 +195,13 @@ func inspectInto(t *testing.T, providerType string, cfg map[string]string, schem
 	if err := lang.WriteSchema(s, f); err != nil {
 		t.Fatalf("write schema: %v", err)
 	}
+
+	// The password is never written; the db block reads it from DB_PASSWORD.
+	out := readFile(t, filepath.Join(dir, "main.cadabra"))
+	if strings.Contains(out, "password = \"") || !strings.Contains(out, `password = env("DB_PASSWORD")`) {
+		t.Fatalf("inspect output must read the password from DB_PASSWORD:\n%s", out)
+	}
+	t.Setenv("DB_PASSWORD", cfg["password"])
 	return s
 }
 
