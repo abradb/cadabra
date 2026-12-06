@@ -189,3 +189,44 @@ func TestNormalizeDefault_QualifiedCast(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Quoted names, such as a column named Status, are names: PostgreSQL's parentheses
+// around them don't matter, and their case and spacing do.
+func TestNormalize_QuotedNames(t *testing.T) {
+	for in, want := range map[string]string{
+		`CHECK ((("Status")::text = 'a'::text))`:  `"Status" = 'a'`,
+		`("Status" > 0)`:                          `"Status" > 0`,
+		`(("my col") > (0)::numeric)`:             `"my col" > 0`,
+		`("a""b") > 0`:                            `"a""b" > 0`,
+		`("it's (odd)") > 0`:                      `"it's (odd)" > 0`,
+		`"Lower"("Name") = 'x'`:                   `"Lower"("Name") = 'x'`,
+		`(("Status")::text <> 'x') AND ("A" > 0)`: `"Status" <> 'x' AND "A" > 0`,
+		"(`order`) > 0":                           "`order` > 0",
+	} {
+		if got := NormalizeCheckExpr(in); got != want {
+			t.Errorf("NormalizeCheckExpr(%s) = %s, want %s", in, got, want)
+		}
+	}
+
+	equal := [][2]string{
+		{`"Status" IN ('a', 'b')`, `(("Status")::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))`},
+		{`("Status") > 0`, `"Status" > 0`},
+		{`"status" > 0`, `status > 0`}, // quoting a lower-case name doesn't change it
+		{`"order" > 0`, "`order` > 0"},
+	}
+	for _, c := range equal {
+		if !ExprEqual(c[0], c[1]) {
+			t.Errorf("%s should equal %s\n  keys %s\n       %s", c[0], c[1], exprKey(c[0]), exprKey(c[1]))
+		}
+	}
+	different := [][2]string{
+		{`"Status" > 0`, `status > 0`},
+		{`"Status" > 0`, `"STATUS" > 0`},
+		{`"my  col" > 0`, `"my col" > 0`},
+	}
+	for _, c := range different {
+		if ExprEqual(c[0], c[1]) {
+			t.Errorf("%s should not equal %s (key %s)", c[0], c[1], exprKey(c[0]))
+		}
+	}
+}

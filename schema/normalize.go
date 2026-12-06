@@ -15,8 +15,10 @@ var (
 	// The type may be qualified with its schema, e.g. ::app.level.
 	castRe = regexp.MustCompile(`::(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)\.)?(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s+varying|\s+precision|\s+with(?:out)?\s+time\s+zone)?(?:\([0-9, ]*\))?(?:\[\])?`)
 
-	// simpleOperandRe matches a single identifier or literal, e.g. email, 0 or 'x'.
-	simpleOperandRe = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|-?[0-9]+(?:\.[0-9]+)?|'(?:[^']|'')*')$`)
+	// simpleOperandRe matches a single identifier or literal, e.g. email, 0 or 'x'. A
+	// name in double quotes is a placeholder by then (see protectLiterals); MySQL's
+	// backticks are kept.
+	simpleOperandRe = regexp.MustCompile("^(?:[A-Za-z_][A-Za-z0-9_]*|`(?:[^`]|``)+`|-?[0-9]+(?:\\.[0-9]+)?|'(?:[^']|'')*')$")
 
 	spaceRe = regexp.MustCompile(`\s+`)
 )
@@ -28,7 +30,7 @@ func NormalizeCheckExpr(expr string) string {
 	if len(s) >= 5 && strings.EqualFold(s[:5], "CHECK") {
 		s = strings.TrimSpace(s[5:])
 	}
-	s, literals := protectLiterals(s)
+	s, literals := protectLiterals(s, false)
 	s = stripAddedCasts(s)
 	for {
 		next := stripSimpleParens(s)
@@ -52,10 +54,12 @@ func NormalizeCheckExpr(expr string) string {
 }
 
 // protectLiterals replaces dollar-quoted strings ($$x$$, $tag$x$tag$) and escape strings
-// (E'x') with placeholder literals, so normalization, which only knows plain '...'
-// literals, can't change their contents (case, spacing, parentheses). restoreLiterals
-// puts them back.
-func protectLiterals(s string) (string, []string) {
+// (E'x') with placeholder literals, and names in double quotes ("Status") with
+// placeholder names, so normalization, which only knows plain '...' literals and plain
+// names, can't change their contents (case, spacing, parentheses) and treats a quoted
+// name as a name. restoreLiterals puts them back. With unquotePlain, a quoted name that
+// is the same without quotes (lower case, e.g. "status") is written without them.
+func protectLiterals(s string, unquotePlain bool) (string, []string) {
 	var b strings.Builder
 	var lits []string
 	placeholder := func(lit string) {
@@ -65,6 +69,26 @@ func protectLiterals(s string) (string, []string) {
 	for i := 0; i < len(s); {
 		c := s[i]
 		switch {
+		case c == '"':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '"' {
+					if end+1 < len(s) && s[end+1] == '"' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			end = min(end+1, len(s))
+			if name := s[i+1 : max(i+1, end-1)]; unquotePlain && plainLowerNameRe.MatchString(name) {
+				b.WriteString(name)
+			} else {
+				fmt.Fprintf(&b, "%s%d__", quotedNamePrefix, len(lits))
+				lits = append(lits, s[i:end])
+			}
+			i = end
 		case c == '\'':
 			end := i + 1
 			for end < len(s) {
@@ -122,9 +146,14 @@ func protectLiterals(s string) (string, []string) {
 	return b.String(), lits
 }
 
+// quotedNamePrefix starts the placeholder protectLiterals puts in place of a quoted
+// name: a plain name, so normalization treats it as one.
+const quotedNamePrefix = "__cadabra_quoted_"
+
 var (
-	dollarTagRe   = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
-	placeholderRe = regexp.MustCompile("'\x01([0-9]+)\x01'")
+	dollarTagRe      = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+	placeholderRe    = regexp.MustCompile("'\x01([0-9]+)\x01'|" + quotedNamePrefix + "([0-9]+)__")
+	plainLowerNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
 )
 
 func restoreLiterals(s string, lits []string) string {
@@ -133,7 +162,8 @@ func restoreLiterals(s string, lits []string) string {
 	}
 	return placeholderRe.ReplaceAllStringFunc(s, func(m string) string {
 		var i int
-		fmt.Sscanf(placeholderRe.FindStringSubmatch(m)[1], "%d", &i)
+		sub := placeholderRe.FindStringSubmatch(m)
+		fmt.Sscanf(sub[1]+sub[2], "%d", &i)
 		if i < len(lits) {
 			return lits[i]
 		}
@@ -342,7 +372,7 @@ var (
 
 // exprKey returns the form of an expression that ExprEqual compares.
 func exprKey(expr string) string {
-	s, literals := protectLiterals(NormalizeCheckExpr(expr))
+	s, literals := protectLiterals(NormalizeCheckExpr(expr), true)
 	s = lowerOutsideQuotes(s)
 	s = mapOutsideQuotes(s, func(part string) string {
 		part = backtickNameRe.ReplaceAllString(part, "$1")
