@@ -565,10 +565,14 @@ func TestNormalizeSchema_Utf8IsUtf8mb3(t *testing.T) {
 		{Name: "a", Type: schema.ColumnType{Generic: "text"}, Charset: "UTF8", Collation: "utf8_bin"},
 		{Name: "b", Type: schema.ColumnType{Generic: "timestamp"}, OnUpdate: &onUpdate},
 	}}}}
+	s.Tables[0].Charset, s.Tables[0].Collation = "utf8", "UTF8_general_ci"
 	NormalizeSchema(s)
 	a, b := s.Tables[0].Columns[0], s.Tables[0].Columns[1]
 	if a.Charset != "utf8mb3" || a.Collation != "utf8mb3_bin" || *b.OnUpdate != "CURRENT_TIMESTAMP" {
 		t.Errorf("got %+v, %+v", a, *b.OnUpdate)
+	}
+	if tbl := s.Tables[0]; tbl.Charset != "utf8mb3" || tbl.Collation != "utf8mb3_general_ci" {
+		t.Errorf("table: %q, %q", tbl.Charset, tbl.Collation)
 	}
 }
 
@@ -598,4 +602,24 @@ func TestGenerateSQL_ModifyKeepsCollation(t *testing.T) {
 	declared.Type = schema.ColumnType{Generic: "integer"}
 	requireStmts(t, alterColumnSQL(t, current, declared),
 		"ALTER TABLE `users` MODIFY COLUMN `name` INT COMMENT 'changed';")
+}
+
+// A table's default character set and collation are table options of CREATE TABLE, and
+// a change of them changes only the default.
+func TestGenerateSQL_TableOptions(t *testing.T) {
+	id := &schema.Column{Name: "id", Type: schema.ColumnType{Generic: "integer"}}
+	table := &schema.Table{Name: "t", SchemaName: "public", Charset: "latin1", Collation: "latin1_bin", Columns: []*schema.Column{id}}
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpCreateTable, Table: "t", SchemaName: "public", TableDef: table}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, "CREATE TABLE `t` (\n  `id` INT\n) DEFAULT CHARACTER SET `latin1` DEFAULT COLLATE `latin1_bin`;")
+
+	old := &schema.Table{Name: "t", SchemaName: "app", IntrospectedCollation: "utf8mb4_0900_ai_ci"}
+	table.SchemaName, table.Charset, table.Collation = "app", "", "utf8mb4_bin"
+	stmts, err = GenerateSQL([]schema.Operation{{Type: schema.OpAlterTable, Table: "t", SchemaName: "app", TableDef: table, OldTable: old}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, "ALTER TABLE `app`.`t` DEFAULT COLLATE `utf8mb4_bin`;")
 }

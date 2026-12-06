@@ -350,6 +350,9 @@ func TestParseSQL_MySQLColumnOptions(t *testing.T) {
 	if name.Charset != "latin1" || name.Collation != "latin1_bin" || tag.Collation != "utf8mb4_bin" || !tag.NotNull {
 		t.Errorf("name = %+v, tag = %+v", name, tag)
 	}
+	if tbl.Charset != "utf8mb4" || tbl.Collation != "utf8mb4_0900_ai_ci" {
+		t.Errorf("table charset = %q, collation = %q", tbl.Charset, tbl.Collation)
+	}
 	if len(s.Warnings) != 0 {
 		t.Errorf("warnings: %v", s.Warnings)
 	}
@@ -438,5 +441,21 @@ func TestParseSQL_MysqldumpForms(t *testing.T) {
 	}
 	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], `FULLTEXT index "ft_t_code" of table "t"`) {
 		t.Errorf("warnings = %v", s.Warnings)
+	}
+}
+
+// Table options other than the character set and collation are left out, and a COLLATE
+// inside a table comment is not read as one.
+func TestParseSQL_MySQLTableOptions(t *testing.T) {
+	s, err := ParseSQL("CREATE TABLE `t` (`id` int) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARACTER SET = 'latin1' COMMENT='COLLATE=x';\n" +
+		"CREATE TABLE `u` (`id` int) ENGINE=InnoDB COLLATE utf8mb4_bin;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tbl := s.Tables[0]; tbl.Charset != "latin1" || tbl.Collation != "" {
+		t.Errorf("t: charset = %q, collation = %q", tbl.Charset, tbl.Collation)
+	}
+	if tbl := s.Tables[1]; tbl.Charset != "" || tbl.Collation != "utf8mb4_bin" {
+		t.Errorf("u: charset = %q, collation = %q", tbl.Charset, tbl.Collation)
 	}
 }

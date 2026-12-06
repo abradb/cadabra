@@ -100,13 +100,22 @@ func generateOp(op schema.Operation) ([]string, error) {
 		}
 		return []string{fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;",
 			qualifyTable(op.SchemaName, op.Table), quoteIdent(name))}, nil
+	case schema.OpAlterTable:
+		return nil, errTableCharset
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}
 }
 
+// errTableCharset is returned for a table that declares a charset or collation, which
+// validation rejects on PostgreSQL.
+var errTableCharset = fmt.Errorf("charset and collation are supported only on MySQL")
+
 func generateCreateTable(op schema.Operation) ([]string, error) {
 	t := op.TableDef
+	if t.Charset != "" || t.Collation != "" {
+		return nil, errTableCharset
+	}
 	var colDefs []string
 
 	for _, col := range t.Columns {

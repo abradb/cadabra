@@ -74,6 +74,8 @@ func (v *validator) run() {
 
 	for _, t := range v.s.Tables {
 		where := fmt.Sprintf("table %q", tableLabel(t))
+		v.charsetOptions(t, where, t.Charset, t.Collation, "on PostgreSQL a table's encoding is the database's, "+
+			"and cadabra doesn't manage collations there")
 		cols := map[string]*Column{}
 		for _, c := range t.Columns {
 			if cols[c.Name] != nil {
@@ -336,19 +338,8 @@ func (v *validator) column(t *Table, c *Column) {
 			v.add(t.Source, "%s: a computed column can't have on_update", where)
 		}
 	}
-	for _, a := range []struct{ attr, value string }{{"charset", c.Charset}, {"collation", c.Collation}} {
-		switch {
-		case a.value == "":
-		case !v.mysql:
-			v.add(t.Source, "%s: %s is supported only on MySQL. Remove it; on PostgreSQL a column's encoding is the "+
-				"database's, and cadabra doesn't manage column collations there", where, a.attr)
-		case !charsetNameRe.MatchString(a.value):
-			v.add(t.Source, "%s: %s = %q is not a valid name", where, a.attr, a.value)
-		}
-	}
-	if v.mysql && c.Charset != "" && c.Collation != "" && !strings.EqualFold(CollationCharset(c.Collation), c.Charset) {
-		v.add(t.Source, "%s: collation %q is not a collation of character set %q", where, c.Collation, c.Charset)
-	}
+	v.charsetOptions(t, where, c.Charset, c.Collation, "on PostgreSQL a column's encoding is the database's, "+
+		"and cadabra doesn't manage column collations there")
 
 	if name, ok := c.Type.EnumName(); ok {
 		ref := name
@@ -358,6 +349,24 @@ func (v *validator) column(t *Table, c *Column) {
 		if _, err := v.s.ResolveEnum(ref, t.SchemaName); err != nil {
 			v.add(t.Source, "%s: %v", where, err)
 		}
+	}
+}
+
+// charsetOptions checks a table's or column's charset and collation: MySQL only, valid
+// names, which are written into generated SQL, and a collation of the character set.
+// postgresHint explains what to do instead on PostgreSQL.
+func (v *validator) charsetOptions(t *Table, where, charset, collation, postgresHint string) {
+	for _, a := range []struct{ attr, value string }{{"charset", charset}, {"collation", collation}} {
+		switch {
+		case a.value == "":
+		case !v.mysql:
+			v.add(t.Source, "%s: %s is supported only on MySQL. Remove it; %s", where, a.attr, postgresHint)
+		case !charsetNameRe.MatchString(a.value):
+			v.add(t.Source, "%s: %s = %q is not a valid name", where, a.attr, a.value)
+		}
+	}
+	if v.mysql && charset != "" && collation != "" && !strings.EqualFold(CollationCharset(collation), charset) {
+		v.add(t.Source, "%s: collation %q is not a collation of character set %q", where, collation, charset)
 	}
 }
 

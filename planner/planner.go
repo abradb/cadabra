@@ -288,7 +288,7 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			schema.OpAddIndex, schema.OpDropIndex,
 			schema.OpAddForeignKey, schema.OpDropForeignKey,
 			schema.OpAddCheck, schema.OpDropCheck,
-			schema.OpAddPrimaryKey, schema.OpDropPrimaryKey:
+			schema.OpAddPrimaryKey, schema.OpDropPrimaryKey, schema.OpAlterTable:
 			key := op.SchemaName + "." + op.Table
 			if !modifiedTables[key] {
 				modifiedTables[key] = true

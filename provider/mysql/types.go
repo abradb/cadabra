@@ -159,14 +159,9 @@ func NormalizeSchema(s *schema.Schema) {
 	}
 	for _, t := range s.Tables {
 		foldColumnUniqueIndexes(t)
+		t.Charset, t.Collation = canonicalCharset(t.Charset, t.Collation)
 		for _, c := range t.Columns {
-			// utf8 is an alias of utf8mb3, which MySQL reports.
-			if strings.EqualFold(c.Charset, "utf8") {
-				c.Charset = "utf8mb3"
-			}
-			if rest, ok := strings.CutPrefix(strings.ToLower(c.Collation), "utf8_"); ok {
-				c.Collation = "utf8mb3_" + rest
-			}
+			c.Charset, c.Collation = canonicalCharset(c.Charset, c.Collation)
 			if c.OnUpdate != nil {
 				if v, ok := schema.NormalizeOnUpdate(*c.OnUpdate); ok {
 					c.OnUpdate = &v
@@ -276,4 +271,16 @@ func schemaOrPublic(name string) string {
 		return "public"
 	}
 	return name
+}
+
+// canonicalCharset returns a character set and collation by the names MySQL reports:
+// utf8 is an alias of utf8mb3.
+func canonicalCharset(charset, collation string) (string, string) {
+	if strings.EqualFold(charset, "utf8") {
+		charset = "utf8mb3"
+	}
+	if rest, ok := strings.CutPrefix(strings.ToLower(collation), "utf8_"); ok {
+		collation = "utf8mb3_" + rest
+	}
+	return charset, collation
 }

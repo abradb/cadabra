@@ -26,6 +26,7 @@ const (
 	OpAddPrimaryKey
 	OpDropPrimaryKey
 	OpCreateSchema
+	OpAlterTable
 )
 
 // String returns a human-readable name for the operation type.
@@ -65,6 +66,8 @@ func (ot OperationType) String() string {
 		return "DropPrimaryKey"
 	case OpCreateSchema:
 		return "CreateSchema"
+	case OpAlterTable:
+		return "AlterTable"
 	default:
 		return "Unknown"
 	}
@@ -83,7 +86,8 @@ type Operation struct {
 	Check      *Check   // for AddCheck, DropCheck
 	Enum       *Enum    // for CreateEnum, DropEnum, AlterEnum
 	OldEnum    *Enum    // for AlterEnum (the "before" state)
-	TableDef   *Table   // for CreateTable (full table definition); the table for primary key ops
+	TableDef   *Table   // for CreateTable (full table definition); the table for primary key ops and AlterTable
+	OldTable   *Table   // for AlterTable (the "before" state)
 	PrimaryKey []string // for AddPrimaryKey, DropPrimaryKey: the key's columns
 
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
@@ -110,8 +114,8 @@ func (o Operation) Priority() int {
 		return 3
 	case OpCreateTable:
 		return 4
-	case OpAddColumn:
-		return 5
+	case OpAddColumn, OpAlterTable:
+		return 5 // AlterTable comes first: diffTable emits it before the table's columns, which it gives a default
 	case OpAlterColumn:
 		return 6
 	case OpAddIndex, OpAddPrimaryKey:

@@ -261,9 +261,9 @@ The database stores the expression in its own form: PostgreSQL adds casts and pa
 
 Some changes can't be made in place, so cadabra drops the column and adds it back: on PostgreSQL a new expression or a plain column becoming computed, and on MySQL a change between stored and virtual, or a plain column becoming or ceasing to be virtual. The indexes, keys, foreign keys and checks that use the column are dropped and added back with it. `plan` flags this as a change that can lose data. Views that use the column, and on MySQL other computed columns, aren't rebuilt: PostgreSQL refuses to drop a column a view depends on, MySQL refuses to drop one another computed column uses, and a MySQL view that uses it is left invalid. Other changes are made in place: on PostgreSQL a computed column becoming a plain one, which keeps its values, and on MySQL a new expression, or a plain column becoming stored computed (which replaces its values) and back. A computed column that becomes a plain one is flagged too, since its values stop following the columns they were computed from (a virtual one on MySQL is added back empty), and `plan` warns in case the column was meant to stay computed.
 
-#### MySQL column options
+#### MySQL column and table options
 
-On MySQL, `on_update = "CURRENT_TIMESTAMP"` (or `"CURRENT_TIMESTAMP(3)"` for a column with fractional seconds) sets a `timestamp` or `datetime` column to the current time whenever its row changes. A column without `on_update` keeps whatever the database has, also when cadabra changes the column for another reason; `on_update = "none"` removes it, which `plan` flags. `charset` and `collation` set a column's character set and collation. A column that declares neither keeps the ones it has, also when cadabra changes the column for another reason, and a new column gets its table's. With only `charset`, the column can have any collation of that character set. PostgreSQL has none of these, so `validate` rejects them there.
+On MySQL, `on_update = "CURRENT_TIMESTAMP"` (or `"CURRENT_TIMESTAMP(3)"` for a column with fractional seconds) sets a `timestamp` or `datetime` column to the current time whenever its row changes. A column without `on_update` keeps whatever the database has, also when cadabra changes the column for another reason; `on_update = "none"` removes it, which `plan` flags. `charset` and `collation` set a column's character set and collation. A column that declares neither keeps the ones it has, also when cadabra changes the column for another reason, and a new column gets its table's. With only `charset`, the column can have any collation of that character set. PostgreSQL has none of these, so `validate` rejects them there, on columns and on tables.
 
 ```hcl
 column "updated_at" {
@@ -277,7 +277,24 @@ column "code" {
 }
 ```
 
-`cadabra inspect` writes a column's `collation` when it isn't the database's default, so applying the output to an empty database gives the column the same one. A change of character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost. `plan` also flags a new collation, which changes how values compare and sort, so a unique index can find duplicates.
+A table can set `charset` and `collation` too: its default character set and collation, which columns that declare none get when the table is created or when they are added. A table that declares neither keeps the one it has, so files from earlier versions plan no changes, and a new table gets the database's default.
+
+```hcl
+table "legacy_notes" {
+  charset   = "latin1"
+  collation = "latin1_swedish_ci"
+
+  column "body" {
+    type = text
+  }
+}
+```
+
+`cadabra inspect` writes a table's `collation` when it isn't the database's default, and a column's when it isn't its table's, so applying the output to an empty database gives each table and column the same one. `cadabra convert` reads a table's `DEFAULT CHARSET` and `COLLATE` options.
+
+A change of a column's character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost. `plan` also flags a new collation, which changes how values compare and sort, so a unique index can find duplicates.
+
+A change of a table's `charset` or `collation` changes only its default, with `ALTER TABLE ... DEFAULT CHARACTER SET ... DEFAULT COLLATE ...`: existing columns keep theirs and their values, and columns added later get the new one. It changes no data, so `plan` doesn't flag it. cadabra never uses `ALTER TABLE ... CONVERT TO CHARACTER SET`, which converts every text column of the table at once and can lose characters. To convert existing columns, declare `charset` or `collation` on each of them: `plan` then shows and flags each column it converts.
 
 #### Partial indexes
 
@@ -486,7 +503,7 @@ pg_dump --schema-only mydb | cadabra convert -
 cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(255))"
 ```
 
-`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from their own sequence become `serial` or `bigserial`. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements. Views, functions, triggers, indexes on expressions and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
+`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from their own sequence become `serial` or `bigserial`. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements. Views, functions, triggers, indexes on expressions and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
 
 ## Global Flags
 
@@ -507,6 +524,12 @@ The state file is automatically updated after `apply` when `--state-file` is set
 If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 
 Don't use `--state-file-fallback` in CI: the warning goes to stderr and `plan` still exits 0, so an unreachable database would give a passing plan against a state file that may be out of date.
+
+## Upgrading from 0.5
+
+Changes after 0.5.0 that can show up in your files or plans:
+
+- **MySQL table character sets.** Tables can declare `charset` and `collation` (see [MySQL column and table options](#mysql-column-and-table-options)). A table that declares neither keeps its own, so files from 0.5 plan no changes. `cadabra inspect` now writes a table's `collation` when it isn't the database's default, and a column's only when it isn't its table's, so a column of such a table that 0.5 wrote a `collation` for may now have none. Both forms plan no changes.
 
 ## Upgrading to 0.5
 

@@ -178,6 +178,9 @@ func printCreateDetails(w io.Writer, op schema.Operation) {
 	}
 
 	t := op.TableDef
+	if t.Charset != "" || t.Collation != "" {
+		green.Fprintf(w, "    + default %s\n", describeTableCollation(t))
+	}
 	for _, col := range t.Columns {
 		desc := describeColumn(col)
 		green.Fprintf(w, "    + column %q (%s)\n", col.Name, desc)
@@ -197,6 +200,9 @@ func printCreateDetails(w io.Writer, op schema.Operation) {
 
 func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 	switch op.Type {
+	case schema.OpAlterTable:
+		yellow.Fprintf(w, "    ~ default collation: %s -> %s\n", describeTableCollation(op.OldTable), describeTableCollation(op.TableDef))
+		yellow.Fprintf(w, "        columns added later get it; existing columns keep theirs\n")
 	case schema.OpAddColumn:
 		desc := describeColumn(op.Column)
 		if op.Rebuild {
@@ -373,6 +379,19 @@ func dbTypeOf(plan *Plan) string {
 		return ""
 	}
 	return plan.Desired.Database.Type
+}
+
+// describeTableCollation shows a MySQL table's default character set and collation.
+func describeTableCollation(t *schema.Table) string {
+	switch {
+	case t.IntrospectedCollation != "":
+		return t.IntrospectedCollation
+	case t.Collation != "":
+		return t.Collation
+	case t.Charset != "":
+		return "charset " + t.Charset
+	}
+	return "the database's default"
 }
 
 // describeCollation shows a MySQL column's character set and collation.

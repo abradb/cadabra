@@ -50,6 +50,42 @@ type Table struct {
 	// (e.g. on expressions), by name, with the reason. They are left out of Indexes,
 	// so they are never dropped or changed.
 	SkippedIndexes map[string]string `json:"-"`
+
+	// Charset and Collation are a MySQL table's default character set and collation,
+	// when declared: the ones its columns get when they declare none. A table that
+	// declares neither keeps the database's.
+	Charset   string `json:",omitempty"`
+	Collation string `json:",omitempty"`
+
+	// IntrospectedCollation is a MySQL table's default collation when read from a
+	// database. Declared Charset and Collation are compared with it. It is not stored.
+	IntrospectedCollation string `json:"-"`
+}
+
+// ActualCollation returns the default collation a table has when read from a database,
+// or declares; "" when it declares only a character set, or neither.
+func (t *Table) ActualCollation() string {
+	if t.IntrospectedCollation != "" {
+		return t.IntrospectedCollation
+	}
+	return t.Collation
+}
+
+// DeclaredCharset returns the default character set a table declares or, when it was
+// read from a database, has; "" when it declares none.
+func (t *Table) DeclaredCharset() string {
+	if collation := t.ActualCollation(); collation != "" {
+		return CollationCharset(collation)
+	}
+	return t.Charset
+}
+
+// TableCharsetsEqual reports whether declared table a has the default character set
+// and collation of current table b. A table that declares neither keeps the
+// database's, so it matches any. A declared collation must be b's collation, and a
+// declared character set alone b's character set.
+func TableCharsetsEqual(a, b *Table) bool {
+	return optionsMatch(a.Charset, a.Collation, b.ActualCollation(), b.DeclaredCharset())
 }
 
 // Column represents a table column.
@@ -504,13 +540,19 @@ func (c *Column) ActualCollation() string {
 // matches any. A declared collation must be b's collation, and a declared character set
 // alone b's character set.
 func charsetsEqual(a, b *Column) bool {
+	return optionsMatch(a.Charset, a.Collation, b.ActualCollation(), b.DeclaredCharset())
+}
+
+// optionsMatch reports whether a declared character set and collation match the
+// current ones. Declaring neither matches any.
+func optionsMatch(charset, collation, currentCollation, currentCharset string) bool {
 	switch {
-	case a.Charset == "" && a.Collation == "":
+	case charset == "" && collation == "":
 		return true
-	case a.Collation != "":
-		return strings.EqualFold(a.Collation, b.ActualCollation())
+	case collation != "":
+		return strings.EqualFold(collation, currentCollation)
 	}
-	return strings.EqualFold(a.Charset, b.DeclaredCharset())
+	return strings.EqualFold(charset, currentCharset)
 }
 
 // CopyConstraintNames copies the names of primary keys and unique constraints, and

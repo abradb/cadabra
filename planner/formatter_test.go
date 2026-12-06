@@ -91,3 +91,25 @@ func TestFormatPlan_DestructiveReason(t *testing.T) {
 		t.Errorf("wrong reason:\n%s", out)
 	}
 }
+
+// A table's new default character set and collation is shown as a modification that
+// leaves existing columns alone, and isn't flagged.
+func TestFormatPlan_TableCollation(t *testing.T) {
+	ops := []schema.Operation{{Type: schema.OpAlterTable, Table: "t",
+		OldTable: &schema.Table{Name: "t", IntrospectedCollation: "latin1_swedish_ci"},
+		TableDef: &schema.Table{Name: "t", Charset: "utf8mb4"}}}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Desired: &schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}},
+		Destructive: destructiveChanges(ops, "mysql")}
+	var b strings.Builder
+	FormatPlan(plan, &b)
+	out := b.String()
+	for _, want := range []string{`~ table "t" will be modified`, "default collation: latin1_swedish_ci -> charset utf8mb4",
+		"existing columns keep theirs", "0 to create, 1 to modify"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
+		}
+	}
+	if len(plan.Destructive) != 0 {
+		t.Errorf("destructive = %v", plan.Destructive)
+	}
+}

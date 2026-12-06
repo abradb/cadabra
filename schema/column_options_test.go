@@ -91,3 +91,63 @@ func TestOnUpdateEqual(t *testing.T) {
 		}
 	}
 }
+
+// A table's default character set and collation follow the same rules as a column's:
+// declaring neither leaves the database's alone.
+func TestTableCharsetsEqual(t *testing.T) {
+	read := func(collation string) *Table { return &Table{IntrospectedCollation: collation} }
+	for _, tc := range []struct {
+		name     string
+		declared *Table
+		current  *Table
+		want     bool
+	}{
+		{"nothing declared leaves it alone", &Table{}, read("latin1_swedish_ci"), true},
+		{"charset declared", &Table{Charset: "latin1"}, read("latin1_bin"), true},
+		{"charset declared, another charset", &Table{Charset: "utf8mb4"}, read("latin1_swedish_ci"), false},
+		{"collation declared", &Table{Collation: "LATIN1_BIN"}, read("latin1_bin"), true},
+		{"collation declared, another one", &Table{Collation: "latin1_bin"}, read("latin1_swedish_ci"), false},
+		{"state file", &Table{Charset: "latin1"}, &Table{Charset: "latin1"}, true},
+		{"state file without one", &Table{Charset: "latin1"}, &Table{}, false},
+	} {
+		if got := TableCharsetsEqual(tc.declared, tc.current); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A declared change of a table's default is planned before the columns added with it,
+// which get the new default; an undeclared one plans nothing.
+func TestDiff_TableCharset(t *testing.T) {
+	col := func(name string) *Column { return &Column{Name: name, Type: ColumnType{Generic: "text"}} }
+	current := &Schema{Tables: []*Table{{Name: "t", SchemaName: "public", Columns: []*Column{col("a")}, IntrospectedCollation: "utf8mb4_0900_ai_ci"}}}
+	desired := &Schema{Database: DatabaseConfig{Type: "mysql"},
+		Tables: []*Table{{Name: "t", SchemaName: "public", Columns: []*Column{col("a")}}}}
+	if ops := Diff(desired, current); len(ops) != 0 {
+		t.Fatalf("undeclared: %v", ops)
+	}
+	desired.Tables[0].Charset = "latin1"
+	desired.Tables[0].Columns = append(desired.Tables[0].Columns, col("b"))
+	ops := Diff(desired, current)
+	if len(ops) != 2 || ops[0].Type != OpAlterTable || ops[0].OldTable != current.Tables[0] || ops[1].Type != OpAddColumn {
+		t.Fatalf("got %v", ops)
+	}
+}
+
+func TestValidate_MySQLTableOptions(t *testing.T) {
+	tables := []*Table{
+		{Name: "ok", SchemaName: "public", Charset: "utf8mb4", Collation: "utf8mb4_bin"},
+		{Name: "bad_name", SchemaName: "public", Charset: "latin1; DROP"},
+		{Name: "mismatch", SchemaName: "public", Charset: "latin1", Collation: "utf8mb4_bin"},
+	}
+	s := &Schema{Database: DatabaseConfig{Type: "mysql"}, Tables: tables}
+	requireProblems(t, validationErrors(t, s),
+		`table "bad_name": charset = "latin1; DROP" is not a valid name`,
+		`table "mismatch": collation "utf8mb4_bin" is not a collation of character set "latin1"`)
+
+	s.Database.Type = "postgres"
+	s.Tables = tables[:1]
+	requireProblems(t, validationErrors(t, s),
+		`table "ok": charset is supported only on MySQL`,
+		`table "ok": collation is supported only on MySQL`)
+}

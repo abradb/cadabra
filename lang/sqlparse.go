@@ -169,8 +169,33 @@ func (c *sqlConverter) createTable(p *sqlParser) error {
 	}
 	if c.mysql {
 		dropForeignKeyIndexes(t)
+		c.tableOptions(p, t)
 	}
 	return nil
+}
+
+// tableOptions reads the default character set and collation from a MySQL table's
+// options, e.g. ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci. Other
+// options are left out.
+func (c *sqlConverter) tableOptions(p *sqlParser, t *schema.Table) {
+	value := func() string {
+		p.acceptPunct("=")
+		if p.cur().kind == tokString {
+			return unquoteString(p.next().text, c.mysql)
+		}
+		name, _ := p.name()
+		return name
+	}
+	for !p.done() {
+		switch {
+		case p.accept("CHARACTER", "SET"), p.accept("CHARSET"):
+			t.Charset = value()
+		case p.accept("COLLATE"):
+			t.Collation = value()
+		default:
+			p.next()
+		}
+	}
 }
 
 // dropForeignKeyIndexes removes the indexes mysqldump writes for foreign keys: MySQL

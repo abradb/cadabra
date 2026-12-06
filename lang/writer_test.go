@@ -342,3 +342,27 @@ func TestWriteSchema_MySQLColumnOptions(t *testing.T) {
 		t.Errorf("parsed output differs in %d operations:\n%s", len(ops), buf.String())
 	}
 }
+
+// A table's charset and collation are written and parsed back.
+func TestWriteSchema_MySQLTableOptions(t *testing.T) {
+	s := &schema.Schema{Tables: []*schema.Table{
+		{Name: "t", SchemaName: "app", Charset: "latin1", Collation: "latin1_bin\"x", Columns: []*schema.Column{
+			{Name: "id", Type: schema.ColumnType{Generic: "integer"}},
+		}},
+		{Name: "plain", SchemaName: "public", Columns: []*schema.Column{{Name: "id", Type: schema.ColumnType{Generic: "integer"}}}},
+	}}
+	var buf bytes.Buffer
+	if err := WriteSchema(s, &buf); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseBytes(buf.Bytes(), "options.cadabra")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	if tbl := got.Tables[0]; tbl.Charset != "latin1" || tbl.Collation != "latin1_bin\"x" || got.Tables[1].Charset != "" {
+		t.Errorf("parsed back as %+v\n%s", tbl, buf.String())
+	}
+	if strings.Count(buf.String(), "charset") != 1 {
+		t.Errorf("charset should be written only when set:\n%s", buf.String())
+	}
+}

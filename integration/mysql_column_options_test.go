@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/abradb/cadabra/lang"
 )
 
 func mysqlColumnOptionsHCL(onUpdate, legacyCharset string) string {
@@ -204,5 +206,130 @@ table "tags" {
 	change := applyAndConverge(t, dir)
 	if len(change.Destructive) != 1 || !strings.Contains(change.Destructive[0], `changes the collation of column "name"`) {
 		t.Errorf("destructive = %v", change.Destructive)
+	}
+}
+
+// collationsOf returns a table's default collation and its columns' collations in one
+// string, e.g. "t=latin1_bin a=latin1_bin b=utf8mb4_bin".
+func collationsOf(t *testing.T, cfg map[string]string, table string) string {
+	t.Helper()
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	var tableCollation, columns string
+	if err := db.QueryRow(`SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+		cfg["name"], table).Scan(&tableCollation); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME, '=', COLLATION_NAME) ORDER BY ORDINAL_POSITION SEPARATOR ' ')
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLLATION_NAME IS NOT NULL`,
+		cfg["name"], table).Scan(&columns); err != nil {
+		t.Fatal(err)
+	}
+	return table + "=" + tableCollation + " " + columns
+}
+
+// A table whose default character set and collation aren't the database's: inspect
+// writes them, and its output plans no changes against the same database and builds the
+// same table in an empty one. So does convert's output of SHOW CREATE TABLE. A declared
+// change changes only the default, which a column added with it gets.
+func TestMySQL_TableCharsetAndCollation(t *testing.T) {
+	cfg := newMySQLDB(t)
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE legacy (id int PRIMARY KEY, body varchar(100), modern varchar(50) COLLATE utf8mb4_0900_ai_ci) " +
+		"DEFAULT CHARSET=latin1 COLLATE=latin1_bin"); err != nil {
+		t.Fatal(err)
+	}
+	want := "legacy=latin1_bin body=latin1_bin modern=utf8mb4_0900_ai_ci"
+	if got := collationsOf(t, cfg, "legacy"); got != want {
+		t.Fatalf("collations = %s", got)
+	}
+
+	// inspect writes the table's collation, and a column's only where it differs from
+	// the table's.
+	fresh := newMySQLDB(t)
+	_, out := inspectRoundTrip(t, "mysql", cfg, fresh, []string{cfg["name"]})
+	if !strings.Contains(out, "table \"legacy\" {\n  collation = \"latin1_bin\"\n") ||
+		!strings.Contains(out, `collation = "utf8mb4_0900_ai_ci"`) || strings.Count(out, "collation =") != 2 {
+		t.Errorf("inspect output:\n%s", out)
+	}
+	if got := collationsOf(t, fresh, "legacy"); got != want {
+		t.Errorf("built from the inspect output: %s, want %s", got, want)
+	}
+
+	// convert reads the table options of SHOW CREATE TABLE.
+	var name, ddl string
+	if err := db.QueryRow("SHOW CREATE TABLE legacy").Scan(&name, &ddl); err != nil {
+		t.Fatal(err)
+	}
+	converted, err := lang.ParseSQL(ddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hcl strings.Builder
+	if err := lang.WriteSchema(converted, &hcl); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(hcl.String(), `charset   = "latin1"`) || !strings.Contains(hcl.String(), `collation = "latin1_bin"`) {
+		t.Errorf("converted output:\n%s", hcl.String())
+	}
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, hcl.String())
+	requireNoChanges(t, plan(t, dir))
+	convertedDB := newMySQLDB(t)
+	writeProject(t, dir, "mysql", convertedDB, hcl.String())
+	applyAndConverge(t, dir)
+	if got := collationsOf(t, convertedDB, "legacy"); got != want {
+		t.Errorf("built from the converted DDL: %s, want %s\nconverted:\n%s", got, want, hcl.String())
+	}
+
+	// A new default: existing columns keep theirs, a column added with it gets it, and
+	// nothing is flagged, since no value changes.
+	writeProject(t, dir, "mysql", cfg, `
+table "legacy" {
+  charset   = "utf8mb4"
+  collation = "utf8mb4_bin"
+
+  column "id" {
+    type        = integer
+    primary_key = true
+  }
+  column "body" {
+    type = "varchar(100)"
+  }
+  column "modern" {
+    type = "varchar(50)"
+  }
+  column "added" {
+    type = "varchar(10)"
+  }
+}
+`)
+	change := applyAndConverge(t, dir)
+	if len(change.Destructive) != 0 {
+		t.Errorf("destructive = %v", change.Destructive)
+	}
+	sql := strings.Join(change.SQL, "\n")
+	if !strings.Contains(sql, "ALTER TABLE `legacy` DEFAULT CHARACTER SET `utf8mb4` DEFAULT COLLATE `utf8mb4_bin`;\nALTER TABLE `legacy` ADD COLUMN `added` VARCHAR(10);") {
+		t.Errorf("SQL:\n%s", sql)
+	}
+	if got, want := collationsOf(t, cfg, "legacy"), "legacy=utf8mb4_bin body=latin1_bin modern=utf8mb4_0900_ai_ci added=utf8mb4_bin"; got != want {
+		t.Errorf("after the change: %s, want %s", got, want)
+	}
+}
+
+func TestPostgres_RejectsTableCharset(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, `
+table "docs" {
+  collation = "C"
+  column "id" {
+    type = integer
+  }
+}
+`)
+	if err := planError(t, dir).Error(); !strings.Contains(err, `table "docs": collation is supported only on MySQL`) {
+		t.Errorf("error: %s", err)
 	}
 }

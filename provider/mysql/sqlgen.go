@@ -123,6 +123,15 @@ func generateOp(op schema.Operation) ([]string, error) {
 		// A schema other than "public" is another database on the same server. IF NOT
 		// EXISTS: in state-file and --sql-only mode cadabra can't see which exist.
 		return []string{fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s;", backtick(op.SchemaName))}, nil
+	case schema.OpAlterTable:
+		// Only the default changes, which columns added later get. Existing columns keep
+		// their character set and collation, and their values: converting them is
+		// declared on each column (see README).
+		options := tableOptions(op.TableDef)
+		if options == "" {
+			return nil, nil
+		}
+		return []string{fmt.Sprintf("ALTER TABLE %s %s;", qualified(op.SchemaName, op.Table), options)}, nil
 	case schema.OpCreateEnum, schema.OpDropEnum, schema.OpAlterEnum:
 		return nil, errEnumBlock
 	case schema.OpAddPrimaryKey:
@@ -157,8 +166,12 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 			fmt.Sprintf("CONSTRAINT %s CHECK (%s)", backtick(ck.Name), ck.Expr))
 	}
 
-	stmt := fmt.Sprintf("CREATE TABLE %s (\n  %s\n);",
-		qualified(op.SchemaName, op.Table), strings.Join(colDefs, ",\n  "))
+	options := tableOptions(t)
+	if options != "" {
+		options = " " + options
+	}
+	stmt := fmt.Sprintf("CREATE TABLE %s (\n  %s\n)%s;",
+		qualified(op.SchemaName, op.Table), strings.Join(colDefs, ",\n  "), options)
 
 	stmts := []string{stmt}
 
@@ -467,6 +480,19 @@ func columnDef(col *schema.Column) (string, error) {
 	}
 
 	return strings.Join(parts, " "), nil
+}
+
+// tableOptions returns a table's declared default character set and collation as
+// table options, or "" when it declares neither.
+func tableOptions(t *schema.Table) string {
+	var parts []string
+	if t.Charset != "" {
+		parts = append(parts, "DEFAULT CHARACTER SET "+backtick(t.Charset))
+	}
+	if t.Collation != "" {
+		parts = append(parts, "DEFAULT COLLATE "+backtick(t.Collation))
+	}
+	return strings.Join(parts, " ")
 }
 
 // indexStmt creates idx on table, which is already quoted (see qualified).

@@ -110,8 +110,20 @@ func writeEnum(e *schema.Enum, w io.Writer) {
 func writeTable(s *schema.Schema, t *schema.Table, w io.Writer) error {
 	fmt.Fprintf(w, "table %s {\n", hclString(t.Name))
 
+	options := false
 	if t.SchemaName != "" && t.SchemaName != "public" {
 		fmt.Fprintf(w, "  schema = %s\n", hclString(t.SchemaName))
+		options = true
+	}
+	if t.Charset != "" {
+		fmt.Fprintf(w, "  charset = %s\n", hclString(t.Charset))
+		options = true
+	}
+	if t.Collation != "" {
+		fmt.Fprintf(w, "  collation = %s\n", hclString(t.Collation))
+		options = true
+	}
+	if options {
 		fmt.Fprintln(w, "")
 	}
 

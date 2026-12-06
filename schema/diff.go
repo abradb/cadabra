@@ -119,6 +119,18 @@ func diffTable(desired, current *Table, dbType string) []Operation {
 	schemaName := desired.SchemaName
 	tableName := desired.Name
 
+	// The table's default character set and collation (MySQL), before the columns
+	// added in the same plan, which get them.
+	if !TableCharsetsEqual(desired, current) {
+		ops = append(ops, Operation{
+			Type:       OpAlterTable,
+			Table:      tableName,
+			SchemaName: schemaName,
+			TableDef:   desired,
+			OldTable:   current,
+		})
+	}
+
 	// Columns the database can't change in place are dropped and added again, and so
 	// are the keys, indexes, foreign keys and checks that use them.
 	rebuilt := rebuiltColumns(desired, current, dbType)

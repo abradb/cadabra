@@ -37,6 +37,8 @@ type hclTable struct {
 	Name        string          `hcl:"name,label"`
 	SchemaName  *string         `hcl:"schema,optional"`
 	PrimaryKey  []string        `hcl:"primary_key,optional"`
+	Charset     *string         `hcl:"charset,optional"`
+	Collation   *string         `hcl:"collation,optional"`
 	Columns     []hclColumn     `hcl:"column,block"`
 	Indexes     []hclIndex      `hcl:"index,block"`
 	ForeignKeys []hclForeignKey `hcl:"foreign_key,block"`
@@ -302,6 +304,12 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 
 	if ht.SchemaName != nil {
 		table.SchemaName = *ht.SchemaName
+	}
+	if ht.Charset != nil {
+		table.Charset = *ht.Charset
+	}
+	if ht.Collation != nil {
+		table.Collation = *ht.Collation
 	}
 
 	// Parse columns

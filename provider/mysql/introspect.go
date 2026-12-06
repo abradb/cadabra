@@ -13,8 +13,14 @@ import (
 
 // introspectTables reads all tables in database, labelling them with schemaLabel.
 func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel string, warnings *[]string) ([]*schema.Table, error) {
+	var dbCollation sql.NullString
+	if err := db.QueryRow(`SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`,
+		database).Scan(&dbCollation); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("reading the database's collation: %w", err)
+	}
+
 	rows, err := db.Query(
-		`SELECT TABLE_NAME FROM information_schema.TABLES
+		`SELECT TABLE_NAME, TABLE_COLLATION FROM information_schema.TABLES
 		 WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
 		 ORDER BY TABLE_NAME`, database)
 	if err != nil {
@@ -25,23 +31,34 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 	var tables []*schema.Table
 	for rows.Next() {
 		var name string
-		if err := rows.Scan(&name); err != nil {
+		var collation sql.NullString
+		if err := rows.Scan(&name, &collation); err != nil {
 			return nil, err
 		}
-		tables = append(tables, &schema.Table{
-			Name:       name,
-			SchemaName: schemaLabel,
-		})
+		table := &schema.Table{
+			Name:                  name,
+			SchemaName:            schemaLabel,
+			IntrospectedCollation: collation.String,
+		}
+		// Written when it isn't the database's default, so that applying the output to
+		// an empty database gives the table the same one.
+		if collation.Valid && !strings.EqualFold(collation.String, dbCollation.String) {
+			table.Collation = collation.String
+		}
+		tables = append(tables, table)
 	}
-
-	var dbCollation sql.NullString
-	if err := db.QueryRow(`SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`,
-		database).Scan(&dbCollation); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("reading the database's collation: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	for _, table := range tables {
-		if err := p.introspectColumns(db, database, dbCollation.String, table); err != nil {
+		// A column's collation is written when it isn't its table's default, which the
+		// column gets when it declares none.
+		tableCollation := table.IntrospectedCollation
+		if tableCollation == "" {
+			tableCollation = dbCollation.String
+		}
+		if err := p.introspectColumns(db, database, tableCollation, table); err != nil {
 			return nil, fmt.Errorf("columns for %s: %w", table.Name, err)
 		}
 		// Foreign keys first: introspectIndexes skips the indexes MySQL creates for them.
@@ -62,10 +79,10 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 // onUpdateExtraRe finds ON UPDATE CURRENT_TIMESTAMP in information_schema's EXTRA.
 var onUpdateExtraRe = regexp.MustCompile(`(?i)\bon update (current_timestamp(?:\(\d\))?)`)
 
-// introspectColumns reads table's columns. dbCollation is the database's default
+// introspectColumns reads table's columns. tableCollation is the table's default
 // collation: a column's collation is written when it differs, so that applying the
 // output to an empty database gives the column the same one.
-func (p *MySQLProvider) introspectColumns(db *sql.DB, database, dbCollation string, table *schema.Table) error {
+func (p *MySQLProvider) introspectColumns(db *sql.DB, database, tableCollation string, table *schema.Table) error {
 	rows, err := db.Query(
 		`SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
 		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION, COLLATION_NAME
@@ -111,7 +128,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database, dbCollation stri
 		}
 		if collation.Valid {
 			col.IntrospectedCollation = collation.String
-			if !strings.EqualFold(collation.String, dbCollation) {
+			if !strings.EqualFold(collation.String, tableCollation) {
 				col.Collation = collation.String
 			}
 		}
