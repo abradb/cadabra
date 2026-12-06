@@ -75,7 +75,7 @@ type Operation struct {
 	Column     *Column // for AddColumn, DropColumn
 	OldColumn  *Column // for AlterColumn (the "before" state)
 	NewColumn  *Column // for AlterColumn (the "after" state)
-	Index      *Index
+	Index      *Index  // for AddIndex, DropIndex; DropIndex also sets TableDef to the current table
 	ForeignKey *ForeignKey
 	Check      *Check   // for AddCheck, DropCheck
 	Enum       *Enum    // for CreateEnum, DropEnum, AlterEnum

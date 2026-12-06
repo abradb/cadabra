@@ -110,7 +110,7 @@ func diffTable(desired, current *Table) []Operation {
 	}
 
 	// Diff indexes
-	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current.Indexes)...)
+	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current)...)
 
 	// Diff foreign keys
 	ops = append(ops, diffForeignKeys(tableName, schemaName, desired.ForeignKeys, current.ForeignKeys)...)
@@ -179,8 +179,9 @@ func diffColumns(table, schemaName string, desired, current []*Column) []Operati
 	return ops
 }
 
-func diffIndexes(table, schemaName string, desired, current []*Index) []Operation {
+func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table) []Operation {
 	var ops []Operation
+	current := currentTable.Indexes
 
 	desiredMap := make(map[string]*Index)
 	for _, idx := range desired {
@@ -212,6 +213,7 @@ func diffIndexes(table, schemaName string, desired, current []*Index) []Operatio
 				Table:      table,
 				SchemaName: schemaName,
 				Index:      ci,
+				TableDef:   currentTable,
 			})
 		}
 	}
@@ -230,6 +232,7 @@ func diffIndexes(table, schemaName string, desired, current []*Index) []Operatio
 			Table:      table,
 			SchemaName: schemaName,
 			Index:      ci,
+			TableDef:   currentTable,
 		})
 		ops = append(ops, Operation{
 			Type:       OpAddIndex,

@@ -9,7 +9,8 @@ import (
 
 // GenerateSQL produces MySQL DDL statements for a list of operations.
 func GenerateSQL(ops []schema.Operation) ([]string, error) {
-	var stmts []string
+	var stmts, restoreFKs []string
+	dropping := droppedObjects(ops)
 
 	for _, op := range ops {
 		sql, err := generateOp(op)
@@ -21,8 +22,17 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		if len(sql) == 0 {
 			return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on MySQL", op.Describe())
 		}
+		// MySQL refuses to drop an index a foreign key uses. Drop the key first and add
+		// it back at the end, once any new indexes exist.
+		before, after, err := releaseForeignKeys(op, dropping)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", op.Describe(), err)
+		}
+		stmts = append(stmts, before...)
 		stmts = append(stmts, sql...)
+		restoreFKs = append(restoreFKs, after...)
 	}
+	stmts = append(stmts, restoreFKs...)
 
 	// Foreign keys of new tables go last, once every table they may reference exists.
 	// Emitting them with their CREATE TABLE fails whenever the referenced table is
@@ -337,4 +347,104 @@ func backtickCols(cols []string) string {
 		quoted[i] = backtick(c)
 	}
 	return strings.Join(quoted, ", ")
+}
+
+// planDrops records what a plan drops, by table: foreign keys, indexes and primary keys.
+type planDrops struct {
+	foreignKeys map[string]bool // table + "\x00" + name
+	indexes     map[string]bool // table + "\x00" + name
+	primaryKeys map[string]bool // table
+	released    map[string]bool // foreign keys already dropped to release an index
+}
+
+func droppedObjects(ops []schema.Operation) *planDrops {
+	d := &planDrops{
+		foreignKeys: map[string]bool{},
+		indexes:     map[string]bool{},
+		primaryKeys: map[string]bool{},
+		released:    map[string]bool{},
+	}
+	for _, op := range ops {
+		switch op.Type {
+		case schema.OpDropForeignKey:
+			d.foreignKeys[op.Table+"\x00"+op.ForeignKey.Name] = true
+		case schema.OpDropIndex:
+			d.indexes[op.Table+"\x00"+op.Index.Name] = true
+		case schema.OpDropPrimaryKey:
+			d.primaryKeys[op.Table] = true
+		}
+	}
+	return d
+}
+
+// releaseForeignKeys returns the statements that let op drop an index (or primary key)
+// that a foreign key staying in the plan needs: MySQL requires every foreign key to
+// have an index starting with its columns. When no other remaining index covers the
+// key, it is dropped before op and added back afterwards, when MySQL uses whatever
+// index then covers it or creates its own.
+func releaseForeignKeys(op schema.Operation, d *planDrops) (before, after []string, err error) {
+	t := op.TableDef
+	var dropped []string
+	switch {
+	case t == nil:
+		return nil, nil, nil
+	case op.Type == schema.OpDropIndex:
+		dropped = op.Index.Columns
+	case op.Type == schema.OpDropPrimaryKey:
+		dropped = op.PrimaryKey
+	default:
+		return nil, nil, nil
+	}
+
+	for _, fk := range t.ForeignKeys {
+		key := t.Name + "\x00" + fk.Name
+		if d.foreignKeys[key] || d.released[key] || !hasPrefix(dropped, fk.Columns) || coveredElsewhere(t, fk, op, d) {
+			continue
+		}
+		stmt, err := addFKStmt(t.Name, fk)
+		if err != nil {
+			return nil, nil, err
+		}
+		d.released[key] = true
+		before = append(before, fmt.Sprintf("ALTER TABLE %s DROP FOREIGN KEY %s;", backtick(t.Name), backtick(fk.Name)))
+		after = append(after, stmt)
+	}
+	return before, after, nil
+}
+
+// coveredElsewhere reports whether an index other than the one op drops, and not
+// dropped by the plan either, starts with the foreign key's columns.
+func coveredElsewhere(t *schema.Table, fk *schema.ForeignKey, op schema.Operation, d *planDrops) bool {
+	if op.Type != schema.OpDropPrimaryKey && !d.primaryKeys[t.Name] && hasPrefix(t.PrimaryKey, fk.Columns) {
+		return true
+	}
+	if len(fk.Columns) == 1 {
+		for _, c := range t.Columns {
+			if c.Name == fk.Columns[0] && c.Unique {
+				return true
+			}
+		}
+	}
+	for _, idx := range t.Indexes {
+		if (op.Index != nil && idx.Name == op.Index.Name) || d.indexes[t.Name+"\x00"+idx.Name] {
+			continue
+		}
+		if hasPrefix(idx.Columns, fk.Columns) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPrefix reports whether cols starts with prefix.
+func hasPrefix(cols, prefix []string) bool {
+	if len(prefix) == 0 || len(prefix) > len(cols) {
+		return false
+	}
+	for i := range prefix {
+		if cols[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
 }

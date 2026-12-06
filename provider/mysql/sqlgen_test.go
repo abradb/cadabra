@@ -268,3 +268,65 @@ func TestGenerateSQL_PartialIndexRejected(t *testing.T) {
 		t.Errorf("expected where to be rejected on MySQL, got %v", err)
 	}
 }
+
+func fkIndexTable(indexes ...*schema.Index) *schema.Table {
+	return &schema.Table{
+		Name:       "posts",
+		PrimaryKey: []string{"id"},
+		Columns: []*schema.Column{
+			{Name: "id", Type: schema.ColumnType{Generic: "integer"}},
+			{Name: "user_id", Type: schema.ColumnType{Generic: "integer"}},
+		},
+		Indexes: indexes,
+		ForeignKeys: []*schema.ForeignKey{
+			{Name: "fk_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}},
+		},
+	}
+}
+
+func TestGenerateSQL_DropIndexUsedByForeignKey(t *testing.T) {
+	idx := &schema.Index{Name: "idx_user", Columns: []string{"user_id", "id"}}
+	table := fkIndexTable(idx)
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropIndex, Table: "posts", Index: idx, TableDef: table},
+		{Type: schema.OpAddColumn, Table: "posts", Column: &schema.Column{Name: "x", Type: schema.ColumnType{Generic: "text"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The key is added back last, after any new index exists.
+	requireStmts(t, stmts,
+		"ALTER TABLE `posts` DROP FOREIGN KEY `fk_user`;",
+		"DROP INDEX `idx_user` ON `posts`;",
+		"ALTER TABLE `posts` ADD COLUMN `x` TEXT;",
+		"ALTER TABLE `posts` ADD CONSTRAINT `fk_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`);")
+}
+
+func TestGenerateSQL_DropIndexNotNeededByForeignKey(t *testing.T) {
+	idx := &schema.Index{Name: "idx_user", Columns: []string{"user_id"}}
+	other := &schema.Index{Name: "idx_user_id", Columns: []string{"user_id", "id"}}
+	unrelated := &schema.Index{Name: "idx_id_user", Columns: []string{"id", "user_id"}}
+
+	cases := map[string][]schema.Operation{
+		"another index covers the key": {
+			{Type: schema.OpDropIndex, Table: "posts", Index: idx, TableDef: fkIndexTable(idx, other)},
+		},
+		"the key is dropped too": {
+			{Type: schema.OpDropForeignKey, Table: "posts", ForeignKey: fkIndexTable().ForeignKeys[0]},
+			{Type: schema.OpDropIndex, Table: "posts", Index: idx, TableDef: fkIndexTable(idx)},
+		},
+		"the index doesn't start with the key's columns": {
+			{Type: schema.OpDropIndex, Table: "posts", Index: unrelated, TableDef: fkIndexTable(unrelated)},
+		},
+	}
+	for name, ops := range cases {
+		stmts, err := GenerateSQL(ops)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(strings.Join(stmts, "\n"), "FOREIGN KEY `fk_user`") > 1 ||
+			strings.Contains(strings.Join(stmts, "\n"), "ADD CONSTRAINT") {
+			t.Errorf("%s: the foreign key should not be dropped and re-added:\n%s", name, strings.Join(stmts, "\n"))
+		}
+	}
+}
