@@ -119,3 +119,23 @@ func TestApplyError_TransactionalWithCommittedEnumValues(t *testing.T) {
 		}
 	}
 }
+
+// A statement interrupted by a lost connection may have run on the server.
+func TestApplyError_ConnectionLostMayHaveApplied(t *testing.T) {
+	err := newApplyError(applyStatements, false, &provider.ExecError{Index: 1, Statement: applyStatements[1],
+		Err: errors.New("invalid connection"), Committed: 1, MaybeApplied: true})
+	msg := err.Error()
+	for _, want := range []string{"the server may have run it too", "Run `cadabra plan` to see the current state",
+		"Not applied (2, though the first may have run):"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message lacks %q:\n%s", want, msg)
+		}
+	}
+
+	// In a transaction that was rolled back, nothing ran.
+	err = newApplyError(applyStatements, true, &provider.ExecError{Index: 1, Statement: applyStatements[1],
+		Err: errors.New("conn closed"), MaybeApplied: true})
+	if strings.Contains(err.Error(), "may have run") {
+		t.Errorf("a rolled back transaction can't have run the statement:\n%s", err.Error())
+	}
+}

@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 
@@ -223,7 +225,7 @@ func (p *MySQLProvider) Execute(statements []string, progress func(i int)) error
 			progress(i)
 		}
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
-			return &provider.ExecError{Index: i, Statement: stmt, Err: err, Committed: i}
+			return &provider.ExecError{Index: i, Statement: stmt, Err: err, Committed: i, MaybeApplied: isConnectionError(err)}
 		}
 	}
 	return nil
@@ -274,4 +276,19 @@ func getOrDefault(config map[string]string, key, defaultVal string) string {
 		return v
 	}
 	return defaultVal
+}
+
+// isConnectionError reports whether err means the connection to the server was lost,
+// rather than the server rejecting the statement.
+func isConnectionError(err error) bool {
+	var netErr net.Error
+	var mysqlErr *mysql.MySQLError
+	switch {
+	case errors.As(err, &mysqlErr):
+		return false
+	case errors.Is(err, driver.ErrBadConn), errors.Is(err, mysql.ErrInvalidConn),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &netErr):
+		return true
+	}
+	return false
 }

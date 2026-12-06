@@ -87,6 +87,10 @@ type ExecError struct {
 	// the failure and stay applied: all before Index for a provider without
 	// transactional DDL, and for one with it, any committed in an earlier transaction.
 	Committed int
+
+	// MaybeApplied is set when the connection was lost while the failed statement ran,
+	// so the server may have run it without the client hearing back.
+	MaybeApplied bool
 }
 
 func (e *ExecError) Error() string {

@@ -15,6 +15,7 @@ type ApplyError struct {
 	Statements    []string // every statement of the plan, in order
 	Failed        int      // index of the statement that failed; -1 when unknown
 	Committed     int      // how many statements, from the start, stay applied
+	MaybeApplied  bool     // the connection was lost while the failed statement ran
 	Transactional bool     // the statements ran in a transaction, which was rolled back
 	StateFile     string   // the state file in use, which a partial apply leaves out of date
 	Err           error
@@ -30,6 +31,7 @@ func newApplyError(statements []string, transactional bool, err error) *ApplyErr
 		if execErr.Committed > 0 && execErr.Committed <= len(statements) {
 			ae.Committed = execErr.Committed
 		}
+		ae.MaybeApplied = execErr.MaybeApplied && !transactional
 		ae.Err = execErr.Err
 	}
 	return ae
@@ -76,6 +78,10 @@ func (e *ApplyError) Error() string {
 			"were added first, in a transaction of their own. They stay added; the other statements were rolled back.\n")
 	default:
 		b.WriteString("\nThe database can't roll back schema changes, so the statements before the failed one stay applied.\n")
+		if e.MaybeApplied {
+			b.WriteString("The connection was lost while the failed statement ran, so the server may have run it too. " +
+				"Run `cadabra plan` to see the current state before applying again.\n")
+		}
 	}
 
 	applied, notApplied := e.Applied(), e.NotApplied()
@@ -86,7 +92,11 @@ func (e *ApplyError) Error() string {
 	for _, stmt := range applied {
 		fmt.Fprintf(&b, "  %s\n", indent(stmt))
 	}
-	fmt.Fprintf(&b, "\nNot applied (%d):\n", len(notApplied))
+	if e.MaybeApplied {
+		fmt.Fprintf(&b, "\nNot applied (%d, though the first may have run):\n", len(notApplied))
+	} else {
+		fmt.Fprintf(&b, "\nNot applied (%d):\n", len(notApplied))
+	}
 	for _, stmt := range notApplied {
 		fmt.Fprintf(&b, "  %s\n", indent(stmt))
 	}
