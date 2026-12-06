@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/abradb/cadabra/compare/v0.1.5...v0.2.0) (2026-12-06)
+
+
+### Features
+
+* support TLS certificate verification and use TLS for MySQL when available ([d3d5049](https://github.com/abradb/cadabra/commit/d3d5049d49ea0a1a64b13cbbfadcc32603101a63))
+
 ## [0.1.5](https://github.com/abradb/cadabra/compare/v0.1.4...v0.1.5) (2026-12-06)
 
 
