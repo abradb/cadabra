@@ -4,14 +4,17 @@ import (
 	"fmt"
 
 	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/schema"
 	"github.com/spf13/cobra"
 )
 
 var validateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate schema files",
-	Long:  "Parses and validates all .cadabra files in the schema directory.",
-	RunE:  runValidate,
+	Long: `Parses and validates all .cadabra files in the schema directory: unknown columns,
+tables and enums, duplicate names, invalid attribute values, and features the database
+in the db block doesn't support. plan and apply run the same checks.`,
+	RunE: runValidate,
 }
 
 func init() {
@@ -19,36 +22,14 @@ func init() {
 }
 
 func runValidate(cmd *cobra.Command, args []string) error {
-	schema, err := lang.ParseDir(schemaDir)
+	s, err := lang.ParseDir(schemaDir)
 	if err != nil {
 		return fmt.Errorf("validation failed: %w", err)
 	}
-
-	// Validate FK references
-	tableNames := make(map[string]bool)
-	for _, t := range schema.Tables {
-		tableNames[t.Name] = true
+	if err := schema.Validate(s); err != nil {
+		return fmt.Errorf("validation failed:\n%w", err)
 	}
 
-	for _, t := range schema.Tables {
-		for _, fk := range t.ForeignKeys {
-			if !tableNames[fk.References] {
-				return fmt.Errorf("table %q: foreign key %q references unknown table %q",
-					t.Name, fk.Name, fk.References)
-			}
-		}
-	}
-
-	// Check for duplicate table names
-	seen := make(map[string]bool)
-	for _, t := range schema.Tables {
-		key := t.SchemaName + "." + t.Name
-		if seen[key] {
-			return fmt.Errorf("duplicate table definition: %s", key)
-		}
-		seen[key] = true
-	}
-
-	fmt.Printf("Success! %d table(s) validated.\n", len(schema.Tables))
+	fmt.Fprintf(cmd.OutOrStdout(), "Success! %d table(s) validated.\n", len(s.Tables))
 	return nil
 }

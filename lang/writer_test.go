@@ -88,6 +88,13 @@ func TestWriteSchema_RoundTripsTrickyStrings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseBytes: %v\n%s", err, buf.String())
 	}
+	// Where each block was declared isn't part of the schema.
+	for _, tbl := range got.Tables {
+		tbl.Source = ""
+	}
+	for _, e := range got.Enums {
+		e.Source = ""
+	}
 
 	if !reflect.DeepEqual(got.Enums, want.Enums) {
 		t.Errorf("enums differ after round trip")

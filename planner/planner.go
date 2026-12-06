@@ -46,6 +46,10 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		return nil, fmt.Errorf("parsing schema files: %w", err)
 	}
 
+	if err := schema.Validate(desired); err != nil {
+		return nil, fmt.Errorf("invalid schema:\n%w", err)
+	}
+
 	// Compare declarations in the form the database stores them.
 	if prov, err := provider.Get(desired.Database.Type); err == nil {
 		if n, ok := prov.(provider.SchemaNormalizer); ok {

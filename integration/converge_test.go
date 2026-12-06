@@ -363,3 +363,31 @@ func TestMySQL_ChecksConverge(t *testing.T) {
 	cfg := newMySQLDB(t)
 	testChecksConverge(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
 }
+
+// plan validates the schema before connecting, naming the file and line.
+func TestPostgres_PlanValidatesSchema(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, `
+table "posts" {
+  column "user_id" {
+    type = integer
+  }
+  foreign_key "fk_posts_user" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "explode"
+  }
+}
+`)
+	err := planError(t, dir)
+	for _, want := range []string{
+		`schema.cadabra:2: table "posts": foreign key "fk_posts_user": on_delete = "explode"`,
+		`schema.cadabra:2: table "posts": foreign key "fk_posts_user" references table "users", which is not declared`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in:\n%v", want, err)
+		}
+	}
+}

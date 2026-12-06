@@ -37,6 +37,9 @@ type Table struct {
 	// database. It is used to drop the constraint and is not compared.
 	PrimaryKeyName string `json:"-"`
 
+	// Source is where the table is declared, e.g. "schema.cadabra:12", for messages.
+	Source string `json:"-"`
+
 	// SkippedIndexes are indexes found in the database that cadabra can't represent
 	// (e.g. on expressions), by name, with the reason. They are left out of Indexes,
 	// so they are never dropped or changed.
@@ -196,4 +199,7 @@ type Enum struct {
 	Name       string
 	SchemaName string
 	Values     []string
+
+	// Source is where the enum is declared, e.g. "schema.cadabra:3", for messages.
+	Source string `json:"-"`
 }

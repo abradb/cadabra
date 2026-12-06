@@ -1,0 +1,131 @@
+package schema
+
+import (
+	"strings"
+	"testing"
+)
+
+func validationErrors(t *testing.T, s *Schema) string {
+	t.Helper()
+	err := Validate(s)
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func requireProblems(t *testing.T, got string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing problem %q in:\n%s", w, got)
+		}
+	}
+	if n := strings.Count(got, "\n") + 1; got != "" && n != len(want) {
+		t.Errorf("got %d problems, want %d:\n%s", n, len(want), got)
+	}
+}
+
+func str(s string) *string { return &s }
+
+func TestValidate_ValidSchema(t *testing.T) {
+	s := &Schema{
+		Database: DatabaseConfig{Type: "postgres"},
+		Enums:    []*Enum{{Name: "status", SchemaName: "public", Values: []string{"a", "b"}}},
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public", PrimaryKey: []string{"id"},
+				Columns: []*Column{
+					{Name: "id", Type: ColumnType{Generic: "bigint"}, Generated: str("always")},
+					{Name: "status", Type: ColumnType{Generic: "enum.status"}},
+				}},
+			{Name: "posts", SchemaName: "public",
+				Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "bigint"}}},
+				Indexes: []*Index{{Name: "idx_posts_user", Columns: []string{"user_id"}, Where: "user_id > 0"}},
+				ForeignKeys: []*ForeignKey{
+					{Name: "fk_user", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id"}, OnDelete: "cascade"},
+					// Tables in schemas this project doesn't declare can't be checked.
+					{Name: "fk_auth", Columns: []string{"user_id"}, References: "accounts", RefSchema: "auth", RefColumns: []string{"id"}},
+				},
+				Checks: []*Check{{Name: "positive", Expr: "user_id > 0"}}},
+		},
+	}
+	if err := Validate(s); err != nil {
+		t.Errorf("unexpected problems:\n%v", err)
+	}
+}
+
+func TestValidate_ReportsEveryProblem(t *testing.T) {
+	s := &Schema{
+		Database: DatabaseConfig{Type: "postgres"},
+		Enums: []*Enum{
+			{Name: "status", SchemaName: "public", Values: []string{"a", "a"}, Source: "s.cadabra:1"},
+		},
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public", Source: "s.cadabra:5", PrimaryKey: []string{"id", "nope"},
+				Columns: []*Column{
+					{Name: "id", Type: ColumnType{Generic: "bigint"}, Generated: str("ALWAYS")},
+					{Name: "id", Type: ColumnType{Generic: "bigint"}},
+					{Name: "kind", Type: ColumnType{Generic: "enum.kind"}},
+					{Name: "n", Type: ColumnType{Generic: "integer"}, Generated: str("by_default"), Default: str("0")},
+				},
+				Indexes: []*Index{
+					{Name: "idx", Columns: []string{"missing"}},
+				},
+				Checks: []*Check{{Name: "c", Expr: " "}},
+			},
+			{Name: "posts", SchemaName: "public", Source: "s.cadabra:30",
+				Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "bigint"}}},
+				Indexes: []*Index{{Name: "idx", Columns: []string{"user_id"}}},
+				ForeignKeys: []*ForeignKey{
+					{Name: "fk", Columns: []string{"user_id"}, References: "users", RefColumns: []string{"id", "x"}, OnDelete: "explode"},
+					{Name: "fk", Columns: []string{"user_id"}, References: "people", RefColumns: []string{"id"}},
+				},
+			},
+			{Name: "posts", SchemaName: "public", Source: "s.cadabra:50"},
+		},
+	}
+	requireProblems(t, validationErrors(t, s),
+		`s.cadabra:1: enum "status": value "a" is listed more than once`,
+		`s.cadabra:50: table "posts" is declared more than once (also at s.cadabra:30)`,
+		`s.cadabra:5: table "users": column "id": generated = "ALWAYS" is not valid. Use "always" or "by_default"`,
+		`s.cadabra:5: table "users": column "id" is declared more than once`,
+		`s.cadabra:5: table "users": column "kind": type = "enum.kind" refers to an enum that is not declared. Add an enum "kind" block`,
+		`s.cadabra:5: table "users": column "n": an identity column (generated) can't also have a default`,
+		`s.cadabra:5: table "users": primary key column "nope" is not a column of the table`,
+		`s.cadabra:5: table "users": index "idx": column "missing" is not a column of table "users"`,
+		`s.cadabra:5: table "users": check "c" has an empty expr`,
+		`s.cadabra:30: table "posts": index "idx": the name is already used by index "idx" of table "users". Index names must be unique per schema`,
+		`s.cadabra:30: table "posts": foreign key "fk" has 1 columns but 2 ref_columns`,
+		`s.cadabra:30: table "posts": foreign key "fk": on_delete = "explode" is not a referential action`,
+		`s.cadabra:30: table "posts": foreign key "fk": ref_columns has "x", which is not a column of table "users"`,
+		`s.cadabra:30: table "posts": foreign key "fk": the name is already used by another constraint of the table`,
+		`s.cadabra:30: table "posts": foreign key "fk" references table "people", which is not declared`,
+	)
+}
+
+func TestValidate_MySQLUnsupportedFeatures(t *testing.T) {
+	s := &Schema{
+		Database: DatabaseConfig{Type: "mysql"},
+		Enums:    []*Enum{{Name: "status", SchemaName: "public", Values: []string{"a"}}},
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public",
+				Columns: []*Column{
+					{Name: "id", Type: ColumnType{Generic: "bigint"}, Generated: str("always")},
+					{Name: "status", Type: ColumnType{Generic: "enum.status"}},
+				},
+				Indexes: []*Index{{Name: "idx", Columns: []string{"id"}, Where: "id > 0"}},
+				Checks:  []*Check{{Name: "chk", Expr: "id > 0"}}},
+			// MySQL constraint names are unique per database, not per table.
+			{Name: "posts", SchemaName: "public",
+				Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "bigint"}}},
+				Checks:  []*Check{{Name: "chk", Expr: "id > 0"}}},
+		},
+	}
+	requireProblems(t, validationErrors(t, s),
+		`enum "status": MySQL has no enum types`,
+		`column "id": generated = "always" is not supported on MySQL`,
+		`column "status": MySQL has no enum types, so type = "enum.status" is not supported`,
+		`index "idx": MySQL has no partial indexes`,
+		`table "posts": check "chk": the name is already used by a constraint of table "users". MySQL constraint names must be unique per database`,
+	)
+}

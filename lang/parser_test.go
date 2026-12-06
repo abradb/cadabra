@@ -338,3 +338,31 @@ table "users" {
 		t.Errorf("where = %q", got)
 	}
 }
+
+func TestParseBytes_RecordsSources(t *testing.T) {
+	s, err := ParseBytes([]byte(`enum "status" {
+  values = ["a"]
+}
+
+table "users" {
+  column "id" {
+    type = integer
+  }
+}
+
+table "posts" {
+  column "id" {
+    type = integer
+  }
+}
+`), "dir/schema.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Enums[0].Source; got != "schema.cadabra:1" {
+		t.Errorf("enum source = %q", got)
+	}
+	if got := s.Tables[0].Source + " " + s.Tables[1].Source; got != "schema.cadabra:5 schema.cadabra:11" {
+		t.Errorf("table sources = %q", got)
+	}
+}

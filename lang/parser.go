@@ -129,7 +129,49 @@ func ParseDir(dir string) (*schema.Schema, error) {
 
 	// Merge all file bodies into one
 	merged := hcl.MergeBodies(bodies)
-	return decodeBody(merged)
+	s, err := decodeBody(merged)
+	if err != nil {
+		return nil, err
+	}
+	setSources(s, bodies)
+	return s, nil
+}
+
+// sourceSchema finds the table and enum blocks of a file, to record where each is.
+var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
+	{Type: "table", LabelNames: []string{"name"}},
+	{Type: "enum", LabelNames: []string{"name"}},
+}}
+
+// setSources records the file and line each table and enum is declared at, for
+// validation messages. The merged body decodes blocks file by file in order, so the
+// n-th table block found here is the n-th table decoded.
+func setSources(s *schema.Schema, bodies []hcl.Body) {
+	var tables, enums []string
+	for _, body := range bodies {
+		content, _, _ := body.PartialContent(sourceSchema)
+		if content == nil {
+			return
+		}
+		for _, b := range content.Blocks {
+			src := fmt.Sprintf("%s:%d", filepath.Base(b.DefRange.Filename), b.DefRange.Start.Line)
+			if b.Type == "table" {
+				tables = append(tables, src)
+			} else {
+				enums = append(enums, src)
+			}
+		}
+	}
+	if len(tables) == len(s.Tables) {
+		for i, t := range s.Tables {
+			t.Source = tables[i]
+		}
+	}
+	if len(enums) == len(s.Enums) {
+		for i, e := range s.Enums {
+			e.Source = enums[i]
+		}
+	}
 }
 
 // ParseBytes parses HCL source bytes (for testing).
@@ -139,7 +181,12 @@ func ParseBytes(src []byte, filename string) (*schema.Schema, error) {
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("parse error: %s", diags.Error())
 	}
-	return decodeBody(hclFile.Body)
+	s, err := decodeBody(hclFile.Body)
+	if err != nil {
+		return nil, err
+	}
+	setSources(s, []hcl.Body{hclFile.Body})
+	return s, nil
 }
 
 func decodeBody(body hcl.Body) (*schema.Schema, error) {
