@@ -18,6 +18,9 @@ func destructiveChange(op schema.Operation, dbType string) string {
 		return fmt.Sprintf("drops table %s and all its rows", tableLabel(op))
 	case schema.OpDropColumn:
 		switch {
+		case op.Rebuild && op.Column.Computed != nil && op.NewColumn != nil && op.NewColumn.Computed == nil:
+			return fmt.Sprintf("drops virtual computed column %q of table %s and adds it back as an empty plain column, "+
+				"so it stops being computed and its values are lost", op.Column.Name, tableLabel(op))
 		case op.Rebuild && op.Column.Computed != nil:
 			return fmt.Sprintf("drops computed column %q of table %s and adds it back to change how it is computed, "+
 				"which computes its values again and rebuilds the indexes, keys and checks that use it", op.Column.Name, tableLabel(op))
@@ -47,6 +50,11 @@ func destructiveChange(op schema.Operation, dbType string) string {
 		if from, to := op.OldColumn.ActualCollation(), op.NewColumn.Collation; from != "" && to != "" && !strings.EqualFold(from, to) {
 			return fmt.Sprintf("changes the collation of column %q of table %s from %s to %s, which changes how its values "+
 				"compare and sort: a unique index on it can reject existing values as duplicates", op.NewColumn.Name, tableLabel(op), from, to)
+		}
+		// A computed column becomes a plain one in place.
+		if op.OldColumn.Computed != nil && op.NewColumn.Computed == nil {
+			return fmt.Sprintf("makes column %q of table %s stop being computed: it keeps its current values, "+
+				"but they no longer follow the columns they were computed from", op.NewColumn.Name, tableLabel(op))
 		}
 		// MySQL turns a plain column into a stored computed one in place.
 		if op.OldColumn.Computed == nil && op.NewColumn.Computed != nil {

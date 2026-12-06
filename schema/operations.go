@@ -87,7 +87,8 @@ type Operation struct {
 	PrimaryKey []string // for AddPrimaryKey, DropPrimaryKey: the key's columns
 
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
-	// can't change in place, such as a computed column whose expression changes.
+	// can't change in place, such as a computed column whose expression changes. The
+	// DropColumn also sets NewColumn to the column added back.
 	Rebuild bool `json:",omitempty"`
 }
 

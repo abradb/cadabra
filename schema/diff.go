@@ -302,7 +302,7 @@ func diffColumns(table, schemaName string, desired, current []*Column, rebuilt m
 		}
 		if rebuilt[dc.Name] {
 			ops = append(ops,
-				Operation{Type: OpDropColumn, Table: table, SchemaName: schemaName, Column: cc, Rebuild: true},
+				Operation{Type: OpDropColumn, Table: table, SchemaName: schemaName, Column: cc, NewColumn: dc, Rebuild: true},
 				Operation{Type: OpAddColumn, Table: table, SchemaName: schemaName, Column: dc, Rebuild: true})
 			continue
 		}

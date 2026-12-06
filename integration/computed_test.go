@@ -80,15 +80,20 @@ func TestPostgres_ComputedColumns(t *testing.T) {
 	requireNoChanges(t, plan(t, dir))
 	requireValue(t, cfg, `SELECT total::text FROM items`, "20.0000")
 
-	// Computed to plain keeps the values.
+	// Computed to plain keeps the values, and is flagged, with a warning about inspect
+	// output from older versions, which wrote computed columns as plain ones.
 	writeProject(t, dir, "postgres", cfg, computedHCL(`
   column "total" {
     type = "numeric(20,4)"
   }
 `, label))
 	plain := applyAndConverge(t, dir)
-	if sql := strings.Join(plain.SQL, "\n"); !strings.Contains(sql, `ALTER COLUMN "total" DROP EXPRESSION`) || len(plain.Destructive) != 0 {
+	if sql := strings.Join(plain.SQL, "\n"); !strings.Contains(sql, `ALTER COLUMN "total" DROP EXPRESSION`) ||
+		len(plain.Destructive) != 1 || !strings.Contains(plain.Destructive[0], `makes column "total" of table "items" stop being computed`) {
 		t.Errorf("SQL:\n%s\ndestructive: %v", sql, plain.Destructive)
+	}
+	if w := strings.Join(plain.Warnings, "\n"); !strings.Contains(w, "run cadabra inspect again") {
+		t.Errorf("warnings = %s", w)
 	}
 	requireValue(t, cfg, `SELECT total::text FROM items`, "20.0000")
 
@@ -155,6 +160,9 @@ func TestMySQL_ComputedColumns(t *testing.T) {
 `, label))
 	plain := applyAndConverge(t, dir)
 	requireOps(t, plain, schema.OpAlterColumn)
+	if d := strings.Join(plain.Destructive, "\n"); !strings.Contains(d, `makes column "total" of table "items" stop being computed`) {
+		t.Errorf("destructive = %v", plain.Destructive)
+	}
 	if err := db.QueryRow(`SELECT CAST(total AS CHAR) FROM items`).Scan(&got); err != nil || got != "20.0000" {
 		t.Errorf("total = %q, %v", got, err)
 	}

@@ -197,3 +197,20 @@ func TestDestructiveChange_RemovesOnUpdate(t *testing.T) {
 		t.Errorf("got %q", d)
 	}
 }
+
+func TestDestructiveChange_ComputedBecomesPlain(t *testing.T) {
+	expr := "a * 2"
+	computed := &schema.Column{Name: "v", Computed: &expr}
+	plain := &schema.Column{Name: "v"}
+	inPlace := schema.Operation{Type: schema.OpAlterColumn, Table: "t", OldColumn: computed, NewColumn: plain}
+	if d := destructiveChange(inPlace, "postgres"); !strings.Contains(d, `makes column "v" of table "t" stop being computed: it keeps its current values`) {
+		t.Errorf("in place: %q", d)
+	}
+	rebuilt := schema.Operation{Type: schema.OpDropColumn, Table: "t", Column: computed, NewColumn: plain, Rebuild: true}
+	if d := destructiveChange(rebuilt, "mysql"); !strings.Contains(d, "adds it back as an empty plain column") {
+		t.Errorf("re-created: %q", d)
+	}
+	if got := computedWarnings([]schema.Operation{inPlace}); len(got) != 1 || !strings.Contains(got[0], "run cadabra inspect again") {
+		t.Errorf("warnings = %q", got)
+	}
+}

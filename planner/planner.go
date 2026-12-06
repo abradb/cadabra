@@ -303,7 +303,8 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 // computedWarnings explains a computed column planned to change only because its
 // expression is written differently from how the database stores it: the database
 // rewrites expressions (PostgreSQL adds casts and parentheses), and plan compares the
-// text without asking the database.
+// text without asking the database. It also explains a computed column declared as a
+// plain one, as older versions of inspect wrote them.
 func computedWarnings(ops []schema.Operation) []string {
 	var out []string
 	dropped := map[string]*schema.Column{}
@@ -318,6 +319,13 @@ func computedWarnings(ops []schema.Operation) []string {
 		case op.Type == schema.OpAlterColumn:
 			old, new = op.OldColumn, op.NewColumn
 		default:
+			continue
+		}
+		if old.Computed != nil && new.Computed == nil {
+			out = append(out, fmt.Sprintf("column %q of table %q is computed in the database (%s), but declared as a plain "+
+				"column, so this plan stops computing it. cadabra inspect before version 0.5 wrote computed columns as plain "+
+				"columns: if it should stay computed, run cadabra inspect again and copy its computed and stored attributes",
+				new.Name, op.Table, *old.Computed))
 			continue
 		}
 		if old.Computed == nil || new.Computed == nil || schema.ExprEqual(*old.Computed, *new.Computed) {
