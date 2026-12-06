@@ -663,12 +663,15 @@ func TestCopyConstraintNames(t *testing.T) {
 	declared := &Schema{Tables: []*Table{{Name: "t", SchemaName: "public", PrimaryKey: []string{"id"},
 		Columns: []*Column{{Name: "id"}, {Name: "email", Unique: true}, {Name: "name"}},
 		Indexes: []*Index{{Name: "uq"}}}}}
-	read := &Schema{Tables: []*Table{{Name: "t", SchemaName: "public", PrimaryKey: []string{"id"}, PrimaryKeyName: "t_pk",
-		Columns: []*Column{{Name: "id"}, {Name: "email", Unique: true, UniqueName: "t_email_uq"}, {Name: "name", Unique: true, UniqueName: "x"}},
+	read := &Schema{Tables: []*Table{{Name: "t", SchemaName: "public", PrimaryKey: []string{"id"}, PrimaryKeyName: "t_pk", IntrospectedCollation: "latin1_bin",
+		Columns: []*Column{{Name: "id"}, {Name: "email", Unique: true, UniqueName: "t_email_uq"}, {Name: "name", Unique: true, UniqueName: "x", IntrospectedCollation: "utf8mb4_bin"}},
 		Indexes: []*Index{{Name: "uq", Constraint: true}}}}}
 	CopyConstraintNames(declared, read)
 	tbl := declared.Tables[0]
 	if tbl.PrimaryKeyName != "t_pk" || tbl.Columns[1].UniqueName != "t_email_uq" || tbl.Columns[2].UniqueName != "" || !tbl.Indexes[0].Constraint {
 		t.Errorf("got %+v %+v %+v %+v", tbl, tbl.Columns[1], tbl.Columns[2], tbl.Indexes[0])
+	}
+	if tbl.IntrospectedCollation != "latin1_bin" || tbl.Columns[2].IntrospectedCollation != "utf8mb4_bin" {
+		t.Errorf("collations not recorded: %q, %q", tbl.IntrospectedCollation, tbl.Columns[2].IntrospectedCollation)
 	}
 }

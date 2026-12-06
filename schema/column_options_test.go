@@ -35,7 +35,8 @@ func TestCharsetsEqual(t *testing.T) {
 		{"charset declared, another charset", &Column{Charset: "utf8mb4"}, read("latin1_swedish_ci"), false},
 		{"collation declared", &Column{Collation: "UTF8MB4_BIN"}, read("utf8mb4_bin"), true},
 		{"collation declared, another one", &Column{Charset: "utf8mb4", Collation: "utf8mb4_bin"}, read("utf8mb4_0900_ai_ci"), false},
-		{"declared on a column without one", &Column{Charset: "latin1"}, &Column{}, false},
+		{"not known, as from an older state file", &Column{Charset: "latin1"}, &Column{}, true},
+		{"recorded in the state file", &Column{Collation: "latin1_bin"}, &Column{IntrospectedCollation: "latin1_swedish_ci"}, false},
 		{"state file", &Column{Charset: "latin1"}, &Column{Charset: "latin1"}, true},
 		{"state file, collation", &Column{Collation: "latin1_bin"}, &Column{Charset: "latin1"}, false},
 	} {
@@ -108,7 +109,8 @@ func TestTableCharsetsEqual(t *testing.T) {
 		{"collation declared", &Table{Collation: "LATIN1_BIN"}, read("latin1_bin"), true},
 		{"collation declared, another one", &Table{Collation: "latin1_bin"}, read("latin1_swedish_ci"), false},
 		{"state file", &Table{Charset: "latin1"}, &Table{Charset: "latin1"}, true},
-		{"state file without one", &Table{Charset: "latin1"}, &Table{}, false},
+		{"not known, as from an older state file", &Table{Collation: "latin1_bin"}, &Table{}, true},
+		{"state file, charset only", &Table{Collation: "utf8mb4_bin"}, &Table{Charset: "latin1"}, false},
 	} {
 		if got := TableCharsetsEqual(tc.declared, tc.current); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)

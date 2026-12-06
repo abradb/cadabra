@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -376,6 +377,25 @@ table "` + name + `" {
 	}
 	writeProject(t, dir, "mysql", cfg, schemaHCL(`collation = "latin1_swedish_ci"`, `charset = "utf8mb4"`, ""))
 	applyState()
+	// The collations the apply recorded are left out, as in a state file from an
+	// earlier version, which knows only the declared table defaults.
+	var state map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, stateFile)), &state); err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range state["tables"].([]any) {
+		delete(tbl.(map[string]any), "IntrospectedCollation")
+		for _, col := range tbl.(map[string]any)["Columns"].([]any) {
+			delete(col.(map[string]any), "IntrospectedCollation")
+		}
+	}
+	stripped, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, stripped, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	db := mysqlOpen(t, cfg)
 	defer db.Close()
@@ -418,4 +438,60 @@ table "` + name + `" {
 		t.Errorf("collations: %s, want %s", got, want)
 	}
 	requireNoChanges(t, plan(t, dir))
+}
+
+// A state file written by 0.5, which records no table character sets and no column
+// collations it wasn't declared with, plans no changes for the files this version's
+// inspect writes, and the next apply records the character sets.
+func TestMySQL_OlderStateFileMatchesTableCharsets(t *testing.T) {
+	cfg := newMySQLDB(t)
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE legacy (id int PRIMARY KEY, body varchar(100), modern varchar(50) COLLATE utf8mb4_0900_ai_ci) DEFAULT CHARSET=latin1"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	inspectInto(t, "mysql", cfg, []string{cfg["name"]}, dir)
+
+	// What 0.5 recorded: its inspect wrote body's collation, which isn't the
+	// database's, and nothing for the table or for modern.
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	old := `{"version": 3, "provider": "mysql", "tables": [{"Name": "legacy", "SchemaName": "public", "PrimaryKey": ["id"],
+	  "Columns": [{"Name": "id", "Type": {"Generic": "integer"}, "NotNull": true, "PrimaryKey": true},
+	    {"Name": "body", "Type": {"Generic": "varchar", "Parameters": ["100"]}, "Collation": "latin1_swedish_ci"},
+	    {"Name": "modern", "Type": {"Generic": "varchar", "Parameters": ["50"]}}]}]}`
+	if err := os.WriteFile(stateFile, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := &planner.Planner{SchemaDir: dir, StateFile: stateFile}
+	result, err := p.GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNoChanges(t, result)
+
+	// An apply that changes something records them.
+	main := filepath.Join(dir, "main.cadabra")
+	withColumn := strings.Replace(readFile(t, main), `  column "modern" {`, "  column \"added\" {\n    type = integer\n  }\n  column \"modern\" {", 1)
+	if err := os.WriteFile(main, []byte(withColumn), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	change, err := p.GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ApplyPlan(change); err != nil {
+		t.Fatal(err)
+	}
+	recorded := readFile(t, stateFile)
+	for _, want := range []string{`"IntrospectedCollation": "latin1_swedish_ci"`, `"IntrospectedCollation": "utf8mb4_0900_ai_ci"`} {
+		if !strings.Contains(recorded, want) {
+			t.Errorf("state file lacks %s:\n%s", want, recorded)
+		}
+	}
+	again, err := p.GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNoChanges(t, again)
 }

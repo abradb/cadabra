@@ -62,8 +62,9 @@ type Table struct {
 	Collation string `json:",omitempty"`
 
 	// IntrospectedCollation is a MySQL table's default collation when read from a
-	// database. Declared Charset and Collation are compared with it. It is not stored.
-	IntrospectedCollation string `json:"-"`
+	// database, or recorded in the state file after an apply. Declared Charset and
+	// Collation are compared with it.
+	IntrospectedCollation string `json:",omitempty"`
 }
 
 // ActualCollation returns the default collation a table has when read from a database,
@@ -120,10 +121,10 @@ type Column struct {
 	Charset   string `json:",omitempty"`
 	Collation string `json:",omitempty"`
 
-	// IntrospectedCollation is a MySQL column's collation when read from a database.
-	// Declared Charset and Collation are compared with it (see charsetsEqual). It is
-	// not stored.
-	IntrospectedCollation string `json:"-"`
+	// IntrospectedCollation is a MySQL column's collation when read from a database,
+	// or recorded in the state file after an apply. Declared Charset and Collation are
+	// compared with it (see charsetsEqual).
+	IntrospectedCollation string `json:",omitempty"`
 
 	// UniqueName is the name of the constraint (PostgreSQL) or index (MySQL) behind
 	// Unique, when it was read from a database, or recorded in the state file after an
@@ -548,10 +549,14 @@ func charsetsEqual(a, b *Column) bool {
 }
 
 // optionsMatch reports whether a declared character set and collation match the
-// current ones. Declaring neither matches any.
+// current ones. Declaring neither matches any, and so does a current table or column
+// whose character set isn't known, as in a state file written before cadabra recorded
+// them: the next apply records them.
 func optionsMatch(charset, collation, currentCollation, currentCharset string) bool {
 	switch {
 	case charset == "" && collation == "":
+		return true
+	case currentCollation == "" && currentCharset == "":
 		return true
 	case collation != "":
 		return strings.EqualFold(collation, currentCollation)
@@ -559,9 +564,10 @@ func optionsMatch(charset, collation, currentCollation, currentCharset string) b
 	return strings.EqualFold(charset, currentCharset)
 }
 
-// CopyConstraintNames copies the names of primary keys and unique constraints, and
-// which indexes back a constraint, from schema from (read from a database) to the same
-// tables, columns and indexes of s, for the state file.
+// CopyConstraintNames copies the names of primary keys and unique constraints, which
+// indexes back a constraint, and MySQL's table and column collations, from schema from
+// (read from a database) to the same tables, columns and indexes of s, for the state
+// file.
 func CopyConstraintNames(s, from *Schema) {
 	tables := tableMap(from.Tables)
 	for _, t := range s.Tables {
@@ -572,11 +578,16 @@ func CopyConstraintNames(s, from *Schema) {
 		if len(t.PrimaryKey) > 0 && stringsEqual(t.PrimaryKey, ft.PrimaryKey) {
 			t.PrimaryKeyName = ft.PrimaryKeyName
 		}
+		t.IntrospectedCollation = ft.IntrospectedCollation
 		for _, c := range t.Columns {
 			for _, fc := range ft.Columns {
-				if fc.Name == c.Name && c.Unique && fc.Unique {
+				if fc.Name != c.Name {
+					continue
+				}
+				if c.Unique && fc.Unique {
 					c.UniqueName = fc.UniqueName
 				}
+				c.IntrospectedCollation = fc.IntrospectedCollation
 			}
 		}
 		for _, idx := range t.Indexes {
