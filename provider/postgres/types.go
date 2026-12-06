@@ -37,24 +37,24 @@ var genericToPostgres = map[string]string{
 
 // posteresToGeneric maps PostgreSQL information_schema data_type values to generic types.
 var postgresToGeneric = map[string]string{
-	"integer":                    "integer",
-	"bigint":                     "bigint",
-	"smallint":                   "smallint",
-	"boolean":                    "boolean",
-	"text":                       "text",
-	"character varying":          "varchar",
-	"character":                  "char",
-	"numeric":                    "numeric",
-	"real":                       "float",
-	"double precision":           "double",
+	"integer":                     "integer",
+	"bigint":                      "bigint",
+	"smallint":                    "smallint",
+	"boolean":                     "boolean",
+	"text":                        "text",
+	"character varying":           "varchar",
+	"character":                   "char",
+	"numeric":                     "numeric",
+	"real":                        "float",
+	"double precision":            "double",
 	"timestamp without time zone": "timestamp",
-	"timestamp with time zone":   "timestamptz",
-	"date":                       "date",
-	"time without time zone":     "time",
-	"uuid":                       "uuid",
-	"json":                       "json",
-	"jsonb":                      "jsonb",
-	"bytea":                      "bytea",
+	"timestamp with time zone":    "timestamptz",
+	"date":                        "date",
+	"time without time zone":      "time",
+	"uuid":                        "uuid",
+	"json":                        "json",
+	"jsonb":                       "jsonb",
+	"bytea":                       "bytea",
 }
 
 // MapType converts a generic ColumnType to a PostgreSQL SQL type string.
@@ -66,7 +66,7 @@ func MapType(ct schema.ColumnType) (string, error) {
 	// Handle enum references: enum.type_name -> just the type name
 	if strings.HasPrefix(ct.Generic, "enum.") {
 		enumName := strings.TrimPrefix(ct.Generic, "enum.")
-		return quoteIdentPG(enumName), nil
+		return quoteIdent(enumName), nil
 	}
 
 	pgType, ok := genericToPostgres[strings.ToLower(ct.Generic)]
@@ -75,14 +75,13 @@ func MapType(ct schema.ColumnType) (string, error) {
 	}
 
 	if len(ct.Parameters) > 0 {
+		if err := schema.ValidateTypeParameters(ct.Parameters); err != nil {
+			return "", err
+		}
 		return fmt.Sprintf("%s(%s)", pgType, strings.Join(ct.Parameters, ", ")), nil
 	}
 
 	return pgType, nil
-}
-
-func quoteIdentPG(name string) string {
-	return fmt.Sprintf("\"%s\"", name)
 }
 
 // ReverseMapType converts a PostgreSQL data type to a generic ColumnType.

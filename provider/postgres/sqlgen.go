@@ -27,7 +27,11 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 			continue
 		}
 		for _, fk := range op.TableDef.ForeignKeys {
-			stmts = append(stmts, addFKStmt(qualifyTable(op.SchemaName, op.Table), fk))
+			stmt, err := addFKStmt(qualifyTable(op.SchemaName, op.Table), fk)
+			if err != nil {
+				return nil, fmt.Errorf("generating SQL for %s on %s: %w", op.Type, op.Table, err)
+			}
+			stmts = append(stmts, stmt)
 		}
 	}
 
@@ -108,8 +112,8 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 	// Column comments
 	for _, col := range t.Columns {
 		if col.Comment != nil {
-			stmts = append(stmts, fmt.Sprintf("COMMENT ON COLUMN %s.%s IS '%s';",
-				qualifiedName, quoteIdent(col.Name), strings.ReplaceAll(*col.Comment, "'", "''")))
+			stmts = append(stmts, fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s;",
+				qualifiedName, quoteIdent(col.Name), quoteLiteral(*col.Comment)))
 		}
 	}
 
@@ -188,8 +192,8 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 	if ptrStr(op.OldColumn.Comment) != ptrStr(op.NewColumn.Comment) {
 		if op.NewColumn.Comment != nil {
 			stmts = append(stmts,
-				fmt.Sprintf("COMMENT ON COLUMN %s.%s IS '%s';",
-					tableName, colName, strings.ReplaceAll(*op.NewColumn.Comment, "'", "''")))
+				fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s;",
+					tableName, colName, quoteLiteral(*op.NewColumn.Comment)))
 		} else {
 			stmts = append(stmts,
 				fmt.Sprintf("COMMENT ON COLUMN %s.%s IS NULL;",
@@ -214,9 +218,11 @@ func generateDropIndex(op schema.Operation) ([]string, error) {
 }
 
 func generateAddFK(op schema.Operation) ([]string, error) {
-	return []string{
-		addFKStmt(qualifyTable(op.SchemaName, op.Table), op.ForeignKey),
-	}, nil
+	stmt, err := addFKStmt(qualifyTable(op.SchemaName, op.Table), op.ForeignKey)
+	if err != nil {
+		return nil, err
+	}
+	return []string{stmt}, nil
 }
 
 func generateDropFK(op schema.Operation) ([]string, error) {
@@ -268,19 +274,36 @@ func indexStmt(tableName string, idx *schema.Index) string {
 		unique, quoteIdent(idx.Name), tableName, quoteCols(idx.Columns))
 }
 
-func addFKStmt(tableName string, fk *schema.ForeignKey) string {
+func addFKStmt(tableName string, fk *schema.ForeignKey) (string, error) {
 	stmt := fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
 		tableName, quoteIdent(fk.Name), quoteCols(fk.Columns),
 		quoteIdent(fk.References), quoteCols(fk.RefColumns))
 
 	if fk.OnDelete != "" {
-		stmt += " ON DELETE " + strings.ToUpper(fk.OnDelete)
+		action, err := fkAction(fk.OnDelete)
+		if err != nil {
+			return "", fmt.Errorf("foreign key %q on_delete: %w", fk.Name, err)
+		}
+		stmt += " ON DELETE " + action
 	}
 	if fk.OnUpdate != "" {
-		stmt += " ON UPDATE " + strings.ToUpper(fk.OnUpdate)
+		action, err := fkAction(fk.OnUpdate)
+		if err != nil {
+			return "", fmt.Errorf("foreign key %q on_update: %w", fk.Name, err)
+		}
+		stmt += " ON UPDATE " + action
 	}
 
-	return stmt + ";"
+	return stmt + ";", nil
+}
+
+// fkAction validates a referential action and returns it as SQL keywords.
+func fkAction(action string) (string, error) {
+	switch a := strings.ToUpper(strings.Join(strings.Fields(action), " ")); a {
+	case "CASCADE", "SET NULL", "SET DEFAULT", "RESTRICT", "NO ACTION":
+		return a, nil
+	}
+	return "", fmt.Errorf("unsupported referential action %q", action)
 }
 
 func qualifyTable(schemaName, tableName string) string {
@@ -290,8 +313,16 @@ func qualifyTable(schemaName, tableName string) string {
 	return quoteIdent(tableName)
 }
 
+// quoteIdent quotes a PostgreSQL identifier, doubling any embedded double quotes.
 func quoteIdent(name string) string {
-	return fmt.Sprintf("\"%s\"", name)
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// quoteLiteral quotes a PostgreSQL string literal, doubling any embedded single quotes.
+// Backslashes need no escaping with standard_conforming_strings on (the default since
+// PostgreSQL 9.1).
+func quoteLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func quoteCols(cols []string) string {
@@ -319,7 +350,7 @@ func generateDropCheck(op schema.Operation) ([]string, error) {
 func generateCreateEnum(op schema.Operation) ([]string, error) {
 	quoted := make([]string, len(op.Enum.Values))
 	for i, v := range op.Enum.Values {
-		quoted[i] = fmt.Sprintf("'%s'", strings.ReplaceAll(v, "'", "''"))
+		quoted[i] = quoteLiteral(v)
 	}
 	typeName := quoteIdent(op.Enum.Name)
 	if op.SchemaName != "" && op.SchemaName != "public" {
@@ -355,7 +386,7 @@ func generateAlterEnum(op schema.Operation) ([]string, error) {
 	for _, v := range op.Enum.Values {
 		if !oldSet[v] {
 			stmts = append(stmts,
-				fmt.Sprintf("ALTER TYPE %s ADD VALUE '%s';", typeName, strings.ReplaceAll(v, "'", "''")))
+				fmt.Sprintf("ALTER TYPE %s ADD VALUE %s;", typeName, quoteLiteral(v)))
 		}
 	}
 

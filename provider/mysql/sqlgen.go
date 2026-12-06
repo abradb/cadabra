@@ -27,7 +27,11 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 			continue
 		}
 		for _, fk := range op.TableDef.ForeignKeys {
-			stmts = append(stmts, addFKStmt(op.Table, fk))
+			stmt, err := addFKStmt(op.Table, fk)
+			if err != nil {
+				return nil, fmt.Errorf("generating SQL for %s on %s: %w", op.Type, op.Table, err)
+			}
+			stmts = append(stmts, stmt)
 		}
 	}
 
@@ -146,9 +150,11 @@ func generateDropIndex(op schema.Operation) ([]string, error) {
 }
 
 func generateAddFK(op schema.Operation) ([]string, error) {
-	return []string{
-		addFKStmt(op.Table, op.ForeignKey),
-	}, nil
+	stmt, err := addFKStmt(op.Table, op.ForeignKey)
+	if err != nil {
+		return nil, err
+	}
+	return []string{stmt}, nil
 }
 
 func generateDropFK(op schema.Operation) ([]string, error) {
@@ -198,7 +204,7 @@ func columnDef(col *schema.Column) (string, error) {
 		parts = append(parts, "DEFAULT", *col.Default)
 	}
 	if col.Comment != nil {
-		parts = append(parts, fmt.Sprintf("COMMENT '%s'", strings.ReplaceAll(*col.Comment, "'", "''")))
+		parts = append(parts, "COMMENT "+quoteString(*col.Comment))
 	}
 
 	return strings.Join(parts, " "), nil
@@ -213,23 +219,50 @@ func indexStmt(tableName string, idx *schema.Index) string {
 		unique, backtick(idx.Name), backtick(tableName), backtickCols(idx.Columns))
 }
 
-func addFKStmt(tableName string, fk *schema.ForeignKey) string {
+func addFKStmt(tableName string, fk *schema.ForeignKey) (string, error) {
 	stmt := fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
 		backtick(tableName), backtick(fk.Name), backtickCols(fk.Columns),
 		backtick(fk.References), backtickCols(fk.RefColumns))
 
 	if fk.OnDelete != "" {
-		stmt += " ON DELETE " + strings.ToUpper(fk.OnDelete)
+		action, err := fkAction(fk.OnDelete)
+		if err != nil {
+			return "", fmt.Errorf("foreign key %q on_delete: %w", fk.Name, err)
+		}
+		stmt += " ON DELETE " + action
 	}
 	if fk.OnUpdate != "" {
-		stmt += " ON UPDATE " + strings.ToUpper(fk.OnUpdate)
+		action, err := fkAction(fk.OnUpdate)
+		if err != nil {
+			return "", fmt.Errorf("foreign key %q on_update: %w", fk.Name, err)
+		}
+		stmt += " ON UPDATE " + action
 	}
 
-	return stmt + ";"
+	return stmt + ";", nil
 }
 
+// fkAction validates a referential action and returns it as SQL keywords.
+func fkAction(action string) (string, error) {
+	switch a := strings.ToUpper(strings.Join(strings.Fields(action), " ")); a {
+	case "CASCADE", "SET NULL", "SET DEFAULT", "RESTRICT", "NO ACTION":
+		return a, nil
+	}
+	return "", fmt.Errorf("unsupported referential action %q", action)
+}
+
+// backtick quotes a MySQL identifier, doubling any embedded backticks.
 func backtick(name string) string {
-	return fmt.Sprintf("`%s`", name)
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+// quoteString quotes a MySQL string literal. MySQL treats backslash as an escape
+// character inside string literals (unless NO_BACKSLASH_ESCAPES is set), so
+// backslashes are doubled as well as single quotes. Quotes are doubled rather than
+// backslash-escaped so the literal stays closed in either mode.
+func quoteString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func backtickCols(cols []string) string {

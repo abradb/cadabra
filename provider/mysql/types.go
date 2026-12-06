@@ -13,8 +13,8 @@ var genericToMySQL = map[string]string{
 	"int":         "INT",
 	"bigint":      "BIGINT",
 	"smallint":    "SMALLINT",
-	"serial":      "INT",       // AUTO_INCREMENT handled separately
-	"bigserial":   "BIGINT",    // AUTO_INCREMENT handled separately
+	"serial":      "INT",    // AUTO_INCREMENT handled separately
+	"bigserial":   "BIGINT", // AUTO_INCREMENT handled separately
 	"boolean":     "TINYINT(1)",
 	"bool":        "TINYINT(1)",
 	"text":        "TEXT",
@@ -73,6 +73,9 @@ func MapType(ct schema.ColumnType) (string, error) {
 	}
 
 	if len(ct.Parameters) > 0 {
+		if err := schema.ValidateTypeParameters(ct.Parameters); err != nil {
+			return "", err
+		}
 		return fmt.Sprintf("%s(%s)", myType, strings.Join(ct.Parameters, ", ")), nil
 	}
 

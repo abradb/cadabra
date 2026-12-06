@@ -76,8 +76,12 @@ func (p *PostgresProvider) Execute(statements []string) error {
 	}
 	defer tx.Rollback(ctx)
 
+	// Run each statement with the extended query protocol. Unlike pgx's Exec without
+	// arguments (simple protocol), it rejects a string holding more than one statement,
+	// so every generated statement runs as exactly one statement.
+	pgConn := tx.Conn().PgConn()
 	for _, stmt := range statements {
-		if _, err := tx.Exec(ctx, stmt); err != nil {
+		if err := pgConn.ExecParams(ctx, stmt, nil, nil, nil, nil).Read().Err; err != nil {
 			return fmt.Errorf("failed to execute %q: %w", stmt, err)
 		}
 	}
@@ -100,19 +104,19 @@ func (p *PostgresProvider) Metadata() provider.DBMetadata {
 		Version: "0.1.0",
 		Source:  "built-in",
 		Capabilities: map[string]bool{
-			"introspect":        true,
-			"migrate":           true,
-			"enums":             true,
-			"check_constraints": true,
-			"identity_columns":  true,
-			"column_comments":   true,
-			"views":             false,
+			"introspect":         true,
+			"migrate":            true,
+			"enums":              true,
+			"check_constraints":  true,
+			"identity_columns":   true,
+			"column_comments":    true,
+			"views":              false,
 			"materialized_views": false,
-			"functions":         false,
-			"procedures":        false,
-			"triggers":          false,
-			"sequences":         false,
-			"extensions":        false,
+			"functions":          false,
+			"procedures":         false,
+			"triggers":           false,
+			"sequences":          false,
+			"extensions":         false,
 		},
 		Types: []string{
 			"integer", "bigint", "smallint", "serial", "bigserial",

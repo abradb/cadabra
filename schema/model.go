@@ -1,6 +1,9 @@
 package schema
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Schema represents the complete declared database schema.
 type Schema struct {
@@ -84,6 +87,23 @@ func (ct ColumnType) String() string {
 		return ct.Generic + "(" + strings.Join(ct.Parameters, ",") + ")"
 	}
 	return ct.Generic
+}
+
+// ValidateTypeParameters checks that type parameters such as the 255 in varchar(255)
+// are plain non-negative integers. They are written into generated SQL, so anything
+// else is rejected. Use native("...") for types that need other parameters.
+func ValidateTypeParameters(params []string) error {
+	for _, p := range params {
+		if p == "" {
+			return fmt.Errorf("empty type parameter")
+		}
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return fmt.Errorf("invalid type parameter %q: must be a non-negative integer", p)
+			}
+		}
+	}
+	return nil
 }
 
 // normalizeTypeName maps type aliases to a canonical form for comparison.

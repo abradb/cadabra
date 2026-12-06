@@ -294,7 +294,7 @@ func mysqlDefault(def *string, dataType, extra string) *string {
 	case isNumericType(dataType):
 		out = *def
 	default:
-		out = "'" + strings.ReplaceAll(*def, "'", "''") + "'"
+		out = quoteString(*def)
 	}
 	return &out
 }
