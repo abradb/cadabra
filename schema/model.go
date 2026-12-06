@@ -76,15 +76,14 @@ type Column struct {
 	OnUpdate *string `json:",omitempty"`
 
 	// Charset and Collation are a MySQL column's character set and collation, when
-	// declared. Without them the column has its table's.
+	// declared. A column that declares neither keeps the database's.
 	Charset   string `json:",omitempty"`
 	Collation string `json:",omitempty"`
 
-	// IntrospectedCollation is a MySQL column's collation, and TableCollation its
-	// table's, when read from a database. They are compared with the declared
-	// Charset and Collation (see charsetsEqual), and are not stored.
+	// IntrospectedCollation is a MySQL column's collation when read from a database.
+	// Declared Charset and Collation are compared with it (see charsetsEqual). It is
+	// not stored.
 	IntrospectedCollation string `json:"-"`
-	TableCollation        string `json:"-"`
 
 	// UniqueName is the name of the constraint (PostgreSQL) or index (MySQL) behind
 	// Unique, when it was read from a database, or recorded in the state file after an
@@ -476,8 +475,8 @@ func CollationCharset(collation string) string {
 	return collation // binary
 }
 
-// CharsetsEqual reports whether two columns have the same character set and collation
-// (see charsetsEqual).
+// CharsetsEqual reports whether declared column a has the character set and collation
+// of current column b (see charsetsEqual).
 func CharsetsEqual(a, b *Column) bool {
 	return charsetsEqual(a, b)
 }
@@ -485,35 +484,33 @@ func CharsetsEqual(a, b *Column) bool {
 // DeclaredCharset returns the character set a column declares or, when it was read from
 // a database, has; "" when it declares none.
 func (c *Column) DeclaredCharset() string {
-	switch {
-	case c.IntrospectedCollation != "":
-		return CollationCharset(c.IntrospectedCollation)
-	case c.Charset != "":
-		return c.Charset
-	case c.Collation != "":
-		return CollationCharset(c.Collation)
+	if collation := c.ActualCollation(); collation != "" {
+		return CollationCharset(collation)
 	}
-	return ""
+	return c.Charset
 }
 
-// charsetsEqual compares the character sets and collations of two columns. When one
-// was read from a database, the other's declaration is compared with its collation: a
-// declared collation must be that collation, a declared character set its character
-// set, and without either it must be the table's.
+// ActualCollation returns the collation a column has when read from a database, or
+// declares; "" when it declares only a character set, or neither.
+func (c *Column) ActualCollation() string {
+	if c.IntrospectedCollation != "" {
+		return c.IntrospectedCollation
+	}
+	return c.Collation
+}
+
+// charsetsEqual reports whether declared column a has the character set and collation
+// of current column b. A column that declares neither keeps the database's, so it
+// matches any. A declared collation must be b's collation, and a declared character set
+// alone b's character set.
 func charsetsEqual(a, b *Column) bool {
-	if a.IntrospectedCollation == "" {
-		a, b = b, a
-	}
-	actual := a.IntrospectedCollation
 	switch {
-	case actual == "":
-		return strings.EqualFold(a.Charset, b.Charset) && strings.EqualFold(a.Collation, b.Collation)
-	case b.Collation != "":
-		return strings.EqualFold(b.Collation, actual)
-	case b.Charset != "":
-		return strings.EqualFold(b.Charset, CollationCharset(actual))
+	case a.Charset == "" && a.Collation == "":
+		return true
+	case a.Collation != "":
+		return strings.EqualFold(a.Collation, b.ActualCollation())
 	}
-	return a.TableCollation == "" || strings.EqualFold(actual, a.TableCollation)
+	return strings.EqualFold(a.Charset, b.DeclaredCharset())
 }
 
 // CopyConstraintNames copies the names of primary keys and unique constraints, and

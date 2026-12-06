@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -138,5 +140,45 @@ table "docs" {
 		if !strings.Contains(err, want) {
 			t.Errorf("error lacks %q:\n%s", want, err)
 		}
+	}
+}
+
+// Tables whose default character set isn't the database's, and columns whose collation
+// isn't their table's: inspect's output plans no changes against the same database, and
+// a column change for another reason keeps each column's collation.
+func TestMySQL_MixedCharsetsInspectIsAFixpoint(t *testing.T) {
+	cfg := newMySQLDB(t)
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	for _, stmt := range []string{
+		"CREATE TABLE legacy (id int PRIMARY KEY, body varchar(100), modern varchar(50) COLLATE utf8mb4_0900_ai_ci, bin varchar(20) COLLATE latin1_bin) DEFAULT CHARSET=latin1",
+		"CREATE TABLE modern (id int PRIMARY KEY, name varchar(100), old varchar(50) CHARACTER SET latin1, exact varchar(20) COLLATE utf8mb4_bin) DEFAULT CHARSET=utf8mb4",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out := inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
+
+	// A comment on every column: each MODIFY keeps the column's collation.
+	dir := t.TempDir()
+	inspectInto(t, "mysql", cfg, []string{cfg["name"]}, dir)
+	withComments := strings.ReplaceAll(readFile(t, filepath.Join(dir, "main.cadabra")), "    type", "    comment = \"c\"\n    type")
+	if err := os.WriteFile(filepath.Join(dir, "main.cadabra"), []byte(withComments), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	change := applyAndConverge(t, dir)
+	if len(change.Destructive) != 0 {
+		t.Errorf("destructive = %v", change.Destructive)
+	}
+	var collations string
+	if err := db.QueryRow(`SELECT GROUP_CONCAT(CONCAT(TABLE_NAME, '.', COLUMN_NAME, '=', COLLATION_NAME) ORDER BY TABLE_NAME, COLUMN_NAME)
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND COLLATION_NAME IS NOT NULL`, cfg["name"]).Scan(&collations); err != nil {
+		t.Fatal(err)
+	}
+	want := "legacy.bin=latin1_bin,legacy.body=latin1_swedish_ci,legacy.modern=utf8mb4_0900_ai_ci," +
+		"modern.exact=utf8mb4_bin,modern.name=utf8mb4_0900_ai_ci,modern.old=latin1_swedish_ci"
+	if collations != want {
+		t.Errorf("collations after the change:\n%s\nwant:\n%s\ninspect output:\n%s", collations, want, out)
 	}
 }

@@ -584,3 +584,18 @@ func TestGenerateSQL_ModifyKeepsOnUpdate(t *testing.T) {
 	requireStmts(t, alterColumnSQL(t, current, declared),
 		"ALTER TABLE `users` MODIFY COLUMN `at` TIMESTAMP COMMENT 'changed';")
 }
+
+// A column that declares no character set or collation keeps the one it has when a
+// MODIFY COLUMN changes it for another reason.
+func TestGenerateSQL_ModifyKeepsCollation(t *testing.T) {
+	comment := "changed"
+	current := &schema.Column{Name: "name", Type: schema.ColumnType{Generic: "varchar", Parameters: []string{"10"}}, IntrospectedCollation: "latin1_bin"}
+	declared := &schema.Column{Name: "name", Type: schema.ColumnType{Generic: "varchar", Parameters: []string{"10"}}, Comment: &comment}
+	requireStmts(t, alterColumnSQL(t, current, declared),
+		"ALTER TABLE `users` MODIFY COLUMN `name` VARCHAR(10) COLLATE `latin1_bin` COMMENT 'changed';")
+
+	// Changing to a type without a character set doesn't carry it.
+	declared.Type = schema.ColumnType{Generic: "integer"}
+	requireStmts(t, alterColumnSQL(t, current, declared),
+		"ALTER TABLE `users` MODIFY COLUMN `name` INT COMMENT 'changed';")
+}

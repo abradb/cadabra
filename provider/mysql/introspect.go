@@ -66,12 +66,6 @@ var onUpdateExtraRe = regexp.MustCompile(`(?i)\bon update (current_timestamp(?:\
 // collation: a column's collation is written when it differs, so that applying the
 // output to an empty database gives the column the same one.
 func (p *MySQLProvider) introspectColumns(db *sql.DB, database, dbCollation string, table *schema.Table) error {
-	var tableCollation sql.NullString
-	if err := db.QueryRow(`SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
-		database, table.Name).Scan(&tableCollation); err != nil {
-		return fmt.Errorf("reading the table's collation: %w", err)
-	}
-
 	rows, err := db.Query(
 		`SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
 		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION, COLLATION_NAME
@@ -116,7 +110,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database, dbCollation stri
 			}
 		}
 		if collation.Valid {
-			col.IntrospectedCollation, col.TableCollation = collation.String, tableCollation.String
+			col.IntrospectedCollation = collation.String
 			if !strings.EqualFold(collation.String, dbCollation) {
 				col.Collation = collation.String
 			}

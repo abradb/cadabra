@@ -23,30 +23,24 @@ func TestNormalizeOnUpdate(t *testing.T) {
 }
 
 func TestCharsetsEqual(t *testing.T) {
-	// Read from a table whose default collation is latin1_swedish_ci.
-	read := func(collation string) *Column {
-		return &Column{IntrospectedCollation: collation, TableCollation: "latin1_swedish_ci"}
-	}
+	read := func(collation string) *Column { return &Column{IntrospectedCollation: collation} }
 	for _, tc := range []struct {
 		name     string
 		declared *Column
 		current  *Column
 		want     bool
 	}{
-		{"nothing declared, table's collation", &Column{}, read("latin1_swedish_ci"), true},
-		{"nothing declared, another collation", &Column{}, read("latin1_bin"), false},
+		{"nothing declared leaves it alone", &Column{}, read("latin1_bin"), true},
 		{"charset declared", &Column{Charset: "utf8mb4"}, read("utf8mb4_0900_ai_ci"), true},
 		{"charset declared, another charset", &Column{Charset: "utf8mb4"}, read("latin1_swedish_ci"), false},
 		{"collation declared", &Column{Collation: "UTF8MB4_BIN"}, read("utf8mb4_bin"), true},
 		{"collation declared, another one", &Column{Charset: "utf8mb4", Collation: "utf8mb4_bin"}, read("utf8mb4_0900_ai_ci"), false},
-		{"not a text column", &Column{}, &Column{}, true},
+		{"declared on a column without one", &Column{Charset: "latin1"}, &Column{}, false},
 		{"state file", &Column{Charset: "latin1"}, &Column{Charset: "latin1"}, true},
+		{"state file, collation", &Column{Collation: "latin1_bin"}, &Column{Charset: "latin1"}, false},
 	} {
 		if got := charsetsEqual(tc.declared, tc.current); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-		if got := charsetsEqual(tc.current, tc.declared); got != tc.want {
-			t.Errorf("%s, reversed: %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

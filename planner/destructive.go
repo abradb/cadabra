@@ -38,9 +38,6 @@ func destructiveChange(op schema.Operation, dbType string) string {
 		}
 		// A new character set converts the values, replacing characters it can't hold.
 		from, to := op.OldColumn.DeclaredCharset(), op.NewColumn.DeclaredCharset()
-		if to == "" && op.OldColumn.TableCollation != "" {
-			to = schema.CollationCharset(op.OldColumn.TableCollation)
-		}
 		if from != "" && to != "" && !strings.EqualFold(from, to) {
 			return fmt.Sprintf("changes the character set of column %q of table %s from %s to %s, which replaces "+
 				"characters %s can't hold", op.NewColumn.Name, tableLabel(op), from, to, to)

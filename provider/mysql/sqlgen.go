@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/abradb/cadabra/schema"
@@ -231,7 +232,30 @@ func modifyColumnDef(op schema.Operation) (string, error) {
 	if n.OnUpdate == nil {
 		n.OnUpdate = o.OnUpdate
 	}
+	if n.Charset == "" && n.Collation == "" && textType(n.Type) {
+		// The collation names its character set too.
+		if collation := o.ActualCollation(); collation != "" {
+			n.Collation = collation
+		} else {
+			n.Charset = o.Charset
+		}
+	}
 	return columnDef(&n)
+}
+
+// textTypeRe matches the MySQL types that have a character set.
+var textTypeRe = regexp.MustCompile(`(?i)^\s*(char|varchar|tinytext|text|mediumtext|longtext|enum|set)\b`)
+
+// textType reports whether a column type has a character set and collation.
+func textType(ct schema.ColumnType) bool {
+	if ct.Native != nil {
+		return textTypeRe.MatchString(*ct.Native)
+	}
+	switch strings.ToLower(ct.Generic) {
+	case "text", "varchar", "char":
+		return true
+	}
+	return strings.HasPrefix(ct.Generic, "enum.")
 }
 
 // uniqueChange returns the unique index to add for a column that becomes unique, or to

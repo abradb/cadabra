@@ -279,7 +279,7 @@ func columnChanges(old, new *schema.Column) []string {
 	if !schema.OnUpdateEqual(new, old) {
 		out = append(out, fmt.Sprintf("on_update: %s -> %s", showOptional(old.OnUpdate), showOptional(new.OnUpdate)))
 	}
-	if !schema.CharsetsEqual(old, new) {
+	if !schema.CharsetsEqual(new, old) {
 		out = append(out, fmt.Sprintf("collation: %s -> %s", describeCollation(old), describeCollation(new)))
 	}
 	return out
