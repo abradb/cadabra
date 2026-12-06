@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.5](https://github.com/abradb/cadabra/compare/v0.1.4...v0.1.5) (2026-12-06)
+
+
+### Bug Fixes
+
+* escape credentials when building database connection strings ([06a3a99](https://github.com/abradb/cadabra/commit/06a3a990cce65b635db7d87d025e87539aceac06))
+* escape identifiers and string literals in generated SQL ([1a8170e](https://github.com/abradb/cadabra/commit/1a8170eceeb5c53a6226e6acc99c2149548ea81e))
+* escape strings written by inspect and convert as HCL literals ([d304bd9](https://github.com/abradb/cadabra/commit/d304bd91092e64b72f73bfffb20ecdacf49998b1))
+* never write the database password in inspect output ([2853cff](https://github.com/abradb/cadabra/commit/2853cff42ec0926e6e4e82ae9bac86246a3dc2a2))
+* read PostgreSQL index columns from the catalog ([a917610](https://github.com/abradb/cadabra/commit/a917610ac9716f215351368eb7545af46ae2deaa))
+
 ## [0.1.4](https://github.com/abradb/cadabra/compare/v0.1.3...v0.1.4) (2026-12-05)
 
 
