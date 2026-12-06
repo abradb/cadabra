@@ -255,6 +255,10 @@ index "idx_users_active_email" {
 }
 ```
 
+#### Schemas
+
+A table's `schema` defaults to `public`. On MySQL, which has no schemas inside a database, `public` means the database in the `db` block, and any other `schema` is another database on the same server, which cadabra reads and changes too (the database must exist and the user needs access to it). `cadabra inspect --schemas app,analytics` reads several databases this way.
+
 #### Foreign keys
 
 `references` names a table in the same schema as the table that declares the key. `ref_columns` must be that table's primary key, a column with `unique = true`, or a unique index (on MySQL, with the columns in the same order). MySQL 26 enforces this itself; older MySQL versions accept other indexed columns when `restrict_fk_on_non_standard_key` is off, but `validate` rejects them. To reference a table in another schema (on MySQL, another database on the same server), add `ref_schema`:

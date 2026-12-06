@@ -122,7 +122,35 @@ var storedAs = map[string]schema.ColumnType{
 //     which is read back as serial or bigserial.
 //   - A unique index named after its only column is what unique = true on the column
 //     creates, and is read back as that.
+//   - A schema named after the database of the db block is the "public" schema.
 func NormalizeSchema(s *schema.Schema) {
+	// The database of the db block is the "public" schema, so a table that names it
+	// is the same as one without a schema.
+	dbName := s.Database.Config["name"]
+	for _, t := range s.Tables {
+		if dbName != "" && t.SchemaName == dbName {
+			t.SchemaName = "public"
+		}
+	}
+	// A foreign key's ref_schema names the database it references, as introspection
+	// reports it: empty for the table's own database, and otherwise the database's real
+	// name, since MySQL looks up an unqualified referenced table in the table's database.
+	for _, t := range s.Tables {
+		tableDB := t.SchemaName
+		if tableDB == "public" {
+			tableDB = dbName
+		}
+		for _, fk := range t.ForeignKeys {
+			ref := fk.RefSchema
+			if ref == "public" && dbName != "" {
+				ref = dbName
+			}
+			if ref == tableDB {
+				ref = ""
+			}
+			fk.RefSchema = ref
+		}
+	}
 	for _, t := range s.Tables {
 		foldColumnUniqueIndexes(t)
 		for _, c := range t.Columns {

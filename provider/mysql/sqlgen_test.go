@@ -391,3 +391,64 @@ func TestGenerateSQL_DropIndexNotNeededByForeignKey(t *testing.T) {
 		}
 	}
 }
+
+// Tables in a schema other than "public" are in another database on the same server, so
+// their names are qualified with it.
+func TestGenerateSQL_OtherDatabaseIsQualified(t *testing.T) {
+	events := &schema.Table{
+		Name: "events", SchemaName: "analytics", PrimaryKey: []string{"id"},
+		Columns: []*schema.Column{
+			{Name: "id", Type: schema.ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true},
+			{Name: "user_id", Type: schema.ColumnType{Generic: "integer"}},
+		},
+		Indexes: []*schema.Index{{Name: "idx_user", Columns: []string{"user_id"}}},
+		ForeignKeys: []*schema.ForeignKey{
+			{Name: "fk_events_user", Columns: []string{"user_id"}, References: "users", RefSchema: "app", RefColumns: []string{"id"}},
+			{Name: "fk_events_parent", Columns: []string{"id"}, References: "parents", RefColumns: []string{"id"}},
+		},
+	}
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpCreateTable, Table: "events", SchemaName: "analytics", TableDef: events},
+		{Type: schema.OpAddColumn, Table: "events", SchemaName: "analytics", Column: &schema.Column{Name: "x", Type: schema.ColumnType{Generic: "text"}}},
+		{Type: schema.OpDropIndex, Table: "events", SchemaName: "analytics", Index: &schema.Index{Name: "old"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(stmts, "\n")
+	for _, want := range []string{
+		"CREATE TABLE `analytics`.`events` (",
+		"CREATE INDEX `idx_user` ON `analytics`.`events` (`user_id`);",
+		"ALTER TABLE `analytics`.`events` ADD COLUMN `x` TEXT;",
+		"DROP INDEX `old` ON `analytics`.`events`;",
+		// NormalizeSchema turns ref_schema = "public" into the db block's database name.
+		"ALTER TABLE `analytics`.`events` ADD CONSTRAINT `fk_events_user` FOREIGN KEY (`user_id`) REFERENCES `app`.`users` (`id`);",
+		// Without ref_schema, the referenced table is in the table's own database.
+		"REFERENCES `analytics`.`parents` (`id`);",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+func TestNormalizeSchema_DatabaseNameIsPublic(t *testing.T) {
+	s := &schema.Schema{
+		Database: schema.DatabaseConfig{Type: "mysql", Config: map[string]string{"name": "app"}},
+		Tables: []*schema.Table{
+			{Name: "users", SchemaName: "app"},
+			{Name: "events", SchemaName: "analytics", ForeignKeys: []*schema.ForeignKey{{Name: "fk", RefSchema: "public"}}},
+			{Name: "orders", SchemaName: "public", ForeignKeys: []*schema.ForeignKey{{Name: "fk", RefSchema: "app"}}},
+		},
+	}
+	NormalizeSchema(s)
+	if s.Tables[0].SchemaName != "public" {
+		t.Errorf("users schema = %q", s.Tables[0].SchemaName)
+	}
+	if got := s.Tables[1].ForeignKeys[0].RefSchema; got != "app" {
+		t.Errorf("events fk ref_schema = %q, want app", got)
+	}
+	if got := s.Tables[2].ForeignKeys[0].RefSchema; got != "" {
+		t.Errorf("orders fk ref_schema = %q, want empty (its own database)", got)
+	}
+}

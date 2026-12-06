@@ -22,15 +22,15 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 	combined := combinedTables(ops)
 	last := map[string]int{}
 	for i, op := range ops {
-		if combined[op.Table] && combinable(op) {
-			last[op.Table] = i
+		if combined[tableKey(op.SchemaName, op.Table)] && combinable(op) {
+			last[tableKey(op.SchemaName, op.Table)] = i
 		}
 	}
 	clauses := map[string][]string{}
 
 	for i, op := range ops {
 		var sql []string
-		if combined[op.Table] && combinable(op) {
+		if combined[tableKey(op.SchemaName, op.Table)] && combinable(op) {
 			c, omitted, err := alterClauses(op, dropping)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", op.Describe(), err)
@@ -38,13 +38,13 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 			if len(c) == 0 && !omitted {
 				return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on MySQL", op.Describe())
 			}
-			clauses[op.Table] = append(clauses[op.Table], c...)
-			switch c := clauses[op.Table]; {
-			case i != last[op.Table] || len(c) == 0:
+			clauses[tableKey(op.SchemaName, op.Table)] = append(clauses[tableKey(op.SchemaName, op.Table)], c...)
+			switch c := clauses[tableKey(op.SchemaName, op.Table)]; {
+			case i != last[tableKey(op.SchemaName, op.Table)] || len(c) == 0:
 			case len(c) == 1:
-				sql = []string{fmt.Sprintf("ALTER TABLE %s %s;", backtick(op.Table), c[0])}
+				sql = []string{fmt.Sprintf("ALTER TABLE %s %s;", qualified(op.SchemaName, op.Table), c[0])}
 			default:
-				sql = []string{fmt.Sprintf("ALTER TABLE %s\n  %s;", backtick(op.Table), strings.Join(c, ",\n  "))}
+				sql = []string{fmt.Sprintf("ALTER TABLE %s\n  %s;", qualified(op.SchemaName, op.Table), strings.Join(c, ",\n  "))}
 			}
 		} else {
 			var err error
@@ -78,7 +78,7 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 			continue
 		}
 		for _, fk := range op.TableDef.ForeignKeys {
-			stmt, err := addFKStmt(op.Table, fk)
+			stmt, err := addFKStmt(op.SchemaName, op.Table, fk)
 			if err != nil {
 				return nil, fmt.Errorf("generating SQL for %s on %s: %w", op.Type, op.Table, err)
 			}
@@ -121,9 +121,9 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return nil, errEnumBlock
 	case schema.OpAddPrimaryKey:
 		return []string{fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s);",
-			backtick(op.Table), backtickCols(op.PrimaryKey))}, nil
+			qualified(op.SchemaName, op.Table), backtickCols(op.PrimaryKey))}, nil
 	case schema.OpDropPrimaryKey:
-		return []string{fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY;", backtick(op.Table))}, nil
+		return []string{fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY;", qualified(op.SchemaName, op.Table))}, nil
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}
@@ -152,12 +152,12 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 	}
 
 	stmt := fmt.Sprintf("CREATE TABLE %s (\n  %s\n);",
-		backtick(op.Table), strings.Join(colDefs, ",\n  "))
+		qualified(op.SchemaName, op.Table), strings.Join(colDefs, ",\n  "))
 
 	stmts := []string{stmt}
 
 	for _, idx := range t.Indexes {
-		stmt, err := indexStmt(op.Table, idx)
+		stmt, err := indexStmt(qualified(op.SchemaName, op.Table), idx)
 		if err != nil {
 			return nil, err
 		}
@@ -169,7 +169,7 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 
 func generateDropTable(op schema.Operation) ([]string, error) {
 	return []string{
-		fmt.Sprintf("DROP TABLE IF EXISTS %s;", backtick(op.Table)),
+		fmt.Sprintf("DROP TABLE IF EXISTS %s;", qualified(op.SchemaName, op.Table)),
 	}, nil
 }
 
@@ -179,13 +179,13 @@ func generateAddColumn(op schema.Operation) ([]string, error) {
 		return nil, err
 	}
 	return []string{
-		fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", backtick(op.Table), def),
+		fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", qualified(op.SchemaName, op.Table), def),
 	}, nil
 }
 
 func generateDropColumn(op schema.Operation) ([]string, error) {
 	return []string{
-		fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", backtick(op.Table), backtick(op.Column.Name)),
+		fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", qualified(op.SchemaName, op.Table), backtick(op.Column.Name)),
 	}, nil
 }
 
@@ -196,13 +196,13 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 	}
 	var stmts []string
 	if modify != "" {
-		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", backtick(op.Table), modify))
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", qualified(op.SchemaName, op.Table), modify))
 	}
 	if add, drop := uniqueChange(op); add != "" {
 		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD UNIQUE INDEX %s (%s);",
-			backtick(op.Table), backtick(add), backtick(add)))
+			qualified(op.SchemaName, op.Table), backtick(add), backtick(add)))
 	} else if drop != "" {
-		stmts = append(stmts, fmt.Sprintf("DROP INDEX %s ON %s;", backtick(drop), backtick(op.Table)))
+		stmts = append(stmts, fmt.Sprintf("DROP INDEX %s ON %s;", backtick(drop), qualified(op.SchemaName, op.Table)))
 	}
 	return stmts, nil
 }
@@ -256,7 +256,7 @@ func combinedTables(ops []schema.Operation) map[string]bool {
 		case op.Type == schema.OpAddPrimaryKey, op.Type == schema.OpDropPrimaryKey,
 			op.Type == schema.OpAddColumn && isAutoIncrement(op.Column),
 			op.Type == schema.OpAlterColumn && isAutoIncrement(op.NewColumn) && !isAutoIncrement(op.OldColumn):
-			tables[op.Table] = true
+			tables[tableKey(op.SchemaName, op.Table)] = true
 		}
 	}
 	return tables
@@ -306,14 +306,14 @@ func alterClauses(op schema.Operation, d *planDrops) (clauses []string, omitted 
 		}
 		return []string{fmt.Sprintf("ADD %sINDEX %s (%s)", unique, backtick(op.Index.Name), backtickCols(op.Index.Columns))}, false, nil
 	case schema.OpDropIndex:
-		if d.allColumnsDropped(op.Table, op.Index.Columns) {
+		if d.allColumnsDropped(tableKey(op.SchemaName, op.Table), op.Index.Columns) {
 			return nil, true, nil
 		}
 		return []string{"DROP INDEX " + backtick(op.Index.Name)}, false, nil
 	case schema.OpAddPrimaryKey:
 		return []string{fmt.Sprintf("ADD PRIMARY KEY (%s)", backtickCols(op.PrimaryKey))}, false, nil
 	case schema.OpDropPrimaryKey:
-		if d.allColumnsDropped(op.Table, op.PrimaryKey) {
+		if d.allColumnsDropped(tableKey(op.SchemaName, op.Table), op.PrimaryKey) {
 			return nil, true, nil
 		}
 		return []string{"DROP PRIMARY KEY"}, false, nil
@@ -322,7 +322,7 @@ func alterClauses(op schema.Operation, d *planDrops) (clauses []string, omitted 
 }
 
 func generateAddIndex(op schema.Operation) ([]string, error) {
-	stmt, err := indexStmt(op.Table, op.Index)
+	stmt, err := indexStmt(qualified(op.SchemaName, op.Table), op.Index)
 	if err != nil {
 		return nil, err
 	}
@@ -331,12 +331,12 @@ func generateAddIndex(op schema.Operation) ([]string, error) {
 
 func generateDropIndex(op schema.Operation) ([]string, error) {
 	return []string{
-		fmt.Sprintf("DROP INDEX %s ON %s;", backtick(op.Index.Name), backtick(op.Table)),
+		fmt.Sprintf("DROP INDEX %s ON %s;", backtick(op.Index.Name), qualified(op.SchemaName, op.Table)),
 	}, nil
 }
 
 func generateAddFK(op schema.Operation) ([]string, error) {
-	stmt, err := addFKStmt(op.Table, op.ForeignKey)
+	stmt, err := addFKStmt(op.SchemaName, op.Table, op.ForeignKey)
 	if err != nil {
 		return nil, err
 	}
@@ -346,21 +346,21 @@ func generateAddFK(op schema.Operation) ([]string, error) {
 func generateDropFK(op schema.Operation) ([]string, error) {
 	return []string{
 		fmt.Sprintf("ALTER TABLE %s DROP FOREIGN KEY %s;",
-			backtick(op.Table), backtick(op.ForeignKey.Name)),
+			qualified(op.SchemaName, op.Table), backtick(op.ForeignKey.Name)),
 	}, nil
 }
 
 func generateAddCheck(op schema.Operation) ([]string, error) {
 	return []string{
 		fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s);",
-			backtick(op.Table), backtick(op.Check.Name), op.Check.Expr),
+			qualified(op.SchemaName, op.Table), backtick(op.Check.Name), op.Check.Expr),
 	}, nil
 }
 
 func generateDropCheck(op schema.Operation) ([]string, error) {
 	return []string{
 		fmt.Sprintf("ALTER TABLE %s DROP CHECK %s;",
-			backtick(op.Table), backtick(op.Check.Name)),
+			qualified(op.SchemaName, op.Table), backtick(op.Check.Name)),
 	}, nil
 }
 
@@ -408,7 +408,8 @@ func columnDef(col *schema.Column) (string, error) {
 	return strings.Join(parts, " "), nil
 }
 
-func indexStmt(tableName string, idx *schema.Index) (string, error) {
+// indexStmt creates idx on table, which is already quoted (see qualified).
+func indexStmt(table string, idx *schema.Index) (string, error) {
 	if idx.Where != "" {
 		return "", fmt.Errorf("index %q: MySQL has no partial indexes, so where is not supported", idx.Name)
 	}
@@ -417,18 +418,18 @@ func indexStmt(tableName string, idx *schema.Index) (string, error) {
 		unique = "UNIQUE "
 	}
 	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s);",
-		unique, backtick(idx.Name), backtick(tableName), backtickCols(idx.Columns)), nil
+		unique, backtick(idx.Name), table, backtickCols(idx.Columns)), nil
 }
 
-func addFKStmt(tableName string, fk *schema.ForeignKey) (string, error) {
-	// ref_schema is another database on the same server.
-	refTable := backtick(fk.References)
-	if fk.RefSchema != "" {
-		refTable = backtick(fk.RefSchema) + "." + refTable
+func addFKStmt(schemaName, tableName string, fk *schema.ForeignKey) (string, error) {
+	// ref_schema is another database on the same server; without it, the table's own.
+	refSchema := fk.RefSchema
+	if refSchema == "" {
+		refSchema = schemaName
 	}
 	stmt := fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
-		backtick(tableName), backtick(fk.Name), backtickCols(fk.Columns),
-		refTable, backtickCols(fk.RefColumns))
+		qualified(schemaName, tableName), backtick(fk.Name), backtickCols(fk.Columns),
+		qualified(refSchema, fk.References), backtickCols(fk.RefColumns))
 
 	if fk.OnDelete != "" {
 		action, err := fkAction(fk.OnDelete)
@@ -455,6 +456,24 @@ func fkAction(action string) (string, error) {
 		return a, nil
 	}
 	return "", fmt.Errorf("unsupported referential action %q", action)
+}
+
+// qualified returns a table name for SQL. Tables in the "public" schema are those of the
+// database the db block connects to, and are left unqualified; any other schema is
+// another database on the same server.
+func qualified(schemaName, table string) string {
+	if schemaName == "" || schemaName == "public" {
+		return backtick(table)
+	}
+	return backtick(schemaName) + "." + backtick(table)
+}
+
+// tableKey identifies a table across databases, for maps.
+func tableKey(schemaName, table string) string {
+	if schemaName == "" {
+		schemaName = "public"
+	}
+	return schemaName + "\x00" + table
 }
 
 // backtick quotes a MySQL identifier, doubling any embedded backticks.
@@ -511,13 +530,13 @@ func droppedObjects(ops []schema.Operation) *planDrops {
 	for _, op := range ops {
 		switch op.Type {
 		case schema.OpDropForeignKey:
-			d.foreignKeys[op.Table+"\x00"+op.ForeignKey.Name] = true
+			d.foreignKeys[tableKey(op.SchemaName, op.Table)+"\x00"+op.ForeignKey.Name] = true
 		case schema.OpDropIndex:
-			d.indexes[op.Table+"\x00"+op.Index.Name] = true
+			d.indexes[tableKey(op.SchemaName, op.Table)+"\x00"+op.Index.Name] = true
 		case schema.OpDropPrimaryKey:
-			d.primaryKeys[op.Table] = true
+			d.primaryKeys[tableKey(op.SchemaName, op.Table)] = true
 		case schema.OpDropColumn:
-			d.columns[op.Table+"\x00"+op.Column.Name] = true
+			d.columns[tableKey(op.SchemaName, op.Table)+"\x00"+op.Column.Name] = true
 		}
 	}
 	return d
@@ -543,16 +562,16 @@ func releaseForeignKeys(op schema.Operation, d *planDrops) (before, after []stri
 	}
 
 	for _, fk := range t.ForeignKeys {
-		key := t.Name + "\x00" + fk.Name
+		key := tableKey(t.SchemaName, t.Name) + "\x00" + fk.Name
 		if d.foreignKeys[key] || d.released[key] || !hasPrefix(dropped, fk.Columns) || coveredElsewhere(t, fk, op, d) {
 			continue
 		}
-		stmt, err := addFKStmt(t.Name, fk)
+		stmt, err := addFKStmt(t.SchemaName, t.Name, fk)
 		if err != nil {
 			return nil, nil, err
 		}
 		d.released[key] = true
-		before = append(before, fmt.Sprintf("ALTER TABLE %s DROP FOREIGN KEY %s;", backtick(t.Name), backtick(fk.Name)))
+		before = append(before, fmt.Sprintf("ALTER TABLE %s DROP FOREIGN KEY %s;", qualified(t.SchemaName, t.Name), backtick(fk.Name)))
 		after = append(after, stmt)
 	}
 	return before, after, nil
@@ -561,7 +580,7 @@ func releaseForeignKeys(op schema.Operation, d *planDrops) (before, after []stri
 // coveredElsewhere reports whether an index other than the one op drops, and not
 // dropped by the plan either, starts with the foreign key's columns.
 func coveredElsewhere(t *schema.Table, fk *schema.ForeignKey, op schema.Operation, d *planDrops) bool {
-	if op.Type != schema.OpDropPrimaryKey && !d.primaryKeys[t.Name] && hasPrefix(t.PrimaryKey, fk.Columns) {
+	if op.Type != schema.OpDropPrimaryKey && !d.primaryKeys[tableKey(t.SchemaName, t.Name)] && hasPrefix(t.PrimaryKey, fk.Columns) {
 		return true
 	}
 	if len(fk.Columns) == 1 {
@@ -572,7 +591,7 @@ func coveredElsewhere(t *schema.Table, fk *schema.ForeignKey, op schema.Operatio
 		}
 	}
 	for _, idx := range t.Indexes {
-		if (op.Index != nil && idx.Name == op.Index.Name) || d.indexes[t.Name+"\x00"+idx.Name] {
+		if (op.Index != nil && idx.Name == op.Index.Name) || d.indexes[tableKey(t.SchemaName, t.Name)+"\x00"+idx.Name] {
 			continue
 		}
 		if hasPrefix(idx.Columns, fk.Columns) {

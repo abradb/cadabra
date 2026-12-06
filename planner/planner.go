@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/abradb/cadabra/lang"
@@ -239,6 +240,7 @@ func collectSchemaNames(s *schema.Schema) []string {
 	if len(names) == 0 {
 		return []string{"public"}
 	}
+	sort.Strings(names)
 	return names
 }
 

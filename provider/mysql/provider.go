@@ -161,18 +161,28 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 
 	// In MySQL, "schema" is the database itself. Tables declared without a schema get
 	// the default "public", which here means the database from the db block. Label the
-	// connected database "public" so introspected tables line up with declared ones.
-	database, label := p.database, "public"
-	if len(schemaNames) > 0 && schemaNames[0] != "" && schemaNames[0] != "public" && schemaNames[0] != p.database {
-		database, label = schemaNames[0], schemaNames[0]
+	// connected database "public" so introspected tables line up with declared ones; any
+	// other schema name is another database on the same server.
+	if len(schemaNames) == 0 {
+		schemaNames = []string{"public"}
 	}
-
 	p.reserved = reservedWords(p.db)
-	tables, err := p.introspectTables(p.db, database, label, &result.Warnings)
-	if err != nil {
-		return nil, err
+	seen := map[string]bool{}
+	for _, name := range schemaNames {
+		database, label := p.database, "public"
+		if name != "" && name != "public" && name != p.database {
+			database, label = name, name
+		}
+		if seen[database] {
+			continue
+		}
+		seen[database] = true
+		tables, err := p.introspectTables(p.db, database, label, &result.Warnings)
+		if err != nil {
+			return nil, err
+		}
+		result.Tables = append(result.Tables, tables...)
 	}
-	result.Tables = tables
 
 	return result, nil
 }

@@ -258,7 +258,7 @@ func (p *MySQLProvider) introspectForeignKeys(db *sql.DB, database string, table
 				OnUpdate:   normalizeAction(updateRule),
 			}
 			if refSchema == database {
-				fk.RefSchema = "" // the same database
+				fk.RefSchema = "" // the same database as the table
 			}
 			fkMap[name] = fk
 			fkOrder = append(fkOrder, name)
