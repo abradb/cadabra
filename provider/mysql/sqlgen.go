@@ -12,15 +12,47 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 	var stmts, restoreFKs []string
 	dropping := droppedObjects(ops)
 
-	for _, op := range ops {
-		sql, err := generateOp(op)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op.Describe(), err)
+	// MySQL requires an AUTO_INCREMENT column to start a key after every statement, so
+	// a table whose keys change around one gets its key and column changes in a single
+	// ALTER TABLE, emitted at the position of the last of them.
+	combined := combinedTables(ops)
+	last := map[string]int{}
+	for i, op := range ops {
+		if combined[op.Table] && combinable(op) {
+			last[op.Table] = i
 		}
-		// An operation without SQL would stay in every later plan, so refuse it rather
-		// than plan a change that can never be applied.
-		if len(sql) == 0 {
-			return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on MySQL", op.Describe())
+	}
+	clauses := map[string][]string{}
+
+	for i, op := range ops {
+		var sql []string
+		if combined[op.Table] && combinable(op) {
+			c, omitted, err := alterClauses(op, dropping)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", op.Describe(), err)
+			}
+			if len(c) == 0 && !omitted {
+				return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on MySQL", op.Describe())
+			}
+			clauses[op.Table] = append(clauses[op.Table], c...)
+			switch c := clauses[op.Table]; {
+			case i != last[op.Table] || len(c) == 0:
+			case len(c) == 1:
+				sql = []string{fmt.Sprintf("ALTER TABLE %s %s;", backtick(op.Table), c[0])}
+			default:
+				sql = []string{fmt.Sprintf("ALTER TABLE %s\n  %s;", backtick(op.Table), strings.Join(c, ",\n  "))}
+			}
+		} else {
+			var err error
+			sql, err = generateOp(op)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", op.Describe(), err)
+			}
+			// An operation without SQL would stay in every later plan, so refuse it
+			// rather than plan a change that can never be applied.
+			if len(sql) == 0 {
+				return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on MySQL", op.Describe())
+			}
 		}
 		// MySQL refuses to drop an index a foreign key uses. Drop the key first and add
 		// it back at the end, once any new indexes exist.
@@ -154,41 +186,135 @@ func generateDropColumn(op schema.Operation) ([]string, error) {
 }
 
 func generateAlterColumn(op schema.Operation) ([]string, error) {
-	oldCol, newCol := op.OldColumn, op.NewColumn
+	modify, err := modifyColumnDef(op)
+	if err != nil {
+		return nil, err
+	}
 	var stmts []string
+	if modify != "" {
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", backtick(op.Table), modify))
+	}
+	if add, drop := uniqueChange(op); add != "" {
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD UNIQUE INDEX %s (%s);",
+			backtick(op.Table), backtick(add), backtick(add)))
+	} else if drop != "" {
+		stmts = append(stmts, fmt.Sprintf("DROP INDEX %s ON %s;", backtick(drop), backtick(op.Table)))
+	}
+	return stmts, nil
+}
 
-	// MODIFY COLUMN takes the full new definition. UNIQUE is left out of it: in a
-	// MODIFY it adds another unique index every time, and leaving it out doesn't drop
-	// the existing one. The unique index is changed separately below.
+// modifyColumnDef returns the column definition for MODIFY COLUMN, or "" when only the
+// column's UNIQUE changes. UNIQUE is left out of it: in a MODIFY it adds another unique
+// index every time, and leaving it out doesn't drop the existing one. The unique index
+// is changed separately (see uniqueChange).
+func modifyColumnDef(op schema.Operation) (string, error) {
 	without := func(c *schema.Column) schema.Column {
 		cp := *c
 		cp.Unique = false
 		return cp
 	}
-	o, n := without(oldCol), without(newCol)
-	if !schema.ColumnsEqual(&o, &n) {
-		def, err := columnDef(&n)
+	o, n := without(op.OldColumn), without(op.NewColumn)
+	if schema.ColumnsEqual(&o, &n) {
+		return "", nil
+	}
+	return columnDef(&n)
+}
+
+// uniqueChange returns the unique index to add for a column that becomes unique, or to
+// drop for one that no longer is. A column's unique index is named after the column.
+func uniqueChange(op schema.Operation) (add, drop string) {
+	oldCol, newCol := op.OldColumn, op.NewColumn
+	switch {
+	case newCol.Unique && !oldCol.Unique:
+		return newCol.Name, ""
+	case oldCol.Unique && !newCol.Unique:
+		if oldCol.UniqueName != "" {
+			return "", oldCol.UniqueName
+		}
+		return "", oldCol.Name
+	}
+	return "", ""
+}
+
+// isAutoIncrement reports whether a column is AUTO_INCREMENT on MySQL.
+func isAutoIncrement(col *schema.Column) bool {
+	return IsAutoIncrement(col.Type.Generic) || (col.Generated != nil && strings.EqualFold(*col.Generated, "by_default"))
+}
+
+// combinedTables returns the tables whose key and column changes go in one ALTER TABLE:
+// those whose primary key changes, or that gain an AUTO_INCREMENT column. MySQL checks
+// after each statement that an AUTO_INCREMENT column starts a key, so for example
+// moving one from one key to another can't be done in separate statements.
+func combinedTables(ops []schema.Operation) map[string]bool {
+	tables := map[string]bool{}
+	for _, op := range ops {
+		switch {
+		case op.Type == schema.OpAddPrimaryKey, op.Type == schema.OpDropPrimaryKey,
+			op.Type == schema.OpAddColumn && isAutoIncrement(op.Column),
+			op.Type == schema.OpAlterColumn && isAutoIncrement(op.NewColumn) && !isAutoIncrement(op.OldColumn):
+			tables[op.Table] = true
+		}
+	}
+	return tables
+}
+
+// combinable reports whether an operation can be a clause of a combined ALTER TABLE.
+func combinable(op schema.Operation) bool {
+	switch op.Type {
+	case schema.OpAddColumn, schema.OpAlterColumn, schema.OpAddIndex, schema.OpDropIndex,
+		schema.OpAddPrimaryKey, schema.OpDropPrimaryKey:
+		return true
+	}
+	return false
+}
+
+// alterClauses returns op as ALTER TABLE clauses. omitted is set when op needs no
+// clause because the plan drops all of its columns, which drops the index too.
+func alterClauses(op schema.Operation, d *planDrops) (clauses []string, omitted bool, err error) {
+	switch op.Type {
+	case schema.OpAddColumn:
+		def, err := columnDef(op.Column)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", backtick(op.Table), def))
-	}
-
-	if oldCol.Unique != newCol.Unique {
-		if newCol.Unique {
-			// Named after the column, like the index a column's UNIQUE creates.
-			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD UNIQUE INDEX %s (%s);",
-				backtick(op.Table), backtick(newCol.Name), backtick(newCol.Name)))
-		} else {
-			name := oldCol.UniqueName
-			if name == "" {
-				name = oldCol.Name
-			}
-			stmts = append(stmts, fmt.Sprintf("DROP INDEX %s ON %s;", backtick(name), backtick(op.Table)))
+		return []string{"ADD COLUMN " + def}, false, nil
+	case schema.OpAlterColumn:
+		modify, err := modifyColumnDef(op)
+		if err != nil {
+			return nil, false, err
 		}
+		if modify != "" {
+			clauses = append(clauses, "MODIFY COLUMN "+modify)
+		}
+		if add, drop := uniqueChange(op); add != "" {
+			clauses = append(clauses, fmt.Sprintf("ADD UNIQUE INDEX %s (%s)", backtick(add), backtick(add)))
+		} else if drop != "" {
+			clauses = append(clauses, "DROP INDEX "+backtick(drop))
+		}
+		return clauses, false, nil
+	case schema.OpAddIndex:
+		if op.Index.Where != "" {
+			return nil, false, fmt.Errorf("index %q: MySQL has no partial indexes, so where is not supported", op.Index.Name)
+		}
+		unique := ""
+		if op.Index.Unique {
+			unique = "UNIQUE "
+		}
+		return []string{fmt.Sprintf("ADD %sINDEX %s (%s)", unique, backtick(op.Index.Name), backtickCols(op.Index.Columns))}, false, nil
+	case schema.OpDropIndex:
+		if d.allColumnsDropped(op.Table, op.Index.Columns) {
+			return nil, true, nil
+		}
+		return []string{"DROP INDEX " + backtick(op.Index.Name)}, false, nil
+	case schema.OpAddPrimaryKey:
+		return []string{fmt.Sprintf("ADD PRIMARY KEY (%s)", backtickCols(op.PrimaryKey))}, false, nil
+	case schema.OpDropPrimaryKey:
+		if d.allColumnsDropped(op.Table, op.PrimaryKey) {
+			return nil, true, nil
+		}
+		return []string{"DROP PRIMARY KEY"}, false, nil
 	}
-
-	return stmts, nil
+	return nil, false, fmt.Errorf("unsupported operation: %s", op.Type)
 }
 
 func generateAddIndex(op schema.Operation) ([]string, error) {
@@ -349,12 +475,25 @@ func backtickCols(cols []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-// planDrops records what a plan drops, by table: foreign keys, indexes and primary keys.
+// planDrops records what a plan drops, by table: foreign keys, indexes, primary keys
+// and columns.
 type planDrops struct {
 	foreignKeys map[string]bool // table + "\x00" + name
 	indexes     map[string]bool // table + "\x00" + name
 	primaryKeys map[string]bool // table
+	columns     map[string]bool // table + "\x00" + name
 	released    map[string]bool // foreign keys already dropped to release an index
+}
+
+// allColumnsDropped reports whether the plan drops every one of a table's columns in
+// cols. MySQL drops an index along with the last of its columns.
+func (d *planDrops) allColumnsDropped(table string, cols []string) bool {
+	for _, c := range cols {
+		if !d.columns[table+"\x00"+c] {
+			return false
+		}
+	}
+	return len(cols) > 0
 }
 
 func droppedObjects(ops []schema.Operation) *planDrops {
@@ -362,6 +501,7 @@ func droppedObjects(ops []schema.Operation) *planDrops {
 		foreignKeys: map[string]bool{},
 		indexes:     map[string]bool{},
 		primaryKeys: map[string]bool{},
+		columns:     map[string]bool{},
 		released:    map[string]bool{},
 	}
 	for _, op := range ops {
@@ -372,6 +512,8 @@ func droppedObjects(ops []schema.Operation) *planDrops {
 			d.indexes[op.Table+"\x00"+op.Index.Name] = true
 		case schema.OpDropPrimaryKey:
 			d.primaryKeys[op.Table] = true
+		case schema.OpDropColumn:
+			d.columns[op.Table+"\x00"+op.Column.Name] = true
 		}
 	}
 	return d

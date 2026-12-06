@@ -245,9 +245,70 @@ func TestGenerateSQL_PrimaryKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One statement: MySQL rejects a table whose AUTO_INCREMENT column starts no key
+	// after any statement, which a separate DROP PRIMARY KEY can cause.
+	requireStmts(t, stmts, "ALTER TABLE `t`\n  DROP PRIMARY KEY,\n  ADD PRIMARY KEY (`b`, `a`);")
+
+	drop, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropPrimaryKey, Table: "t", PrimaryKey: []string{"a"}, TableDef: &schema.Table{Name: "t"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, drop, "ALTER TABLE `t` DROP PRIMARY KEY;")
+}
+
+func TestGenerateSQL_KeyChangesAroundAutoIncrementAreCombined(t *testing.T) {
+	serial := &schema.Column{Name: "id", Type: schema.ColumnType{Generic: "serial"}, NotNull: true}
+	tenant := &schema.Column{Name: "tenant_id", Type: schema.ColumnType{Generic: "integer"}, NotNull: true}
+	table := &schema.Table{Name: "orders", PrimaryKey: []string{"id"}, Columns: []*schema.Column{serial}}
+
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropPrimaryKey, Table: "orders", PrimaryKey: []string{"id"}, TableDef: table},
+		{Type: schema.OpAddColumn, Table: "orders", Column: tenant},
+		{Type: schema.OpAddColumn, Table: "orders", Column: &schema.Column{Name: "note", Type: schema.ColumnType{Generic: "text"}}},
+		{Type: schema.OpAddPrimaryKey, Table: "orders", PrimaryKey: []string{"tenant_id", "id"}, TableDef: table},
+		{Type: schema.OpAddIndex, Table: "orders", Index: &schema.Index{Name: "idx_orders_id", Columns: []string{"id"}}},
+		{Type: schema.OpAddCheck, Table: "orders", Check: &schema.Check{Name: "c", Expr: "tenant_id > 0"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	requireStmts(t, stmts,
-		"ALTER TABLE `t` DROP PRIMARY KEY;",
-		"ALTER TABLE `t` ADD PRIMARY KEY (`b`, `a`);")
+		"ALTER TABLE `orders`\n"+
+			"  DROP PRIMARY KEY,\n"+
+			"  ADD COLUMN `tenant_id` INT NOT NULL,\n"+
+			"  ADD COLUMN `note` TEXT,\n"+
+			"  ADD PRIMARY KEY (`tenant_id`, `id`),\n"+
+			"  ADD INDEX `idx_orders_id` (`id`);",
+		"ALTER TABLE `orders` ADD CONSTRAINT `c` CHECK (tenant_id > 0);")
+}
+
+func TestGenerateSQL_DropPrimaryKeyWithItsColumns(t *testing.T) {
+	table := &schema.Table{Name: "t", PrimaryKey: []string{"a"}}
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropPrimaryKey, Table: "t", PrimaryKey: []string{"a"}, TableDef: table},
+		{Type: schema.OpDropColumn, Table: "t", Column: &schema.Column{Name: "a"}},
+		{Type: schema.OpAddPrimaryKey, Table: "t", PrimaryKey: []string{"b"}, TableDef: table},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dropping column a drops the primary key with it, so DROP PRIMARY KEY would fail.
+	requireStmts(t, stmts,
+		"ALTER TABLE `t` DROP COLUMN `a`;",
+		"ALTER TABLE `t` ADD PRIMARY KEY (`b`);")
+}
+
+func TestGenerateSQL_UniqueIndexName(t *testing.T) {
+	plain := &schema.Column{Name: "email", Type: schema.ColumnType{Generic: "text"}}
+	introspected := &schema.Column{Name: "email", Type: schema.ColumnType{Generic: "text"}, Unique: true, UniqueName: "email_2"}
+	declared := &schema.Column{Name: "email", Type: schema.ColumnType{Generic: "text"}, Unique: true}
+
+	// The introspected index name is used to drop it...
+	requireStmts(t, alterColumnSQL(t, introspected, plain), "DROP INDEX `email_2` ON `users`;")
+	// ...falling back to the column name, which MySQL gives a column's unique index.
+	requireStmts(t, alterColumnSQL(t, declared, plain), "DROP INDEX `email` ON `users`;")
 }
 
 func TestGenerateSQL_ForeignKeyRefSchema(t *testing.T) {

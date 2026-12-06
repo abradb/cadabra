@@ -148,3 +148,103 @@ func TestMySQL_ReorderedPrimaryKey(t *testing.T) {
 	cfg := newMySQLDB(t)
 	testReorderedPrimaryKey(t, "mysql", cfg, []string{cfg["name"]})
 }
+
+// serialPKSchema declares orders with an AUTO_INCREMENT (serial) id, keyed as given.
+func serialPKSchema(tableAttrs, idAttrs, extra string) string {
+	return `
+table "orders" {
+  ` + tableAttrs + `
+  column "id" {
+    type = serial
+    ` + idAttrs + `
+  }
+  column "tenant_id" {
+    type = integer
+    not_null = true
+  }
+` + extra + `
+}
+`
+}
+
+// Changing the key of a table with a serial (AUTO_INCREMENT on MySQL) column: MySQL
+// rejects any statement after which that column starts no key, so these changes must
+// not be split into a separate DROP PRIMARY KEY and ADD PRIMARY KEY.
+func testSerialPrimaryKeyChanges(t *testing.T, providerType string, cfg map[string]string) {
+	dir := t.TempDir()
+	idIndex := `  index "idx_orders_id" {
+    columns = ["id"]
+  }`
+	steps := []struct {
+		name, tableAttrs, idAttrs, extra string
+		wantOps                          []schema.OperationType
+	}{
+		{"serial primary key", "", "primary_key = true", "", nil},
+		{"composite key starting with id", `primary_key = ["id", "tenant_id"]`, "", "",
+			[]schema.OperationType{schema.OpDropPrimaryKey, schema.OpAddPrimaryKey}},
+		{"composite key with id second, and an index on id", `primary_key = ["tenant_id", "id"]`, "", idIndex,
+			[]schema.OperationType{schema.OpDropPrimaryKey, schema.OpAddPrimaryKey, schema.OpAddIndex}},
+		{"back to id alone, dropping the index", "", "primary_key = true", "",
+			[]schema.OperationType{schema.OpDropPrimaryKey, schema.OpAddPrimaryKey, schema.OpDropIndex}},
+		{"no primary key, id unique", "", "unique = true", "",
+			[]schema.OperationType{schema.OpDropPrimaryKey, schema.OpAlterColumn}},
+	}
+	for _, step := range steps {
+		writeProject(t, dir, providerType, cfg, serialPKSchema(step.tableAttrs, step.idAttrs, step.extra))
+		result := applyAndConverge(t, dir)
+		if step.wantOps != nil {
+			requireOps(t, result, step.wantOps...)
+		}
+	}
+}
+
+func TestPostgres_SerialPrimaryKeyChanges(t *testing.T) {
+	testSerialPrimaryKeyChanges(t, "postgres", newPostgresDB(t))
+}
+
+func TestMySQL_SerialPrimaryKeyChanges(t *testing.T) {
+	testSerialPrimaryKeyChanges(t, "mysql", newMySQLDB(t))
+}
+
+// Adding a serial primary key column to an existing table.
+func TestMySQL_AddSerialPrimaryKeyColumn(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "events" {
+  column "name" {
+    type = text
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	writeProject(t, dir, "mysql", cfg, `
+table "events" {
+  column "id" {
+    type = bigserial
+    primary_key = true
+  }
+  column "name" {
+    type = text
+  }
+}
+`)
+	requireOps(t, applyAndConverge(t, dir), schema.OpAddColumn, schema.OpAddPrimaryKey)
+}
+
+// A key MySQL can't accept fails validation with a hint instead of failing on apply.
+func TestMySQL_SerialNotFirstInAnyKeyIsRejected(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, serialPKSchema("", "primary_key = true", ""))
+	applyAndConverge(t, dir)
+
+	writeProject(t, dir, "mysql", cfg, serialPKSchema(`primary_key = ["tenant_id", "id"]`, "", ""))
+	if err := planError(t, dir); !strings.Contains(err.Error(), "first column of a key") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	writeProject(t, dir, "mysql", cfg, serialPKSchema("", "", ""))
+	if err := planError(t, dir); !strings.Contains(err.Error(), "first column of a key") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
