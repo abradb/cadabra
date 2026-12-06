@@ -399,94 +399,70 @@ func parseIndexDef(name, def string) *schema.Index {
 }
 
 func (p *PostgresProvider) introspectForeignKeys(ctx context.Context, table *schema.Table) error {
+	// Read from pg_constraint rather than information_schema: information_schema can
+	// only be joined on the constraint name, which is unique per table, not per schema,
+	// and doesn't pair up the columns of a multi-column key.
 	rows, err := p.conn.Query(ctx,
-		`SELECT
-		   tc.constraint_name,
-		   kcu.column_name,
-		   ccu.table_name AS ref_table,
-		   ccu.column_name AS ref_column,
-		   rc.delete_rule,
-		   rc.update_rule
-		 FROM information_schema.table_constraints tc
-		 JOIN information_schema.key_column_usage kcu
-		   ON tc.constraint_name = kcu.constraint_name
-		   AND tc.table_schema = kcu.table_schema
-		 JOIN information_schema.constraint_column_usage ccu
-		   ON ccu.constraint_name = tc.constraint_name
-		   AND ccu.table_schema = tc.table_schema
-		 JOIN information_schema.referential_constraints rc
-		   ON rc.constraint_name = tc.constraint_name
-		   AND rc.constraint_schema = tc.table_schema
-		 WHERE tc.constraint_type = 'FOREIGN KEY'
-		   AND tc.table_schema = $1 AND tc.table_name = $2
-		 ORDER BY tc.constraint_name, kcu.ordinal_position`,
+		`SELECT con.conname, rn.nspname, rc.relname,
+		        ARRAY(SELECT a.attname
+		              FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+		              JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+		              ORDER BY k.ord),
+		        ARRAY(SELECT a.attname
+		              FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+		              JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+		              ORDER BY k.ord),
+		        con.confdeltype::text, con.confupdtype::text
+		 FROM pg_constraint con
+		 JOIN pg_class c ON c.oid = con.conrelid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 JOIN pg_class rc ON rc.oid = con.confrelid
+		 JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+		 WHERE con.contype = 'f' AND n.nspname = $1 AND c.relname = $2
+		 ORDER BY con.conname`,
 		table.SchemaName, table.Name)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
-	fkMap := make(map[string]*schema.ForeignKey)
-	var fkOrder []string
-
 	for rows.Next() {
-		var name, colName, refTable, refColumn, deleteRule, updateRule string
-		if err := rows.Scan(&name, &colName, &refTable, &refColumn, &deleteRule, &updateRule); err != nil {
+		var (
+			name, refSchema, refTable string
+			columns, refColumns       []string
+			onDelete, onUpdate        string
+		)
+		if err := rows.Scan(&name, &refSchema, &refTable, &columns, &refColumns, &onDelete, &onUpdate); err != nil {
 			return err
 		}
-
-		fk, exists := fkMap[name]
-		if !exists {
-			fk = &schema.ForeignKey{
-				Name:       name,
-				References: refTable,
-				OnDelete:   normalizeAction(deleteRule),
-				OnUpdate:   normalizeAction(updateRule),
-			}
-			fkMap[name] = fk
-			fkOrder = append(fkOrder, name)
-		}
-
-		// Avoid duplicate columns (can happen with multi-column FKs and the join)
-		if !containsStr(fk.Columns, colName) {
-			fk.Columns = append(fk.Columns, colName)
-		}
-		if !containsStr(fk.RefColumns, refColumn) {
-			fk.RefColumns = append(fk.RefColumns, refColumn)
-		}
-	}
-
-	for _, name := range fkOrder {
-		table.ForeignKeys = append(table.ForeignKeys, fkMap[name])
+		table.ForeignKeys = append(table.ForeignKeys, &schema.ForeignKey{
+			Name:       name,
+			Columns:    columns,
+			References: refTable,
+			RefColumns: refColumns,
+			OnDelete:   fkActionName(onDelete),
+			OnUpdate:   fkActionName(onUpdate),
+		})
 	}
 
 	return rows.Err()
 }
 
-func normalizeAction(action string) string {
-	switch strings.ToUpper(action) {
-	case "CASCADE":
+// fkActionName converts pg_constraint's confdeltype/confupdtype code to the action
+// name used in schema files. NO ACTION, the default, is "".
+func fkActionName(code string) string {
+	switch code {
+	case "c":
 		return "cascade"
-	case "SET NULL":
+	case "n":
 		return "set null"
-	case "SET DEFAULT":
+	case "d":
 		return "set default"
-	case "RESTRICT":
+	case "r":
 		return "restrict"
-	case "NO ACTION":
-		return ""
 	default:
 		return ""
 	}
-}
-
-func containsStr(slice []string, s string) bool {
-	for _, v := range slice {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // Ensure PostgresProvider uses pgx. This is a compile-time check.
