@@ -105,6 +105,12 @@ func (v *validator) run() {
 			if idx.Where != "" && v.mysql {
 				v.add(t.Source, "%s: MySQL has no partial indexes, so where is not supported. Remove it", iw)
 			}
+			for _, fk := range t.ForeignKeys {
+				if v.mysql && fk.Name == idx.Name && !idx.Unique && strings.Join(fk.Columns, "\x00") == strings.Join(idx.Columns, "\x00") {
+					v.add(t.Source, "%s has the name and columns of foreign key %q, whose index MySQL creates itself. "+
+						"Remove the index block, or give it another name", iw, fk.Name)
+				}
+			}
 			if c := cols[idx.Name]; c != nil && c.Unique && v.mysql {
 				v.add(t.Source, "%s: column %q has unique = true, which MySQL implements as a unique index named %q. "+
 					"Give the index another name, or remove unique from the column", iw, c.Name, c.Name)

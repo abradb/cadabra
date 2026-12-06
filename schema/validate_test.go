@@ -252,3 +252,16 @@ func TestValidate_MySQLIndexNamedAfterUniqueColumn(t *testing.T) {
 	requireProblems(t, validationErrors(t, s),
 		`table "users": index "email": column "email" has unique = true, which MySQL implements as a unique index named "email"`)
 }
+
+// MySQL creates the index of a foreign key named after it. An index block with the same
+// name and columns would be created again on every plan.
+func TestValidate_MySQLIndexOfForeignKey(t *testing.T) {
+	s := &Schema{Database: DatabaseConfig{Type: "mysql"}, Tables: []*Table{{
+		Name: "t", SchemaName: "public", PrimaryKey: []string{"id"},
+		Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}, PrimaryKey: true}, {Name: "p", Type: ColumnType{Generic: "integer"}}},
+		Indexes: []*Index{{Name: "fk_t_p", Columns: []string{"p"}}, {Name: "fk_other", Columns: []string{"p"}}},
+		ForeignKeys: []*ForeignKey{{Name: "fk_t_p", Columns: []string{"p"}, References: "t", RefColumns: []string{"id"}},
+			{Name: "fk_other", Columns: []string{"id"}, References: "t", RefColumns: []string{"id"}}},
+	}}}
+	requireProblems(t, validationErrors(t, s), `index "fk_t_p" has the name and columns of foreign key "fk_t_p"`)
+}
