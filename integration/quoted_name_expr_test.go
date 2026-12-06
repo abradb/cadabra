@@ -108,3 +108,46 @@ table "notes" {
 	}
 	inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
 }
+
+// withGlobalSQLMode adds modes to the MySQL server's global sql_mode, which the
+// connections cadabra opens use, for the rest of the test.
+func withGlobalSQLMode(t *testing.T, cfg map[string]string, modes string) {
+	t.Helper()
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	var old string
+	if err := db.QueryRow(`SELECT @@GLOBAL.sql_mode`).Scan(&old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`SET GLOBAL sql_mode = CONCAT_WS(',', NULLIF(@@GLOBAL.sql_mode, ''), ?)`, modes); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db := mysqlOpen(t, cfg)
+		defer db.Close()
+		if _, err := db.Exec(`SET GLOBAL sql_mode = ?`, old); err != nil {
+			t.Errorf("restoring sql_mode: %v", err)
+		}
+	})
+}
+
+// With ANSI_QUOTES, double quotes delimit a name, in any case, as backticks do.
+func TestMySQL_ANSIQuotesNames(t *testing.T) {
+	cfg := newMySQLDB(t)
+	withGlobalSQLMode(t, cfg, "ANSI_QUOTES")
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "notes" {
+  column "status" {
+    type = "varchar(20)"
+  }
+  column "My Label" {
+    type = "varchar(20)"
+  }
+  check "status_known" {
+    expr = "\"Status\" IN ('a', 'b') AND \"my label\" <> 'x'"
+  }
+}
+`)
+	applyAndConverge(t, dir)
+}

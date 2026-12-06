@@ -281,6 +281,10 @@ func TestExprEqualIn_DoubleQuotes(t *testing.T) {
 		{DialectMySQLANSIQuotes, `"status" = 'a'`, "`status` = 'a'", true},
 		{DialectMySQLANSIQuotes, `"status" = 'a'`, `status = 'a'`, true},
 		{DialectMySQLANSIQuotes, `status = "a"`, `status = 'a'`, false},
+		{DialectMySQLANSIQuotes, `"Status" = 'a'`, "`status` = 'a'", true},
+		{DialectMySQLANSIQuotes, `"My Status" = 'a'`, "`my status` = 'a'", true},
+		{DialectMySQLANSIQuotes, `"it""s" > 0`, "`it\"s` > 0", true},
+		{DialectMySQL, "`My Status` = 'a'", "`my status` = 'a'", true},
 	} {
 		if got := ExprEqualIn(c.d, c.a, c.b); got != c.equal {
 			t.Errorf("dialect %d: ExprEqualIn(%s, %s) = %v\n  keys %s\n       %s", c.d, c.a, c.b, got, exprKeyIn(c.d, c.a), exprKeyIn(c.d, c.b))

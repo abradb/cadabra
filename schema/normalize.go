@@ -163,8 +163,8 @@ func NormalizeCheckExprIn(d Dialect, expr string) string {
 // plain names, can't change their contents (case, spacing, parentheses) and treats a
 // quoted name as a name. restoreLiterals puts them back. With unquotePlain, a quoted
 // name that is the same without quotes (e.g. "status", or on MySQL, whose names ignore
-// case, `Status`) is written without them, and on MySQL other names in backticks are
-// compared ignoring case. A MySQL expression's strings are first written in standard
+// case, `Status`, and with ANSI_QUOTES "Status") is written without them, and on MySQL
+// other quoted names are compared ignoring case and the kind of quotes. A MySQL expression's strings are first written in standard
 // form (see standardStrings), so double quotes are names only in the standard dialect
 // and with ANSI_QUOTES.
 func protectLiterals(s string, unquotePlain bool, d Dialect) (string, []string) {
@@ -181,15 +181,18 @@ func protectLiterals(s string, unquotePlain bool, d Dialect) (string, []string) 
 		case c == '"' || (c == '`' && d.mysql()):
 			end := quotedEndIn(s, i, c, false)
 			name := s[i+1 : max(i+1, end-1)]
+			// MySQL names ignore case, also in double quotes with ANSI_QUOTES.
+			anyCase := d.mysql()
 			switch {
-			case unquotePlain && c == '"' && plainLowerNameRe.MatchString(name):
+			case unquotePlain && !anyCase && plainLowerNameRe.MatchString(name):
 				b.WriteString(name)
-			case unquotePlain && c == '`' && plainNameRe.MatchString(name):
+			case unquotePlain && anyCase && plainNameRe.MatchString(name):
 				b.WriteString(name)
 			default:
 				lit := s[i:end]
-				if unquotePlain && c == '`' {
-					lit = strings.ToLower(lit)
+				if unquotePlain && anyCase {
+					// The same name in backticks or double quotes.
+					lit = "`" + strings.ToLower(strings.ReplaceAll(name, string([]byte{c, c}), string(c))) + "`"
 				}
 				fmt.Fprintf(&b, "%s%d__", quotedNamePrefix, len(lits))
 				lits = append(lits, lit)
