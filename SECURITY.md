@@ -1,0 +1,30 @@
+# Security Policy
+
+## Supported versions
+
+Security fixes are released for the latest version of cadabra only. Upgrade to the latest release to get them.
+
+| Version | Supported |
+| ------- | --------- |
+| Latest release | Yes |
+| Older releases | No |
+
+## Reporting a vulnerability
+
+Please do not report security issues in public GitHub issues, discussions or pull requests.
+
+Report them privately through GitHub instead: go to the [Security tab](https://github.com/abradb/cadabra/security) and click **Report a vulnerability**, or open [a new private report](https://github.com/abradb/cadabra/security/advisories/new) directly.
+
+Please include:
+
+- The cadabra version (`cadabra --version`) and the database and version you used
+- A description of the issue and its impact
+- Steps or a minimal `.cadabra` file to reproduce it
+
+You'll get an acknowledgement as soon as possible. Once the issue is confirmed, a fix is released and a GitHub security advisory is published, crediting you unless you prefer otherwise.
+
+## Scope and trust model
+
+- `.cadabra` files are code. Column `default` values, check `expr` values and `native(...)` types are inserted into SQL as written, so review schema files from others before running `cadabra apply`, the same way you would review a migration.
+- Names (tables, columns, indexes, constraints, enums) and comments are escaped by cadabra. A name or comment that changes the generated SQL beyond the object it describes is a vulnerability, so please report it.
+- `cadabra inspect` should never write credentials to its output. If it does, please report it.
