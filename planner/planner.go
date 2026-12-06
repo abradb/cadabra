@@ -239,9 +239,15 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 	if p.StateFile != "" {
 		// Record the names the database gave the primary keys and unique constraints,
 		// which a later plan needs to drop them.
-		if current, err := prov.Introspect(collectSchemaNames(plan.Desired)); err == nil {
+		current, err := prov.Introspect(collectSchemaNames(plan.Desired))
+		switch {
+		case err == nil:
 			schema.CopyConstraintNames(plan.Desired, current)
-		} else {
+		case len(plan.SQL) == 0:
+			// Only the names were to be added, so leave the file as it is.
+			return fmt.Errorf("could not read the constraint names to record in the state file, which is left "+
+				"as it was: %w", err)
+		default:
 			p.logf("Could not read the constraint names to record in the state file: %v", err)
 		}
 		fs := &state.FileState{Path: p.StateFile}
