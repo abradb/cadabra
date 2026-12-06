@@ -43,8 +43,10 @@ func runApply(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Show the plan
+	// Show the plan, then anything to know before applying it. The warnings are shown
+	// with --auto-approve too.
 	planner.FormatPlan(plan, cmd.OutOrStdout())
+	planner.FormatApplyWarnings(plan, cmd.ErrOrStderr())
 
 	// Confirm
 	if !autoApprove {

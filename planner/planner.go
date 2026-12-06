@@ -28,8 +28,11 @@ type Plan struct {
 	SQL        []string           `json:"sql"`
 	Summary    PlanSummary        `json:"summary"`
 	Warnings   []string           `json:"warnings,omitempty"`
-	Desired    *schema.Schema     `json:"-"`
-	Current    *schema.Schema     `json:"-"`
+	// Transactional is set when the database runs the SQL in one transaction, so a
+	// failed apply changes nothing. MySQL can't roll back schema changes.
+	Transactional bool           `json:"transactional"`
+	Desired       *schema.Schema `json:"-"`
+	Current       *schema.Schema `json:"-"`
 }
 
 // PlanSummary counts the tables and enums the plan creates, modifies and destroys.
@@ -119,6 +122,10 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 
 	// 4. Generate SQL
 	var sqlStmts []string
+	transactional := false
+	if prov, err := provider.Get(desired.Database.Type); err == nil {
+		transactional = provider.TransactionalDDL(prov)
+	}
 	if len(ops) > 0 {
 		prov, err := provider.Get(desired.Database.Type)
 		if err != nil {
@@ -134,12 +141,13 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	summary := buildSummary(ops)
 
 	return &Plan{
-		Operations: ops,
-		SQL:        sqlStmts,
-		Summary:    summary,
-		Warnings:   warnings,
-		Desired:    desired,
-		Current:    current,
+		Operations:    ops,
+		SQL:           sqlStmts,
+		Summary:       summary,
+		Warnings:      warnings,
+		Transactional: transactional,
+		Desired:       desired,
+		Current:       current,
 	}, nil
 }
 
@@ -160,7 +168,9 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 	defer prov.Close()
 
 	if err := prov.Execute(plan.SQL); err != nil {
-		return err
+		ae := newApplyError(plan.SQL, provider.TransactionalDDL(prov), err)
+		ae.StateFile = p.StateFile
+		return ae
 	}
 
 	// Update state file if configured

@@ -1,6 +1,10 @@
 package provider
 
-import "github.com/abradb/cadabra/schema"
+import (
+	"fmt"
+
+	"github.com/abradb/cadabra/schema"
+)
 
 // Provider is the interface that database providers must implement.
 type Provider interface {
@@ -25,7 +29,10 @@ type Provider interface {
 	// GenerateSQL produces SQL statements for a list of operations.
 	GenerateSQL(ops []schema.Operation) ([]string, error)
 
-	// Execute runs SQL statements within a transaction.
+	// Execute runs SQL statements in order. A provider whose DDL is transactional (see
+	// TransactionalDDL) runs them in one transaction, so a failure leaves the database
+	// unchanged; any other runs them one at a time. A statement that fails is reported
+	// as an *ExecError.
 	Execute(statements []string) error
 
 	// MapDefault converts a generic default value to provider-specific SQL.
@@ -67,4 +74,25 @@ type ExprRenderer interface {
 type Rendering struct {
 	Expr string // as the database would store it; "" when Err is set
 	Err  error  // why the expression could not be rendered
+}
+
+// ExecError is returned by Provider.Execute when a statement fails.
+type ExecError struct {
+	Index     int    // position of the failed statement in the statements passed to Execute
+	Statement string // the statement that failed
+	Err       error
+}
+
+func (e *ExecError) Error() string {
+	return fmt.Sprintf("failed to execute %q: %v", e.Statement, e.Err)
+}
+
+func (e *ExecError) Unwrap() error {
+	return e.Err
+}
+
+// TransactionalDDL reports whether p runs schema changes in a transaction that a failure
+// rolls back. MySQL commits each DDL statement as it runs, so it can't.
+func TransactionalDDL(p Provider) bool {
+	return p.Metadata().Capabilities["transactional_ddl"]
 }

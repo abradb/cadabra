@@ -367,6 +367,8 @@ Flags:
 
 Generate a plan, display it, prompt for confirmation, then execute.
 
+On PostgreSQL the whole plan runs in one transaction, so if a statement fails, nothing is changed. MySQL can't roll back schema changes (it commits each `CREATE`, `ALTER` and `DROP` as it runs), so on MySQL `apply` warns before it starts, runs the statements one at a time, and if one fails, lists the statements that were applied and the ones that weren't. Fix the cause and run `cadabra plan` to see what is left. Back up a MySQL database before applying changes to data you can't lose.
+
 Flags:
 
 - `--auto-approve` skips the confirmation prompt

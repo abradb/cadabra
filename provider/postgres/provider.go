@@ -103,9 +103,9 @@ func (p *PostgresProvider) Execute(statements []string) error {
 	// arguments (simple protocol), it rejects a string holding more than one statement,
 	// so every generated statement runs as exactly one statement.
 	pgConn := tx.Conn().PgConn()
-	for _, stmt := range statements {
+	for i, stmt := range statements {
 		if err := pgConn.ExecParams(ctx, stmt, nil, nil, nil, nil).Read().Err; err != nil {
-			return fmt.Errorf("failed to execute %q: %w", stmt, err)
+			return &provider.ExecError{Index: i, Statement: stmt, Err: err}
 		}
 	}
 
@@ -129,6 +129,7 @@ func (p *PostgresProvider) Metadata() provider.DBMetadata {
 		Capabilities: map[string]bool{
 			"introspect":         true,
 			"migrate":            true,
+			"transactional_ddl":  true,
 			"enums":              true,
 			"check_constraints":  true,
 			"identity_columns":   true,

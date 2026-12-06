@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -190,20 +191,23 @@ func (p *MySQLProvider) GenerateSQL(ops []schema.Operation) ([]string, error) {
 	return GenerateSQL(ops)
 }
 
+// Execute runs the statements one at a time. MySQL commits every DDL statement as it
+// runs, so a transaction could not roll back the earlier ones when a later one fails;
+// the caller reports which statements ran instead (see provider.ExecError).
 func (p *MySQLProvider) Execute(statements []string) error {
-	tx, err := p.db.Begin()
+	ctx := context.Background()
+	conn, err := p.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
+		return fmt.Errorf("failed to get a MySQL connection: %w", err)
 	}
-	defer tx.Rollback()
+	defer conn.Close()
 
-	for _, stmt := range statements {
-		if _, err := tx.Exec(stmt); err != nil {
-			return fmt.Errorf("failed to execute %q: %w", stmt, err)
+	for i, stmt := range statements {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			return &provider.ExecError{Index: i, Statement: stmt, Err: err}
 		}
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 func (p *MySQLProvider) MapDefault(defaultVal string, colType schema.ColumnType) string {
@@ -223,6 +227,7 @@ func (p *MySQLProvider) Metadata() provider.DBMetadata {
 		Capabilities: map[string]bool{
 			"introspect":         true,
 			"migrate":            true,
+			"transactional_ddl":  false,
 			"enums":              true,
 			"check_constraints":  true,
 			"identity_columns":   false,

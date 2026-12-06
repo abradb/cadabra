@@ -1,0 +1,38 @@
+package planner
+
+import (
+	"fmt"
+	"io"
+)
+
+// ApplyWarnings returns what a user should know before applying plan.
+func ApplyWarnings(plan *Plan) []string {
+	var out []string
+	if !plan.Transactional && len(plan.SQL) > 1 {
+		out = append(out, fmt.Sprintf("%s can't roll back schema changes. cadabra runs these %d statements one at a time, "+
+			"and if one fails, the statements before it stay applied. cadabra then lists which statements ran "+
+			"and which didn't. Back up the database first if it holds data you can't lose.",
+			databaseName(plan), len(plan.SQL)))
+	}
+	return out
+}
+
+// FormatApplyWarnings writes ApplyWarnings to w.
+func FormatApplyWarnings(plan *Plan, w io.Writer) {
+	for _, warning := range ApplyWarnings(plan) {
+		yellow.Fprintf(w, "\nWarning: %s\n", warning)
+	}
+}
+
+func databaseName(plan *Plan) string {
+	if plan.Desired == nil {
+		return "The database"
+	}
+	switch plan.Desired.Database.Type {
+	case "mysql":
+		return "MySQL"
+	case "postgres":
+		return "PostgreSQL"
+	}
+	return "The database"
+}
