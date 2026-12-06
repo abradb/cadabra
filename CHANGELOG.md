@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.5.0](https://github.com/abradb/cadabra/compare/v0.4.0...v0.5.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* computed columns that older inspect output wrote as plain columns are now planned to stop being computed, flagged and with a warning, and the schemas of enum blocks are now read, so tables and enums found there that are not declared are planned to be dropped. Review the first plan after upgrading.
+
+### Features
+
+* add computed columns ([92c5934](https://github.com/abradb/cadabra/commit/92c59343cdf278e5e3f09329cb768c5f4dd1d131))
+* add MySQL on_update, charset and collation column attributes ([ef9acc8](https://github.com/abradb/cadabra/commit/ef9acc8b3e0156ad9961cb8a5c23673b8c130210))
+* create missing schemas and databases before creating objects in them ([1176476](https://github.com/abradb/cadabra/commit/1176476478b9a79a31d6be0feca561672460dfd8))
+* support enums in non-public PostgreSQL schemas ([a660b49](https://github.com/abradb/cadabra/commit/a660b49a77c8cde6609a98198e3115f6b075acd5))
+
+
+### Bug Fixes
+
+* convert mysqldump output so that it plans no changes ([92a8227](https://github.com/abradb/cadabra/commit/92a822792fee72179636c36b7e146139fef1aa09))
+* flag computed columns that become plain columns ([c84ab59](https://github.com/abradb/cadabra/commit/c84ab5978c114fb3412a17d1a866200c0f704dd3))
+* flag MySQL collation changes as able to change data ([49473df](https://github.com/abradb/cadabra/commit/49473df802f516adbe52aa02a1ea4b8e213fe400))
+* keep column constraints written after an inline foreign key in convert ([53d7057](https://github.com/abradb/cadabra/commit/53d7057fa2643f9b397fa367c65be8368755da52))
+* leave an undeclared MySQL ON UPDATE alone ([d3d0bc2](https://github.com/abradb/cadabra/commit/d3d0bc22ea50b6802ba93bb2b0cf4258a5bf62a3))
+* leave undeclared MySQL character sets and collations alone ([77527ed](https://github.com/abradb/cadabra/commit/77527ed9b84c313a6da67f43c471cf7d5a5473cc))
+* read enum defaults written by older inspect output ([87b53cd](https://github.com/abradb/cadabra/commit/87b53cd0bd1a2bc9bd71e9e34f7dc2fcf1607353))
+* record constraint names in the state file ([71ea411](https://github.com/abradb/cadabra/commit/71ea411de0b22115342e283286e5ad08dfa512e5))
+* reject a MySQL index that repeats a foreign key index ([c2acc67](https://github.com/abradb/cadabra/commit/c2acc67c8f3b3505561b9306769aa7baf1f005e9))
+* reject MySQL foreign keys on virtual computed columns ([ca38a16](https://github.com/abradb/cadabra/commit/ca38a169b589436dac53d14656ec36a9c26caf16))
+* show why the plan flags a column change ([316e0a2](https://github.com/abradb/cadabra/commit/316e0a2d93a2846a5d552c597bcc685c11b5585f))
+* treat quoted names as names when comparing expressions ([b90ea0e](https://github.com/abradb/cadabra/commit/b90ea0e1e1d710498f430b207f2e403cf2bd15ff))
+
+
+### Documentation
+
+* add notes on upgrading to 0.5 ([22776e6](https://github.com/abradb/cadabra/commit/22776e6fda6c2f1cd20ca04b22dd7db929387093))
+
 ## [0.4.0](https://github.com/abradb/cadabra/compare/v0.3.0...v0.4.0) (2026-12-06)
 
 
