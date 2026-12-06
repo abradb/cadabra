@@ -555,3 +555,21 @@ func TestDiff_IndexWhere(t *testing.T) {
 		t.Errorf("ops = %s, want %s", got, want)
 	}
 }
+
+func TestCheckSkippedIndexes(t *testing.T) {
+	current := &Schema{Tables: []*Table{{
+		Name: "users", SchemaName: "public",
+		SkippedIndexes: map[string]string{"idx_lower_email": "it indexes an expression"},
+	}}}
+	ok := &Schema{Tables: []*Table{{Name: "users", SchemaName: "public",
+		Indexes: []*Index{{Name: "idx_email", Columns: []string{"email"}}}}}}
+	clash := &Schema{Tables: []*Table{{Name: "users", SchemaName: "public",
+		Indexes: []*Index{{Name: "idx_lower_email", Columns: []string{"email"}}}}}}
+
+	if err := CheckSkippedIndexes(ok, current); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := CheckSkippedIndexes(clash, current); err == nil || !strings.Contains(err.Error(), "expression") {
+		t.Errorf("expected an error naming the reason, got %v", err)
+	}
+}

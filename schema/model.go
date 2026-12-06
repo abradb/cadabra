@@ -36,6 +36,11 @@ type Table struct {
 	// PrimaryKeyName is the primary key constraint's name when it was read from a
 	// database. It is used to drop the constraint and is not compared.
 	PrimaryKeyName string `json:"-"`
+
+	// SkippedIndexes are indexes found in the database that cadabra can't represent
+	// (e.g. on expressions), by name, with the reason. They are left out of Indexes,
+	// so they are never dropped or changed.
+	SkippedIndexes map[string]string `json:"-"`
 }
 
 // Column represents a table column.
@@ -163,6 +168,10 @@ type Index struct {
 	Columns []string
 	Unique  bool
 	Where   string // predicate of a partial index (PostgreSQL); "" for none
+
+	// Constraint is set when introspection found the index backs a UNIQUE constraint,
+	// which must be dropped as a constraint rather than as an index.
+	Constraint bool `json:"-"`
 }
 
 // ForeignKey represents a foreign key constraint.

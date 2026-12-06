@@ -11,7 +11,7 @@ import (
 )
 
 // introspectTables reads all tables in database, labelling them with schemaLabel.
-func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel string) ([]*schema.Table, error) {
+func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel string, warnings *[]string) ([]*schema.Table, error) {
 	rows, err := db.Query(
 		`SELECT TABLE_NAME FROM information_schema.TABLES
 		 WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
@@ -41,7 +41,7 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 		if err := p.introspectForeignKeys(db, database, table); err != nil {
 			return nil, fmt.Errorf("foreign keys for %s: %w", table.Name, err)
 		}
-		if err := p.introspectIndexes(db, database, table); err != nil {
+		if err := p.introspectIndexes(db, database, table, warnings); err != nil {
 			return nil, fmt.Errorf("indexes for %s: %w", table.Name, err)
 		}
 		if err := p.introspectChecks(db, database, table); err != nil {
@@ -127,9 +127,9 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 	return rows.Err()
 }
 
-func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *schema.Table) error {
+func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *schema.Table, warnings *[]string) error {
 	rows, err := db.Query(
-		`SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE
+		`SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE, INDEX_TYPE, SUB_PART, COLLATION
 		 FROM information_schema.STATISTICS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 		 ORDER BY INDEX_NAME, SEQ_IN_INDEX`, database, table.Name)
@@ -139,20 +139,24 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 	defer rows.Close()
 
 	idxMap := make(map[string]*schema.Index)
+	skipped := make(map[string]string)
 	var idxOrder []string
 
 	for rows.Next() {
-		var indexName, colName string
-		var nonUnique int
-
-		if err := rows.Scan(&indexName, &colName, &nonUnique); err != nil {
+		var (
+			indexName, indexType string
+			colName, collation   sql.NullString
+			subPart              sql.NullInt64
+			nonUnique            int
+		)
+		if err := rows.Scan(&indexName, &colName, &nonUnique, &indexType, &subPart, &collation); err != nil {
 			return err
 		}
 
 		// The PRIMARY index is the primary key, in key order.
 		if indexName == "PRIMARY" {
-			table.PrimaryKey = append(table.PrimaryKey, colName)
-			if col := findColumn(table, colName); col != nil {
+			table.PrimaryKey = append(table.PrimaryKey, colName.String)
+			if col := findColumn(table, colName.String); col != nil {
 				col.PrimaryKey = true
 			}
 			continue
@@ -167,11 +171,37 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 			idxMap[indexName] = idx
 			idxOrder = append(idxOrder, indexName)
 		}
-		idx.Columns = append(idx.Columns, colName)
+		idx.Columns = append(idx.Columns, colName.String)
+
+		// Index features an index block can't declare.
+		switch {
+		case !colName.Valid:
+			skipped[indexName] = "it indexes an expression"
+		case indexType != "BTREE":
+			skipped[indexName] = fmt.Sprintf("it is a %s index", indexType)
+		case subPart.Valid:
+			skipped[indexName] = fmt.Sprintf("it indexes a prefix of column %q", colName.String)
+		case collation.String == "D":
+			skipped[indexName] = "it has DESC columns"
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
 	for _, name := range idxOrder {
 		idx := idxMap[name]
+		// Left alone: inspect leaves it out, and plan never drops or recreates it.
+		if reason, ok := skipped[name]; ok {
+			if table.SkippedIndexes == nil {
+				table.SkippedIndexes = map[string]string{}
+			}
+			table.SkippedIndexes[name] = reason
+			*warnings = append(*warnings, fmt.Sprintf(
+				"index %q on table %q is left out because %s, which cadabra can't declare. cadabra will not change or drop it",
+				name, table.Name, reason))
+			continue
+		}
 		// A column declared UNIQUE gets a single-column unique index named after the
 		// column. Report that as the column's `unique`, not as a separate index.
 		if col := findColumn(table, name); col != nil && idx.Unique && len(idx.Columns) == 1 && idx.Columns[0] == name {
@@ -187,7 +217,7 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 		table.Indexes = append(table.Indexes, idx)
 	}
 
-	return rows.Err()
+	return nil
 }
 
 func (p *MySQLProvider) introspectForeignKeys(db *sql.DB, database string, table *schema.Table) error {

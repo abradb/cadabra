@@ -424,3 +424,12 @@ func TestGenerateSQL_PartialIndex(t *testing.T) {
 	}
 	requireStmts(t, stmts, `CREATE UNIQUE INDEX "idx_active_email" ON "users" ("email") WHERE (deleted_at IS NULL);`)
 }
+
+func TestGenerateSQL_DropConstraintBackedIndex(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpDropIndex, Table: "users", SchemaName: "public",
+		Index: &schema.Index{Name: "users_a_b_key", Columns: []string{"a", "b"}, Unique: true, Constraint: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, `ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_a_b_key";`)
+}

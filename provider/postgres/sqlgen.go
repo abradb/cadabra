@@ -289,6 +289,11 @@ func generateAddIndex(op schema.Operation) ([]string, error) {
 }
 
 func generateDropIndex(op schema.Operation) ([]string, error) {
+	// An index that backs a UNIQUE constraint can only be dropped with the constraint.
+	if op.Index.Constraint {
+		return []string{fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s;",
+			qualifyTable(op.SchemaName, op.Table), quoteIdent(op.Index.Name))}, nil
+	}
 	// Quote schema and index separately: "public"."idx", not "public.idx".
 	return []string{
 		fmt.Sprintf("DROP INDEX IF EXISTS %s;", qualifyTable(op.SchemaName, op.Index.Name)),

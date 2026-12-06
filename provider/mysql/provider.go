@@ -165,7 +165,7 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 		database, label = schemaNames[0], schemaNames[0]
 	}
 
-	tables, err := p.introspectTables(p.db, database, label)
+	tables, err := p.introspectTables(p.db, database, label, &result.Warnings)
 	if err != nil {
 		return nil, err
 	}

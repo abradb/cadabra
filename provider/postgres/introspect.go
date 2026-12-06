@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -104,7 +103,7 @@ func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName stri
 		if err != nil {
 			return nil, fmt.Errorf("unique constraints for %s.%s: %w", schemaName, table.Name, err)
 		}
-		if err := p.introspectIndexes(ctx, table, uniqueConstraints); err != nil {
+		if err := p.introspectIndexes(ctx, table, uniqueConstraints, warnings); err != nil {
 			return nil, fmt.Errorf("indexes for %s.%s: %w", schemaName, table.Name, err)
 		}
 		if err := p.introspectForeignKeys(ctx, table); err != nil {
@@ -319,23 +318,38 @@ func (p *PostgresProvider) introspectChecks(ctx context.Context, table *schema.T
 	return rows.Err()
 }
 
-func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.Table, skip map[string]bool) error {
+func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.Table, skip map[string]bool, warnings *[]string) error {
 	// Column names come from the catalog rather than from parsing pg_get_indexdef, so
 	// names that need quoting (embedded quotes, commas, parentheses) come back exactly.
-	// Expression columns have attnum 0 and come back as NULL.
+	// The other columns describe features an index block can't declare.
 	rows, err := p.conn.Query(ctx,
 		`SELECT ic.relname, ix.indisunique, ix.indisprimary, pg_get_indexdef(ix.indexrelid),
 		        ARRAY(SELECT a.attname
 		              FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
-		              LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
+		              JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 		              WHERE k.ord <= ix.indnkeyatts
 		              ORDER BY k.ord),
-		        pg_get_expr(ix.indpred, ix.indrelid)
+		        pg_get_expr(ix.indpred, ix.indrelid),
+		        am.amname,
+		        ix.indexprs IS NOT NULL,
+		        ix.indnkeyatts < ix.indnatts,
+		        EXISTS (SELECT 1 FROM unnest(ix.indoption::int2[]) AS o(opt) WHERE o.opt <> 0),
+		        EXISTS (SELECT 1 FROM unnest(ix.indclass::oid[]) AS c(opc)
+		                JOIN pg_opclass oc ON oc.oid = c.opc WHERE NOT oc.opcdefault),
+		        EXISTS (SELECT 1 FROM unnest(ix.indcollation::oid[], ix.indkey::int2[]) AS u(coll, attnum)
+		                JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = u.attnum
+		                WHERE u.coll <> a.attcollation),
+		        ix.indnullsnotdistinct,
+		        COALESCE(con.contype::text, '')
 		 FROM pg_index ix
 		 JOIN pg_class ic ON ic.oid = ix.indexrelid
+		 JOIN pg_am am ON am.oid = ic.relam
 		 JOIN pg_class tc ON tc.oid = ix.indrelid
 		 JOIN pg_namespace n ON n.oid = tc.relnamespace
-		 WHERE n.nspname = $1 AND tc.relname = $2`, table.SchemaName, table.Name)
+		 LEFT JOIN pg_constraint con ON con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid
+		                            AND con.contype IN ('p', 'u', 'x')
+		 WHERE n.nspname = $1 AND tc.relname = $2
+		 ORDER BY ic.relname`, table.SchemaName, table.Name)
 	if err != nil {
 		return err
 	}
@@ -343,12 +357,15 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 
 	for rows.Next() {
 		var (
-			indexName, indexDef string
-			unique, primary     bool
-			columns             []*string
-			predicate           *string
+			indexName, indexDef, method, constraint     string
+			unique, primary                             bool
+			columns                                     []string
+			predicate                                   *string
+			expression, include, options, opclass, coll bool
+			nullsNotDistinct                            bool
 		)
-		if err := rows.Scan(&indexName, &unique, &primary, &indexDef, &columns, &predicate); err != nil {
+		if err := rows.Scan(&indexName, &unique, &primary, &indexDef, &columns, &predicate,
+			&method, &expression, &include, &options, &opclass, &coll, &nullsNotDistinct, &constraint); err != nil {
 			return err
 		}
 
@@ -357,51 +374,48 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 			continue
 		}
 
-		idx := &schema.Index{Name: indexName, Unique: unique}
-		for _, col := range columns {
-			if col == nil {
-				// Expression index: fall back to the column list in the definition.
-				idx = parseIndexDef(indexName, indexDef)
-				break
-			}
-			idx.Columns = append(idx.Columns, *col)
+		// Indexes an index block can't declare are left alone: inspect leaves them out,
+		// and plan never drops or recreates them.
+		var reason string
+		switch {
+		case expression:
+			reason = "it indexes an expression"
+		case method != "btree":
+			reason = fmt.Sprintf("it uses the %s index method", method)
+		case include:
+			reason = "it has INCLUDE columns"
+		case options:
+			reason = "it has DESC or NULLS FIRST/LAST columns"
+		case opclass:
+			reason = "it uses a non-default operator class"
+		case coll:
+			reason = "it uses a non-default collation"
+		case nullsNotDistinct:
+			reason = "it uses NULLS NOT DISTINCT"
+		case constraint == "x":
+			reason = "it backs an exclusion constraint"
 		}
-		if idx != nil {
-			if predicate != nil {
-				// pg_get_expr adds casts and parentheses, e.g. ((status)::text <> 'x'::text).
-				idx.Where = schema.NormalizeCheckExpr(*predicate)
+		if reason != "" {
+			if table.SkippedIndexes == nil {
+				table.SkippedIndexes = map[string]string{}
 			}
-			table.Indexes = append(table.Indexes, idx)
+			table.SkippedIndexes[indexName] = reason
+			*warnings = append(*warnings, fmt.Sprintf(
+				"index %q on table %q is left out because %s, which cadabra can't declare. "+
+					"cadabra will not change or drop it. Definition: %s",
+				indexName, table.Name, reason, indexDef))
+			continue
 		}
+
+		idx := &schema.Index{Name: indexName, Unique: unique, Columns: columns, Constraint: constraint == "u"}
+		if predicate != nil {
+			// pg_get_expr adds casts and parentheses, e.g. ((status)::text <> 'x'::text).
+			idx.Where = schema.NormalizeCheckExpr(*predicate)
+		}
+		table.Indexes = append(table.Indexes, idx)
 	}
 
 	return rows.Err()
-}
-
-// parseIndexDef parses a CREATE INDEX statement to extract columns and uniqueness.
-func parseIndexDef(name, def string) *schema.Index {
-	idx := &schema.Index{Name: name}
-
-	idx.Unique = strings.Contains(strings.ToUpper(def), "UNIQUE")
-
-	// Extract columns from between parentheses
-	start := strings.LastIndex(def, "(")
-	end := strings.LastIndex(def, ")")
-	if start == -1 || end == -1 || start >= end {
-		return nil
-	}
-
-	colStr := def[start+1 : end]
-	parts := strings.Split(colStr, ",")
-	for _, part := range parts {
-		col := strings.TrimSpace(part)
-		col = strings.Trim(col, "\"") // remove quoting
-		if col != "" {
-			idx.Columns = append(idx.Columns, col)
-		}
-	}
-
-	return idx
 }
 
 func (p *PostgresProvider) introspectForeignKeys(ctx context.Context, table *schema.Table) error {

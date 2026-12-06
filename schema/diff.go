@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -627,6 +628,27 @@ func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) 
 		}
 	}
 	return out
+}
+
+// CheckSkippedIndexes returns an error if the desired schema declares an index that
+// exists in the current schema as an index cadabra can't represent. Planning it would
+// try to create an index whose name is already taken.
+func CheckSkippedIndexes(desired, current *Schema) error {
+	currentTables := tableMap(current.Tables)
+	for _, dt := range desired.Tables {
+		ct := currentTables[tableKey(dt)]
+		if ct == nil {
+			continue
+		}
+		for _, idx := range dt.Indexes {
+			if reason, ok := ct.SkippedIndexes[idx.Name]; ok {
+				return fmt.Errorf("table %q: index %q already exists in the database, but cadabra can't manage it "+
+					"because %s. Remove the index block, or give it another name",
+					dt.Name, idx.Name, reason)
+			}
+		}
+	}
+	return nil
 }
 
 // RefSchema returns the schema of the table a foreign key of table t references.

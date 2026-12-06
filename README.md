@@ -383,6 +383,10 @@ cadabra inspect --url "postgres://..." --output ./schemas/
 cadabra inspect --url "postgres://..." --schemas "public,analytics"
 ```
 
+Types without a generic equivalent are written as `native("...")`, e.g. `native("integer[]")` or `native("int unsigned")`.
+
+Some indexes can't be declared in an `index` block: indexes on expressions (e.g. `lower(email)`), non-B-tree indexes (GIN, GiST, FULLTEXT, ...), and indexes with `INCLUDE` columns, `DESC` columns, prefix lengths or non-default operator classes or collations. `inspect` leaves them out and prints a warning to stderr. `plan` and `apply` never drop or change them, and declaring an index with the same name is an error. Generated (computed) columns are written as plain columns, with a warning.
+
 ### `cadabra convert`
 
 Convert SQL DDL to `.cadabra` format.

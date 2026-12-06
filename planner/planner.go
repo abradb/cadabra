@@ -100,6 +100,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	}
 
 	// 3. Diff
+	if err := schema.CheckSkippedIndexes(desired, current); err != nil {
+		return nil, err
+	}
 	ops := schema.Diff(desired, current)
 
 	// 4. Generate SQL
