@@ -53,8 +53,10 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	}
 
 	// Summary
+	// Tables and enums both count as objects, as in "Plan: 2 to create".
+	sum := plan.Summary
 	fmt.Fprintf(w, "Plan: %d to create, %d to modify, %d to destroy.\n",
-		plan.Summary.TablesToCreate, plan.Summary.TablesToModify, plan.Summary.TablesToDestroy)
+		sum.TablesToCreate+sum.EnumsToCreate, sum.TablesToModify+sum.EnumsToModify, sum.TablesToDestroy+sum.EnumsToDestroy)
 
 	// Show SQL
 	if len(plan.SQL) > 0 {

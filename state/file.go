@@ -9,13 +9,16 @@ import (
 	"github.com/abradb/cadabra/schema"
 )
 
-const stateVersion = 1
+// stateVersion is the version of the state file format written. Version 1 had no
+// enums; it is still read.
+const stateVersion = 2
 
 // stateFile is the JSON structure for the state file.
 type stateFile struct {
-	Version  int              `json:"version"`
-	Provider string           `json:"provider"`
-	Tables   []*schema.Table  `json:"tables"`
+	Version  int             `json:"version"`
+	Provider string          `json:"provider"`
+	Tables   []*schema.Table `json:"tables"`
+	Enums    []*schema.Enum  `json:"enums,omitempty"`
 }
 
 // FileState reads/writes state from a JSON file on disk.
@@ -38,13 +41,15 @@ func (f *FileState) ReadState() (*schema.Schema, error) {
 		return nil, fmt.Errorf("failed to parse state file: %w", err)
 	}
 
-	if sf.Version != stateVersion {
-		return nil, fmt.Errorf("unsupported state file version: %d (expected %d)", sf.Version, stateVersion)
+	if sf.Version < 1 || sf.Version > stateVersion {
+		return nil, fmt.Errorf("unsupported state file version: %d (this version of cadabra reads versions 1 to %d; "+
+			"a newer version may need a newer cadabra)", sf.Version, stateVersion)
 	}
 
 	return &schema.Schema{
 		Database: schema.DatabaseConfig{Type: sf.Provider},
 		Tables:   sf.Tables,
+		Enums:    sf.Enums,
 	}, nil
 }
 
@@ -53,6 +58,7 @@ func (f *FileState) WriteState(s *schema.Schema) error {
 		Version:  stateVersion,
 		Provider: s.Database.Type,
 		Tables:   s.Tables,
+		Enums:    s.Enums,
 	}
 
 	data, err := json.MarshalIndent(sf, "", "  ")

@@ -31,11 +31,14 @@ type Plan struct {
 	Current    *schema.Schema     `json:"-"`
 }
 
-// PlanSummary counts the operations by category.
+// PlanSummary counts the tables and enums the plan creates, modifies and destroys.
 type PlanSummary struct {
 	TablesToCreate  int `json:"tables_to_create"`
 	TablesToModify  int `json:"tables_to_modify"`
 	TablesToDestroy int `json:"tables_to_destroy"`
+	EnumsToCreate   int `json:"enums_to_create"`
+	EnumsToModify   int `json:"enums_to_modify"`
+	EnumsToDestroy  int `json:"enums_to_destroy"`
 }
 
 // GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
@@ -203,9 +206,16 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			s.TablesToCreate++
 		case schema.OpDropTable:
 			s.TablesToDestroy++
+		case schema.OpCreateEnum:
+			s.EnumsToCreate++
+		case schema.OpAlterEnum:
+			s.EnumsToModify++
+		case schema.OpDropEnum:
+			s.EnumsToDestroy++
 		case schema.OpAddColumn, schema.OpDropColumn, schema.OpAlterColumn,
 			schema.OpAddIndex, schema.OpDropIndex,
 			schema.OpAddForeignKey, schema.OpDropForeignKey,
+			schema.OpAddCheck, schema.OpDropCheck,
 			schema.OpAddPrimaryKey, schema.OpDropPrimaryKey:
 			key := op.SchemaName + "." + op.Table
 			if !modifiedTables[key] {
