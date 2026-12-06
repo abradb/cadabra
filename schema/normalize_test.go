@@ -230,3 +230,28 @@ func TestNormalize_QuotedNames(t *testing.T) {
 		}
 	}
 }
+
+// inspect before version 0.5 wrote 'low'.level for a default cast to an enum of another
+// schema, 'low'::app.level.
+func TestRepairLiteralSuffixes(t *testing.T) {
+	for in, want := range map[string]string{
+		"'low'.level":                       "'low'",
+		`'low'."My Level"`:                  "'low'",
+		"status <> 'x'.level AND a = 'y'.b": "status <> 'x' AND a = 'y'",
+		"'it''s'.level":                     "'it''s'",
+		"'a.b'":                             "'a.b'",
+		"'x'.f(1)":                          "'x'.f(1)",
+		"'x'.a.b":                           "'x'.a.b",
+		"t.col = 'x'":                       "t.col = 'x'",
+	} {
+		if got := RepairLiteralSuffixes(in); got != want {
+			t.Errorf("RepairLiteralSuffixes(%s) = %s, want %s", in, got, want)
+		}
+	}
+	if !DefaultsEqual(str("'low'.level"), str("'low'::app.level")) {
+		t.Error("the default written by older inspect should match the stored one")
+	}
+	if !ExprEqual("status <> 'x'.level", "(status <> 'x'::app.level)") {
+		t.Error("the check written by older inspect should match the stored one")
+	}
+}

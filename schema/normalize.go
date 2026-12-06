@@ -30,6 +30,7 @@ func NormalizeCheckExpr(expr string) string {
 	if len(s) >= 5 && strings.EqualFold(s[:5], "CHECK") {
 		s = strings.TrimSpace(s[5:])
 	}
+	s = RepairLiteralSuffixes(s)
 	s, literals := protectLiterals(s, false)
 	s = stripAddedCasts(s)
 	for {
@@ -468,7 +469,7 @@ func lowerOutsideQuotes(s string) string {
 // NormalizeDefault returns a column default in canonical form: casts on literals are
 // removed and the current-timestamp spellings collapse to now().
 func NormalizeDefault(def string) string {
-	s := strings.TrimSpace(castRe.ReplaceAllString(def, ""))
+	s := strings.TrimSpace(castRe.ReplaceAllString(RepairLiteralSuffixes(def), ""))
 	for wrapsWhole(s) {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
@@ -502,4 +503,38 @@ func wrapsWhole(s string) bool {
 		}
 	}
 	return depth == 0
+}
+
+// RepairLiteralSuffixes removes the remains of a cast to a type of another schema that
+// cadabra inspect before version 0.5 left after a string literal: it removed only the
+// schema from 'low'::app.level, writing 'low'.level, which isn't valid SQL. A literal
+// followed by a dot and a name is written as the literal alone.
+func RepairLiteralSuffixes(s string) string {
+	if !strings.Contains(s, "'.") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '\'' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		end := quotedEnd(s, i, '\'')
+		b.WriteString(s[i:end])
+		i = end
+		if m := literalSuffixRe.FindString(s[i:]); m != "" && (len(m) == len(s[i:]) || !isNameStart(s[i+len(m)])) {
+			i += len(m)
+		}
+	}
+	return b.String()
+}
+
+// literalSuffixRe matches a dot and a name, plain or quoted.
+var literalSuffixRe = regexp.MustCompile(`^\.(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`)
+
+// isNameStart reports whether c continues a name or starts a call or another part of a
+// qualified name, after which a literal's suffix is something else.
+func isNameStart(c byte) bool {
+	return c == '(' || c == '.' || c == '$' || isWordChar(c)
 }

@@ -364,6 +364,11 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 }
 
 func decodeColumn(hc hclColumn) (*schema.Column, error) {
+	if hc.Default != nil {
+		// Written by inspect before version 0.5 for enums of another schema.
+		def := schema.RepairLiteralSuffixes(*hc.Default)
+		hc.Default = &def
+	}
 	col := &schema.Column{
 		Name:      hc.Name,
 		Default:   hc.Default,
@@ -420,7 +425,7 @@ func decodeIndex(hi hclIndex) *schema.Index {
 		idx.Unique = *hi.Unique
 	}
 	if hi.Where != nil {
-		idx.Where = *hi.Where
+		idx.Where = schema.RepairLiteralSuffixes(*hi.Where)
 	}
 	return idx
 }
@@ -457,7 +462,7 @@ func normalizeAction(action string) string {
 func decodeCheck(hck hclCheck) *schema.Check {
 	return &schema.Check{
 		Name: hck.Name,
-		Expr: hck.Expr,
+		Expr: schema.RepairLiteralSuffixes(hck.Expr),
 	}
 }
 

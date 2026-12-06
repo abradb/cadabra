@@ -391,3 +391,28 @@ table "posts" {
 		t.Errorf("on_delete = %q, on_update = %q", fk.OnDelete, fk.OnUpdate)
 	}
 }
+
+// inspect before version 0.5 wrote 'low'.level for a default of an enum of another
+// schema, which isn't valid SQL.
+func TestParse_RepairsOlderInspectDefaults(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+table "t" {
+  column "level" {
+    type    = native("app.level")
+    default = "'low'.level"
+  }
+  check "c" {
+    expr = "level <> 'high'.level"
+  }
+}
+`), "old.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := *s.Tables[0].Columns[0].Default; d != "'low'" {
+		t.Errorf("default = %s", d)
+	}
+	if e := s.Tables[0].Checks[0].Expr; e != "level <> 'high'" {
+		t.Errorf("check = %s", e)
+	}
+}
