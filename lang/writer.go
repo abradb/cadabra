@@ -112,9 +112,17 @@ func writeTable(t *schema.Table, w io.Writer) error {
 		fmt.Fprintln(w, "")
 	}
 
+	// The primary key is written on its columns, unless its order differs from the
+	// column order, which only the table-level primary_key can express.
+	pkOnColumns := primaryKeyInColumnOrder(t)
+	if !pkOnColumns {
+		fmt.Fprintf(w, "  primary_key = [%s]\n", quoteList(t.PrimaryKey))
+		fmt.Fprintln(w, "")
+	}
+
 	// Columns
 	for _, col := range t.Columns {
-		writeColumn(col, w)
+		writeColumn(col, pkOnColumns && col.PrimaryKey, w)
 	}
 
 	// Indexes
@@ -136,7 +144,23 @@ func writeTable(t *schema.Table, w io.Writer) error {
 	return nil
 }
 
-func writeColumn(col *schema.Column, w io.Writer) {
+// primaryKeyInColumnOrder reports whether the primary key lists its columns in the
+// order they appear in the table.
+func primaryKeyInColumnOrder(t *schema.Table) bool {
+	var inOrder []string
+	pk := make(map[string]bool, len(t.PrimaryKey))
+	for _, name := range t.PrimaryKey {
+		pk[name] = true
+	}
+	for _, col := range t.Columns {
+		if pk[col.Name] {
+			inOrder = append(inOrder, col.Name)
+		}
+	}
+	return strings.Join(inOrder, "\x00") == strings.Join(t.PrimaryKey, "\x00")
+}
+
+func writeColumn(col *schema.Column, primaryKey bool, w io.Writer) {
 	fmt.Fprintf(w, "  column %s {\n", hclString(col.Name))
 
 	// Type
@@ -147,7 +171,7 @@ func writeColumn(col *schema.Column, w io.Writer) {
 		fmt.Fprintf(w, "    type = %s\n", typeStr)
 	}
 
-	if col.PrimaryKey {
+	if primaryKey {
 		fmt.Fprintln(w, "    primary_key = true")
 	}
 	if col.NotNull {

@@ -113,3 +113,38 @@ func TestMySQL_CompositePrimaryKey(t *testing.T) {
 	cfg := newMySQLDB(t)
 	testCompositePrimaryKey(t, "mysql", cfg, []string{cfg["name"]})
 }
+
+// A composite key whose order differs from the column order must survive inspect.
+const reorderedPKSchema = `
+table "memberships" {
+  primary_key = ["user_id", "org_id"]
+  column "org_id" {
+    type = integer
+  }
+  column "user_id" {
+    type = integer
+  }
+}
+`
+
+func testReorderedPrimaryKey(t *testing.T, providerType string, cfg map[string]string, schemaNames []string) {
+	dir := t.TempDir()
+	writeProject(t, dir, providerType, cfg, reorderedPKSchema)
+	applyAndConverge(t, dir)
+
+	inspectDir := t.TempDir()
+	inspected := inspectInto(t, providerType, cfg, schemaNames, inspectDir)
+	if got := strings.Join(inspected.Tables[0].PrimaryKey, ","); got != "user_id,org_id" {
+		t.Errorf("primary key = %s, want user_id,org_id", got)
+	}
+	requireNoChanges(t, plan(t, inspectDir))
+}
+
+func TestPostgres_ReorderedPrimaryKey(t *testing.T) {
+	testReorderedPrimaryKey(t, "postgres", newPostgresDB(t), []string{"public"})
+}
+
+func TestMySQL_ReorderedPrimaryKey(t *testing.T) {
+	cfg := newMySQLDB(t)
+	testReorderedPrimaryKey(t, "mysql", cfg, []string{cfg["name"]})
+}

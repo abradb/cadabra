@@ -203,3 +203,29 @@ func TestWriteSchema_DBBlock(t *testing.T) {
 		t.Errorf("parsed config = %v", parsed.Database.Config)
 	}
 }
+
+func TestWriteSchema_PrimaryKeyOrder(t *testing.T) {
+	table := func(pk ...string) *schema.Schema {
+		return &schema.Schema{Tables: []*schema.Table{{
+			Name: "memberships", SchemaName: "public",
+			Columns: []*schema.Column{
+				{Name: "org_id", Type: schema.ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true},
+				{Name: "user_id", Type: schema.ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true},
+			},
+			PrimaryKey: pk,
+		}}}
+	}
+	for _, pk := range [][]string{{"org_id", "user_id"}, {"user_id", "org_id"}} {
+		var buf bytes.Buffer
+		if err := WriteSchema(table(pk...), &buf); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseBytes(buf.Bytes(), "roundtrip.cadabra")
+		if err != nil {
+			t.Fatalf("ParseBytes: %v\n%s", err, buf.String())
+		}
+		if !reflect.DeepEqual(got.Tables[0].PrimaryKey, pk) {
+			t.Errorf("primary key %v came back as %v:\n%s", pk, got.Tables[0].PrimaryKey, buf.String())
+		}
+	}
+}

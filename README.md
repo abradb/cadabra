@@ -215,6 +215,23 @@ table "posts" {
 
 Column `default` values, check `expr` values and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
 
+#### Primary keys
+
+Mark the key's columns with `primary_key = true`; a composite key uses the columns in the order they appear in the table. When the key's column order should differ from the table's, list the columns on the table instead (`cadabra inspect` writes this form when it finds such a key):
+
+```hcl
+table "memberships" {
+  primary_key = ["user_id", "org_id"]
+
+  column "org_id" {
+    type = integer
+  }
+  column "user_id" {
+    type = integer
+  }
+}
+```
+
 ## Type System
 
 Generic types that map across databases:

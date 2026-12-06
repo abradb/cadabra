@@ -35,6 +35,7 @@ type hclEnum struct {
 type hclTable struct {
 	Name        string          `hcl:"name,label"`
 	SchemaName  *string         `hcl:"schema,optional"`
+	PrimaryKey  []string        `hcl:"primary_key,optional"`
 	Columns     []hclColumn     `hcl:"column,block"`
 	Indexes     []hclIndex      `hcl:"index,block"`
 	ForeignKeys []hclForeignKey `hcl:"foreign_key,block"`
@@ -254,6 +255,26 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 		}
 	}
 
+	// A table-level primary_key lists the key's columns in key order, for keys whose
+	// order differs from the column order.
+	if ht.PrimaryKey != nil {
+		if len(table.PrimaryKey) > 0 {
+			return nil, fmt.Errorf("primary key is declared both with the table's primary_key and on columns; use one or the other")
+		}
+		if len(ht.PrimaryKey) == 0 {
+			return nil, fmt.Errorf("primary_key must list at least one column")
+		}
+		for _, name := range ht.PrimaryKey {
+			col := findColumn(table, name)
+			if col == nil {
+				return nil, fmt.Errorf("primary_key column %q is not a column of the table", name)
+			}
+			col.PrimaryKey = true
+			col.NotNull = true
+		}
+		table.PrimaryKey = ht.PrimaryKey
+	}
+
 	// Parse indexes
 	for _, hi := range ht.Indexes {
 		idx := decodeIndex(hi)
@@ -343,4 +364,13 @@ func decodeCheck(hck hclCheck) *schema.Check {
 		Name: hck.Name,
 		Expr: hck.Expr,
 	}
+}
+
+func findColumn(t *schema.Table, name string) *schema.Column {
+	for _, c := range t.Columns {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
 }

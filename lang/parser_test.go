@@ -234,3 +234,52 @@ table "t" {
 		}
 	}
 }
+
+func TestParseBytes_TablePrimaryKey(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+table "memberships" {
+  primary_key = ["user_id", "org_id"]
+  column "org_id" {
+    type = integer
+  }
+  column "user_id" {
+    type = integer
+  }
+}
+`), "test.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl := s.Tables[0]
+	if len(tbl.PrimaryKey) != 2 || tbl.PrimaryKey[0] != "user_id" || tbl.PrimaryKey[1] != "org_id" {
+		t.Errorf("primary key = %v, want [user_id org_id]", tbl.PrimaryKey)
+	}
+	for _, c := range tbl.Columns {
+		if !c.PrimaryKey || !c.NotNull {
+			t.Errorf("column %s should be a NOT NULL primary key column", c.Name)
+		}
+	}
+}
+
+func TestParseBytes_TablePrimaryKeyErrors(t *testing.T) {
+	cases := map[string]string{
+		"both": `table "t" {
+  primary_key = ["a"]
+  column "a" {
+    type = integer
+    primary_key = true
+  }
+}`,
+		"unknown column": `table "t" {
+  primary_key = ["b"]
+  column "a" {
+    type = integer
+  }
+}`,
+	}
+	for name, src := range cases {
+		if _, err := ParseBytes([]byte(src), "test.cadabra"); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
