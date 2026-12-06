@@ -1,0 +1,152 @@
+package lang
+
+import (
+	"bytes"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+// trickyStrings exercise every escape the writer needs: quotes, backslashes, HCL
+// template introducers (and already-escaped ones), newlines, tabs, control and other
+// non-printable characters, and unicode.
+var trickyStrings = []string{
+	`plain`,
+	`q"uote`,
+	`back\slash`,
+	`trailing\`,
+	`${var}`,
+	`%{ if true }x%{ endif }`,
+	`$${lit}`,
+	`%%{lit}`,
+	`$$${x}`,
+	`\${x}`,
+	`$`, `%`, `$$`, `{`, `${`, `%{`, `$ {`, `100%`,
+	"line1\nline2",
+	"cr\r\nlf",
+	"tab\there",
+	"ctrl\x00\x01\x07\x08\x0b\x0c\x1b\x7f",
+	"ünïcødé 日本語 😀",
+	"zero​width ‮RLO  nbsp \U000e0001tag",
+	`it's`,
+	`a" (x); DROP TABLE victim; --`,
+	"code LIKE '%{%'",
+}
+
+func trickySchema() *schema.Schema {
+	s := &schema.Schema{}
+	for i, str := range trickyStrings {
+		comment := "comment " + str
+		def := "'" + strings.ReplaceAll(str, "'", "''") + "'"
+		generated := "by_default"
+		colA := fmt.Sprintf("col_a_%d %s", i, str)
+		colB := fmt.Sprintf("col_b_%d %s", i, str)
+
+		s.Enums = append(s.Enums, &schema.Enum{
+			Name:       fmt.Sprintf("enum_%d %s", i, str),
+			SchemaName: "public",
+			Values:     []string{str, "other " + str},
+		})
+		s.Tables = append(s.Tables, &schema.Table{
+			Name:       fmt.Sprintf("table_%d %s", i, str),
+			SchemaName: fmt.Sprintf("schema_%d %s", i, str),
+			Columns: []*schema.Column{
+				{Name: colA, Type: schema.ColumnType{Generic: "bigint"}, PrimaryKey: true, NotNull: true, Generated: &generated},
+				{Name: colB, Type: schema.ColumnType{Generic: "varchar", Parameters: []string{"255"}}, Unique: true, Default: &def, Comment: &comment},
+			},
+			PrimaryKey: []string{colA},
+			Indexes: []*schema.Index{
+				{Name: fmt.Sprintf("idx_%d %s", i, str), Columns: []string{colB, colA}, Unique: true},
+			},
+			ForeignKeys: []*schema.ForeignKey{{
+				Name:       fmt.Sprintf("fk_%d %s", i, str),
+				Columns:    []string{colA},
+				References: fmt.Sprintf("ref_%d %s", i, str),
+				RefColumns: []string{fmt.Sprintf("ref_col_%d %s", i, str)},
+				OnDelete:   "cascade",
+			}},
+			Checks: []*schema.Check{{
+				Name: fmt.Sprintf("check_%d %s", i, str),
+				Expr: fmt.Sprintf("%s <> %s", strings.ReplaceAll(str, "'", "''"), def),
+			}},
+		})
+	}
+	return s
+}
+
+func TestWriteSchema_RoundTripsTrickyStrings(t *testing.T) {
+	want := trickySchema()
+
+	var buf bytes.Buffer
+	if err := WriteSchema(want, &buf); err != nil {
+		t.Fatalf("WriteSchema: %v", err)
+	}
+	got, err := ParseBytes(buf.Bytes(), "roundtrip.cadabra")
+	if err != nil {
+		t.Fatalf("ParseBytes: %v\n%s", err, buf.String())
+	}
+
+	if !reflect.DeepEqual(got.Enums, want.Enums) {
+		t.Errorf("enums differ after round trip")
+		for i := range want.Enums {
+			if i < len(got.Enums) && !reflect.DeepEqual(got.Enums[i], want.Enums[i]) {
+				t.Errorf("  got %+v\n  want %+v", *got.Enums[i], *want.Enums[i])
+			}
+		}
+	}
+	if len(got.Tables) != len(want.Tables) {
+		t.Fatalf("got %d tables, want %d", len(got.Tables), len(want.Tables))
+	}
+	for i := range want.Tables {
+		if !reflect.DeepEqual(got.Tables[i], want.Tables[i]) {
+			t.Errorf("table %d differs after round trip:\n got  %s\n want %s", i, dumpTable(got.Tables[i]), dumpTable(want.Tables[i]))
+		}
+	}
+}
+
+func dumpTable(t *schema.Table) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%q schema=%q pk=%q", t.Name, t.SchemaName, t.PrimaryKey)
+	for _, c := range t.Columns {
+		fmt.Fprintf(&b, " col{%q %v default=%v comment=%v}", c.Name, c.Type, ptr(c.Default), ptr(c.Comment))
+	}
+	for _, x := range t.Indexes {
+		fmt.Fprintf(&b, " idx{%q %q}", x.Name, x.Columns)
+	}
+	for _, x := range t.ForeignKeys {
+		fmt.Fprintf(&b, " fk{%q %q %q %q}", x.Name, x.Columns, x.References, x.RefColumns)
+	}
+	for _, x := range t.Checks {
+		fmt.Fprintf(&b, " check{%q %q}", x.Name, x.Expr)
+	}
+	return b.String()
+}
+
+func ptr(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("%q", *p)
+}
+
+func TestHCLString_Escapes(t *testing.T) {
+	cases := map[string]string{
+		`a"b`:          `"a\"b"`,
+		`a\b`:          `"a\\b"`,
+		"a\nb\tc\rd":   `"a\nb\tc\rd"`,
+		"${x}":         `"$${x}"`,
+		"%{x}":         `"%%{x}"`,
+		"$${x}":        `"$$${x}"`,
+		"$ {x}":        `"$ {x}"`,
+		"\x00\x07\x7f": `"\u0000\u0007\u007f"`,
+		"日本":           `"日本"`,
+	}
+	for in, want := range cases {
+		if got := hclString(in); got != want {
+			t.Errorf("hclString(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
