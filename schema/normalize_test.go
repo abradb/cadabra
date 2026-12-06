@@ -174,3 +174,18 @@ func TestExprEqual_KeepsMeaningfulDifferences(t *testing.T) {
 		t.Errorf("dollar-quoted literal changed: %q", got)
 	}
 }
+
+func TestNormalizeDefault_QualifiedCast(t *testing.T) {
+	for in, want := range map[string]string{
+		"'low'::app.level":           "'low'",
+		`'low'::"my app"."my level"`: "'low'",
+		"'x'::pg_catalog.text":       "'x'",
+	} {
+		if got := NormalizeDefault(in); got != want {
+			t.Errorf("NormalizeDefault(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := NormalizeCheckExpr("(status)::pg_catalog.text <> 'x'::text"); got != "status <> 'x'" {
+		t.Errorf("got %q", got)
+	}
+}

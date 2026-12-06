@@ -37,7 +37,7 @@ func WriteSchema(s *schema.Schema, w io.Writer) error {
 	}
 	for _, t := range s.Tables {
 		var b bytes.Buffer
-		if err := writeTable(t, &b); err != nil {
+		if err := writeTable(s, t, &b); err != nil {
 			return err
 		}
 		blocks = append(blocks, b.String())
@@ -107,7 +107,7 @@ func writeEnum(e *schema.Enum, w io.Writer) {
 	fmt.Fprintln(w, "}")
 }
 
-func writeTable(t *schema.Table, w io.Writer) error {
+func writeTable(s *schema.Schema, t *schema.Table, w io.Writer) error {
 	fmt.Fprintf(w, "table %s {\n", hclString(t.Name))
 
 	if t.SchemaName != "" && t.SchemaName != "public" {
@@ -125,7 +125,7 @@ func writeTable(t *schema.Table, w io.Writer) error {
 
 	// Columns
 	for _, col := range t.Columns {
-		writeColumn(col, pkOnColumns && col.PrimaryKey, w)
+		writeColumn(s, t, col, pkOnColumns && col.PrimaryKey, w)
 	}
 
 	// Indexes
@@ -163,11 +163,15 @@ func primaryKeyInColumnOrder(t *schema.Table) bool {
 	return strings.Join(inOrder, "\x00") == strings.Join(t.PrimaryKey, "\x00")
 }
 
-func writeColumn(col *schema.Column, primaryKey bool, w io.Writer) {
+func writeColumn(s *schema.Schema, t *schema.Table, col *schema.Column, primaryKey bool, w io.Writer) {
 	fmt.Fprintf(w, "  column %s {\n", hclString(col.Name))
 
-	// Type
+	// Type. An enum reference names the enum's schema when enum.<name> would find
+	// another enum, or none, from the table's schema.
 	typeStr := col.Type.String()
+	if _, ok := col.Type.EnumName(); ok {
+		typeStr = s.EnumRef(col.Type, t.SchemaName)
+	}
 	if col.Type.Native != nil {
 		fmt.Fprintf(w, "    type = native(%s)\n", hclString(typeStr))
 	} else if !bareIdentRe.MatchString(typeStr) {

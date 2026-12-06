@@ -220,7 +220,8 @@ func TestParseSQL_PgDump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Enums) != 1 || strings.Join(s.Enums[0].Values, "|") != "pending|paid|shipped|it's; odd" {
+	if len(s.Enums) != 2 || strings.Join(s.Enums[1].Values, "|") != "pending|paid|shipped|it's; odd" ||
+		s.Enums[0].SchemaName != "billing" || s.Enums[0].Name != "invoice_state" {
 		t.Errorf("enums = %+v", s.Enums)
 	}
 	tables := map[string]*schema.Table{}
@@ -243,6 +244,12 @@ func TestParseSQL_PgDump(t *testing.T) {
 	status := findColumn(orders, "status")
 	if status.Type.Generic != "enum.order_status" || *status.Default != "'pending'" {
 		t.Errorf("orders.status = %s default %v", status.Type.String(), *status.Default)
+	}
+	// An enum of another schema keeps its schema, from the table's schema or another.
+	for _, col := range []*schema.Column{findColumn(invoices, "state"), findColumn(orders, "billing_state")} {
+		if col.Type.Generic != "enum.invoice_state" || col.Type.EnumSchema != "billing" {
+			t.Errorf("%s = %+v, want billing's invoice_state", col.Name, col.Type)
+		}
 	}
 	if c := findColumn(customers, "email").Comment; c == nil || *c != "Login email; unique" {
 		t.Errorf("comment = %v", c)

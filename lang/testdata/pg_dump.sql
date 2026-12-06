@@ -27,6 +27,16 @@ CREATE SCHEMA billing;
 
 
 --
+-- Name: invoice_state; Type: TYPE; Schema: billing; Owner: -
+--
+
+CREATE TYPE billing.invoice_state AS ENUM (
+    'open',
+    'paid'
+);
+
+
+--
 -- Name: order_status; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -64,7 +74,8 @@ SET default_table_access_method = heap;
 CREATE TABLE billing.invoices (
     id bigint NOT NULL,
     order_id bigint NOT NULL,
-    amount numeric NOT NULL
+    amount numeric NOT NULL,
+    state billing.invoice_state DEFAULT 'open'::billing.invoice_state NOT NULL
 );
 
 
@@ -162,6 +173,7 @@ CREATE TABLE public.orders (
     status public.order_status DEFAULT 'pending'::public.order_status NOT NULL,
     total numeric(10,2),
     note text,
+    billing_state billing.invoice_state,
     CONSTRAINT total_non_negative CHECK ((total >= (0)::numeric))
 );
 

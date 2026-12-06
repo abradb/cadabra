@@ -73,6 +73,120 @@ type ColumnType struct {
 	Generic    string   // e.g. "integer", "varchar", "serial", "text"
 	Parameters []string // e.g. ["255"] for varchar(255), ["10","2"] for numeric(10,2)
 	Native     *string  // if set, use this raw type string verbatim (from native("..."))
+
+	// EnumSchema is the schema of the enum an enum.<name> type refers to, set by
+	// ResolveEnumTypes and by introspection. Generic then holds enum.<name> without
+	// the schema. "" means public.
+	EnumSchema string `json:",omitempty"`
+}
+
+// EnumName returns the name of the enum an enum.<name> type refers to, and whether the
+// type is an enum reference.
+func (ct ColumnType) EnumName() (string, bool) {
+	if ct.Native != nil {
+		return "", false
+	}
+	return strings.CutPrefix(ct.Generic, "enum.")
+}
+
+// enumSchema returns the schema of an enum reference, "public" when it is not set.
+func (ct ColumnType) enumSchema() string {
+	if ct.EnumSchema == "" {
+		return "public"
+	}
+	return ct.EnumSchema
+}
+
+// ResolveEnum finds the enum that a column type enum.<ref> refers to, for a column of a
+// table in tableSchema. enum.<schema>.<name> names the enum's schema. enum.<name> is the
+// enum of that name in the table's schema, else in public, else the only enum of that
+// name in any schema.
+func (s *Schema) ResolveEnum(ref, tableSchema string) (*Enum, error) {
+	find := func(schemaName, name string) *Enum {
+		for _, e := range s.Enums {
+			if e.Name == name && orPublic(e.SchemaName) == orPublic(schemaName) {
+				return e
+			}
+		}
+		return nil
+	}
+	if schemaName, name, ok := strings.Cut(ref, "."); ok {
+		if e := find(schemaName, name); e != nil {
+			return e, nil
+		}
+	}
+	if e := find(tableSchema, ref); e != nil {
+		return e, nil
+	}
+	if e := find("public", ref); e != nil {
+		return e, nil
+	}
+	var found []*Enum
+	var schemas []string
+	for _, e := range s.Enums {
+		if e.Name == ref {
+			found = append(found, e)
+			schemas = append(schemas, orPublic(e.SchemaName))
+		}
+	}
+	switch len(found) {
+	case 0:
+		if schemaName, name, ok := strings.Cut(ref, "."); ok {
+			return nil, fmt.Errorf("type = \"enum.%s\" refers to enum %q of schema %q, which is not declared. "+
+				"Add an enum %q block with schema = %q", ref, name, schemaName, name, schemaName)
+		}
+		return nil, fmt.Errorf("type = \"enum.%s\" refers to an enum that is not declared. Add an enum %q block", ref, ref)
+	case 1:
+		return found[0], nil
+	}
+	return nil, fmt.Errorf("type = \"enum.%s\" could be the enum %q of schema %s. Name the schema, e.g. type = \"enum.%s.%s\"",
+		ref, ref, strings.Join(quoteEach(schemas), " or "), schemas[0], ref)
+}
+
+// ResolveEnumTypes sets the schema of every enum.<name> column type whose enum can be
+// found (see ResolveEnum), and removes the schema from Generic. Validate reports the
+// ones that can't be.
+func ResolveEnumTypes(s *Schema) {
+	for _, t := range s.Tables {
+		for _, c := range t.Columns {
+			ref, ok := c.Type.EnumName()
+			if !ok || c.Type.EnumSchema != "" {
+				continue
+			}
+			if e, err := s.ResolveEnum(ref, t.SchemaName); err == nil {
+				c.Type.Generic = "enum." + e.Name
+				if e.SchemaName != "public" {
+					c.Type.EnumSchema = e.SchemaName
+				}
+			}
+		}
+	}
+}
+
+// EnumRef returns how a column of a table in tableSchema writes type ct, which refers to
+// an enum of s: enum.<name> when that finds the enum, and enum.<schema>.<name> when it
+// doesn't.
+func (s *Schema) EnumRef(ct ColumnType, tableSchema string) string {
+	name, _ := ct.EnumName()
+	if e, err := s.ResolveEnum(name, tableSchema); err == nil && e.Name == name && orPublic(e.SchemaName) == ct.enumSchema() {
+		return "enum." + name
+	}
+	return "enum." + ct.enumSchema() + "." + name
+}
+
+func orPublic(schemaName string) string {
+	if schemaName == "" {
+		return "public"
+	}
+	return schemaName
+}
+
+func quoteEach(values []string) []string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = fmt.Sprintf("%q", v)
+	}
+	return out
 }
 
 // Equal compares two ColumnTypes with normalization.
@@ -81,6 +195,12 @@ func (ct ColumnType) Equal(other ColumnType) bool {
 	// native("GEOMETRY(Point, 4326)") matches the database's geometry(Point,4326). A
 	// native type that spells out a generic one, e.g. native("jsonb"), matches it too.
 	if ct.Native != nil || other.Native != nil {
+		if ct.Native == nil {
+			return other.nativeIsEnum(ct)
+		}
+		if other.Native == nil {
+			return ct.nativeIsEnum(other)
+		}
 		return normalizeNative(ct.String()) == normalizeNative(other.String())
 	}
 
@@ -88,6 +208,9 @@ func (ct ColumnType) Equal(other ColumnType) bool {
 	a := normalizeTypeName(ct.Generic)
 	b := normalizeTypeName(other.Generic)
 	if a != b {
+		return false
+	}
+	if _, ok := ct.EnumName(); ok && ct.enumSchema() != other.enumSchema() {
 		return false
 	}
 
@@ -102,6 +225,18 @@ func (ct ColumnType) Equal(other ColumnType) bool {
 		}
 	}
 	return true
+}
+
+// nativeIsEnum reports whether native type ct names the enum that enum refers to, as
+// earlier versions of cadabra inspect wrote an enum of another schema: native("app.level").
+func (ct ColumnType) nativeIsEnum(enum ColumnType) bool {
+	name, ok := enum.EnumName()
+	if !ok {
+		return normalizeNative(*ct.Native) == normalizeNative(enum.String())
+	}
+	native := normalizeNative(strings.ReplaceAll(*ct.Native, `"`, ""))
+	qualified := strings.ToLower(enum.enumSchema() + "." + name)
+	return native == qualified || (enum.enumSchema() == "public" && native == strings.ToLower(name))
 }
 
 // defaultParameters fills in parameters the databases add when they are left out:
@@ -198,6 +333,9 @@ func ParseInlineEnumType(t string) ([]string, bool) {
 func (ct ColumnType) String() string {
 	if ct.Native != nil {
 		return *ct.Native
+	}
+	if name, ok := ct.EnumName(); ok && ct.enumSchema() != "public" {
+		return "enum." + ct.EnumSchema + "." + name
 	}
 	if len(ct.Parameters) > 0 {
 		return ct.Generic + "(" + strings.Join(ct.Parameters, ",") + ")"

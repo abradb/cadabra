@@ -340,6 +340,8 @@ column "status" {
 }
 ```
 
+An enum block can set `schema`, like a table. `enum.status` refers to the enum named `status` in the column's table's schema, else in `public`, else the only enum of that name in any schema. To name another one, put its schema in the reference: `type = "enum.app.status"`. On PostgreSQL the generated SQL qualifies the type with its schema when that isn't `public`, so it doesn't depend on the `search_path`, and `cadabra inspect` writes the schema in the reference when `enum.<name>` alone would find another enum. Converting a column from one enum to another goes through text, so every value must exist in the new enum.
+
 On PostgreSQL an `enum` block is a type (`CREATE TYPE ... AS ENUM`), which can only gain values: removing or reordering values is refused with an explanation. MySQL has no enum types, so each column that references an enum gets an inline `ENUM('active','inactive')` column type instead. Changing the enum's values changes the type of every column that uses it; adding values keeps the data, while removing a value is flagged in the plan and fails if rows still use it. `cadabra inspect` on MySQL writes `ENUM` columns back as `enum` blocks (columns with the same values share one) referenced as `enum.x`.
 
 ## Commands

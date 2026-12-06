@@ -397,6 +397,11 @@ func TestGenerateSQL_AlterColumnToEnumCasts(t *testing.T) {
 		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "text"}},
 		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "enum.status"}}),
 		`ALTER TABLE "users" ALTER COLUMN "status" TYPE "status" USING "status"::"status";`)
+	// There is no cast from one enum to another, so that goes through text.
+	requireStmts(t, alterColumnSQL(t,
+		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "enum.status", EnumSchema: "app"}},
+		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "enum.status"}}),
+		`ALTER TABLE "users" ALTER COLUMN "status" TYPE "status" USING "status"::text::"status";`)
 }
 
 func TestGenerateSQL_ForeignKeyRefSchema(t *testing.T) {
@@ -518,5 +523,21 @@ func TestGenerateSQL_CreateSchema(t *testing.T) {
 	}
 	if want := `CREATE SCHEMA IF NOT EXISTS "odd""name";`; len(stmts) != 1 || stmts[0] != want {
 		t.Errorf("got %q, want %q", stmts, want)
+	}
+}
+
+func TestMapType_EnumIsQualifiedWithItsSchema(t *testing.T) {
+	for _, tc := range []struct {
+		ct   schema.ColumnType
+		want string
+	}{
+		{schema.ColumnType{Generic: "enum.status"}, `"status"`},
+		{schema.ColumnType{Generic: "enum.status", EnumSchema: "public"}, `"status"`},
+		{schema.ColumnType{Generic: "enum.level", EnumSchema: `my"app`}, `"my""app"."level"`},
+		{schema.ColumnType{Generic: "enum.level", EnumSchema: "analytics"}, `"analytics"."level"`},
+	} {
+		if got, err := MapType(tc.ct); err != nil || got != tc.want {
+			t.Errorf("MapType(%+v) = %s, %v; want %s", tc.ct, got, err, tc.want)
+		}
 	}
 }

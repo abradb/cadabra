@@ -62,9 +62,12 @@ func MapType(ct schema.ColumnType) (string, error) {
 		return *ct.Native, nil
 	}
 
-	// Handle enum references: enum.type_name -> just the type name
-	if strings.HasPrefix(ct.Generic, "enum.") {
-		enumName := strings.TrimPrefix(ct.Generic, "enum.")
+	// An enum reference is the enum's type, qualified with its schema unless that is
+	// public, so it doesn't depend on the search_path.
+	if enumName, ok := ct.EnumName(); ok {
+		if ct.EnumSchema != "" && ct.EnumSchema != "public" {
+			return quoteIdent(ct.EnumSchema) + "." + quoteIdent(enumName), nil
+		}
 		return quoteIdent(enumName), nil
 	}
 

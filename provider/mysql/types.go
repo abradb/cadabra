@@ -201,15 +201,15 @@ func inlineEnums(s *schema.Schema) {
 	}
 	values := map[string][]string{}
 	for _, e := range s.Enums {
-		values[e.Name] = e.Values
+		values[schemaOrPublic(e.SchemaName)+"."+e.Name] = e.Values
 	}
 	for _, t := range s.Tables {
 		for _, c := range t.Columns {
-			name, ok := strings.CutPrefix(c.Type.Generic, "enum.")
-			if !ok || c.Type.Native != nil {
+			name, ok := c.Type.EnumName()
+			if !ok {
 				continue
 			}
-			if v, ok := values[name]; ok {
+			if v, ok := values[schemaOrPublic(c.Type.EnumSchema)+"."+name]; ok {
 				native := schema.InlineEnumType(v)
 				c.Type = schema.ColumnType{Native: &native}
 			}
@@ -256,4 +256,11 @@ func LiftEnums(s *schema.Schema) {
 			c.Type = schema.ColumnType{Generic: "enum." + e.Name}
 		}
 	}
+}
+
+func schemaOrPublic(name string) string {
+	if name == "" {
+		return "public"
+	}
+	return name
 }

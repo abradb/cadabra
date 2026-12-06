@@ -263,3 +263,40 @@ func TestWriteSchema_NativeTypes(t *testing.T) {
 		t.Errorf("columns differ after round trip:\n%s", buf.String())
 	}
 }
+
+// Enum references are written so that they find the same enum when parsed back: with
+// the enum's schema when enum.<name> alone would find another enum, or none.
+func TestWriteSchema_EnumReferencesKeepTheirSchema(t *testing.T) {
+	s := &schema.Schema{
+		Enums: []*schema.Enum{
+			{Name: "status", SchemaName: "public", Values: []string{"a"}},
+			{Name: "status", SchemaName: "app", Values: []string{"b"}},
+			{Name: "level", SchemaName: "app", Values: []string{"c"}},
+		},
+		Tables: []*schema.Table{{Name: "t", SchemaName: "app", Columns: []*schema.Column{
+			{Name: "own", Type: schema.ColumnType{Generic: "enum.status", EnumSchema: "app"}},
+			{Name: "public", Type: schema.ColumnType{Generic: "enum.status"}},
+			{Name: "level", Type: schema.ColumnType{Generic: "enum.level", EnumSchema: "app"}},
+		}}},
+	}
+	var buf bytes.Buffer
+	if err := WriteSchema(s, &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{`"enum.status"`, `"enum.public.status"`, `"enum.level"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
+	}
+	got, err := ParseBytes(buf.Bytes(), "enums.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(got); err != nil {
+		t.Fatal(err)
+	}
+	if ops := schema.Diff(got, s); len(ops) != 0 {
+		t.Errorf("parsed output differs in %d operations:\n%s", len(ops), out)
+	}
+}

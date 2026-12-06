@@ -210,7 +210,13 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 			// No implicit or assignment cast exists (e.g. text to integer, or to an
 			// enum), so convert explicitly. The conversion is strict: a value that
 			// doesn't convert fails the apply, which rolls back.
-			alter(fmt.Sprintf("TYPE %s USING %s::%s", newType, colName, newType))
+			// To an enum from anything but a string (e.g. another enum), convert
+			// through text, as there is no direct cast.
+			from := colName
+			if _, toEnum := newCol.Type.EnumName(); toEnum && (oldCol.Type.Native != nil || !stringTypes[strings.ToLower(oldCol.Type.Generic)]) {
+				from += "::text"
+			}
+			alter(fmt.Sprintf("TYPE %s USING %s::%s", newType, from, newType))
 		case castRefused:
 			return nil, fmt.Errorf("cadabra won't change column %q of table %q from %s to %s: PostgreSQL has no "+
 				"automatic conversion, and an explicit one can round or reinterpret values (e.g. to numeric with a "+

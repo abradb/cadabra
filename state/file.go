@@ -46,11 +46,14 @@ func (f *FileState) ReadState() (*schema.Schema, error) {
 			"a newer version may need a newer cadabra)", sf.Version, stateVersion)
 	}
 
-	return &schema.Schema{
+	s := &schema.Schema{
 		Database: schema.DatabaseConfig{Type: sf.Provider},
 		Tables:   sf.Tables,
 		Enums:    sf.Enums,
-	}, nil
+	}
+	// Files written before enum references recorded their enum's schema.
+	schema.ResolveEnumTypes(s)
+	return s, nil
 }
 
 func (f *FileState) WriteState(s *schema.Schema) error {

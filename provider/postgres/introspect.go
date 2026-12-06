@@ -134,7 +134,7 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 	rows, err := p.conn.Query(ctx,
 		`SELECT a.attname,
 		        format_type(a.atttypid, a.atttypmod),
-		        t.typtype = 'e' AND pg_type_is_visible(t.oid),
+		        t.typtype = 'e',
 		        tn.nspname, t.typname,
 		        a.attnotnull,
 		        pg_get_expr(d.adbin, d.adrelid),
@@ -157,7 +157,7 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 	for rows.Next() {
 		var (
 			colName, formatted     string
-			visibleEnum            bool
+			isEnum                 bool
 			typeSchema, typeName   string
 			notNull                bool
 			colDefault             *string
@@ -165,7 +165,7 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 			comment                *string
 		)
 
-		if err := rows.Scan(&colName, &formatted, &visibleEnum, &typeSchema, &typeName,
+		if err := rows.Scan(&colName, &formatted, &isEnum, &typeSchema, &typeName,
 			&notNull, &colDefault, &identity, &generatedCol, &comment); err != nil {
 			return err
 		}
@@ -207,10 +207,12 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 				smallserial := "smallserial"
 				col.Type = schema.ColumnType{Native: &smallserial}
 			}
-		case visibleEnum && enumNames[typeSchema+"."+typeName]:
-			// enum.<name> is written unqualified, so it is used only for enums that
-			// resolve without a schema and are part of the inspected schemas.
+		case isEnum && enumNames[typeSchema+"."+typeName]:
+			// An enum of the inspected schemas. One in another schema stays native.
 			col.Type = schema.ColumnType{Generic: "enum." + typeName}
+			if typeSchema != "public" {
+				col.Type.EnumSchema = typeSchema
+			}
 			col.Default = normalizedDefault(colDefault)
 		default:
 			col.Type = ReverseMapType(formatted)

@@ -234,6 +234,9 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 		result.Tables = append(result.Tables, table)
 	}
 
+	// enum.<name> column types refer to the enum blocks; record which one's schema.
+	schema.ResolveEnumTypes(result)
+
 	return result, nil
 }
 

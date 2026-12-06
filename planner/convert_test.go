@@ -44,7 +44,7 @@ func TestConvertedPgDumpValidatesAndPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Summary.TablesToCreate != 4 || result.Summary.EnumsToCreate != 1 {
+	if result.Summary.TablesToCreate != 4 || result.Summary.EnumsToCreate != 2 || result.Summary.SchemasToCreate != 1 {
 		t.Errorf("summary = %+v", result.Summary)
 	}
 	sql := strings.Join(result.SQL, "\n")
@@ -53,7 +53,10 @@ func TestConvertedPgDumpValidatesAndPlans(t *testing.T) {
 		`"email" VARCHAR(255) NOT NULL`,
 		`"id" BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL`,
 		`"status" "order_status" NOT NULL DEFAULT 'pending'`,
+		`CREATE SCHEMA IF NOT EXISTS "billing";`,
 		`CREATE TABLE "billing"."invoices"`,
+		`"state" "billing"."invoice_state" NOT NULL DEFAULT 'open'`,
+		`"billing_state" "billing"."invoice_state"`,
 		`REFERENCES "orders" ("id")`,
 	} {
 		if !strings.Contains(sql, want) {

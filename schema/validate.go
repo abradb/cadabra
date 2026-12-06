@@ -36,7 +36,6 @@ var (
 )
 
 func (v *validator) run() {
-	enums := map[string]bool{}
 	seenEnums := map[string]bool{}
 	for _, e := range v.s.Enums {
 		where := fmt.Sprintf("enum %q", e.Name)
@@ -45,7 +44,6 @@ func (v *validator) run() {
 			v.add(e.Source, "%s is declared more than once", where)
 		}
 		seenEnums[key] = true
-		enums[e.Name] = true
 		if len(e.Values) == 0 {
 			v.add(e.Source, "%s has no values", where)
 		}
@@ -79,7 +77,7 @@ func (v *validator) run() {
 				v.add(t.Source, "%s: column %q is declared more than once", where, c.Name)
 			}
 			cols[c.Name] = c
-			v.column(t, c, enums)
+			v.column(t, c)
 		}
 
 		for _, name := range t.PrimaryKey {
@@ -264,7 +262,7 @@ func (v *validator) missingReference(t *Table, where string, fk *ForeignKey, ref
 		"or set ref_schema if the table is in another schema", where, qualified(refSchema, fk.References))
 }
 
-func (v *validator) column(t *Table, c *Column, enums map[string]bool) {
+func (v *validator) column(t *Table, c *Column) {
 	where := fmt.Sprintf("table %q: column %q", tableLabel(t), c.Name)
 
 	if c.Generated != nil {
@@ -283,11 +281,13 @@ func (v *validator) column(t *Table, c *Column, enums map[string]bool) {
 		}
 	}
 
-	if name, ok := strings.CutPrefix(c.Type.Generic, "enum."); ok && c.Type.Native == nil {
-		switch {
-		case !enums[name]:
-			v.add(t.Source, "%s: type = \"enum.%s\" refers to an enum that is not declared. Add an enum %q block",
-				where, name, name)
+	if name, ok := c.Type.EnumName(); ok {
+		ref := name
+		if c.Type.EnumSchema != "" {
+			ref = c.Type.EnumSchema + "." + name
+		}
+		if _, err := v.s.ResolveEnum(ref, t.SchemaName); err != nil {
+			v.add(t.Source, "%s: %v", where, err)
 		}
 	}
 }

@@ -12,7 +12,8 @@ import (
 
 var (
 	// castRe matches PostgreSQL casts such as ::text, ::character varying, ::numeric(10,2).
-	castRe = regexp.MustCompile(`::(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s+varying|\s+precision|\s+with(?:out)?\s+time\s+zone)?(?:\([0-9, ]*\))?(?:\[\])?`)
+	// The type may be qualified with its schema, e.g. ::app.level.
+	castRe = regexp.MustCompile(`::(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)\.)?(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s+varying|\s+precision|\s+with(?:out)?\s+time\s+zone)?(?:\([0-9, ]*\))?(?:\[\])?`)
 
 	// simpleOperandRe matches a single identifier or literal, e.g. email, 0 or 'x'.
 	simpleOperandRe = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|-?[0-9]+(?:\.[0-9]+)?|'(?:[^']|'')*')$`)
@@ -178,7 +179,7 @@ func stripAddedCasts(s string) string {
 		if i := strings.Index(castType, "("); i >= 0 {
 			castType = strings.TrimSpace(castType[:i])
 		}
-		castType = strings.Join(strings.Fields(castType), " ")
+		castType = strings.TrimPrefix(strings.Join(strings.Fields(castType), " "), "pg_catalog.")
 		strip := strings.HasSuffix(before, "'") || strings.HasSuffix(before, "]") || strings.HasSuffix(before, "])") ||
 			numberBeforeRe.MatchString(before) || nullBeforeRe.MatchString(before) ||
 			(textTypes[castType] && nameBeforeRe.MatchString(before))

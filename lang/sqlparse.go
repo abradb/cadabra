@@ -21,7 +21,7 @@ func ParseSQL(sql string) (*schema.Schema, error) {
 		s:      &schema.Schema{},
 		mysql:  looksLikeMySQL(sql),
 		tables: map[string]*schema.Table{},
-		enums:  map[string]string{},
+		enums:  map[string]*schema.Enum{},
 	}
 	stmts := lexStatements(strings.ReplaceAll(sql, "\r\n", "\n"), c.mysql)
 
@@ -54,7 +54,7 @@ type sqlConverter struct {
 	s      *schema.Schema
 	mysql  bool
 	tables map[string]*schema.Table // by schema + "." + name
-	enums  map[string]string        // enum name, by the names a column type may use
+	enums  map[string]*schema.Enum  // by the names a column type may use
 }
 
 func (c *sqlConverter) warn(format string, args ...any) {
@@ -129,8 +129,10 @@ func (c *sqlConverter) createType(p *sqlParser) error {
 		e.Values = append(e.Values, unquoteString(item[0].text, c.mysql))
 	}
 	c.s.Enums = append(c.s.Enums, e)
-	c.enums[name] = name
-	c.enums[e.SchemaName+"."+name] = name
+	if c.enums[name] == nil {
+		c.enums[name] = e
+	}
+	c.enums[e.SchemaName+"."+name] = e
 	return nil
 }
 
@@ -721,11 +723,18 @@ func (c *sqlConverter) columnType(raw string, t *schema.Table, column string) sc
 
 	// Enums, by their name with or without a schema.
 	enumName := strings.ReplaceAll(raw, `"`, "")
+	enumType := func(e *schema.Enum) schema.ColumnType {
+		ct := schema.ColumnType{Generic: "enum." + e.Name}
+		if e.SchemaName != "public" {
+			ct.EnumSchema = e.SchemaName
+		}
+		return ct
+	}
 	if e, ok := c.enums[enumName]; ok {
-		return schema.ColumnType{Generic: "enum." + e}
+		return enumType(e)
 	}
 	if e, ok := c.enums[strings.ToLower(enumName)]; ok && !c.mysql && !strings.Contains(raw, `"`) {
-		return schema.ColumnType{Generic: "enum." + e}
+		return enumType(e)
 	}
 
 	lower := strings.ToLower(raw)
