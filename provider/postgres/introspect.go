@@ -290,39 +290,50 @@ func (p *PostgresProvider) introspectChecks(ctx context.Context, table *schema.T
 }
 
 func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.Table, skip map[string]bool) error {
+	// Column names come from the catalog rather than from parsing pg_get_indexdef, so
+	// names that need quoting (embedded quotes, commas, parentheses) come back exactly.
+	// Expression columns have attnum 0 and come back as NULL.
 	rows, err := p.conn.Query(ctx,
-		`SELECT indexname, indexdef
-		 FROM pg_indexes
-		 WHERE schemaname = $1 AND tablename = $2`, table.SchemaName, table.Name)
+		`SELECT ic.relname, ix.indisunique, ix.indisprimary, pg_get_indexdef(ix.indexrelid),
+		        ARRAY(SELECT a.attname
+		              FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+		              LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
+		              WHERE k.ord <= ix.indnkeyatts
+		              ORDER BY k.ord)
+		 FROM pg_index ix
+		 JOIN pg_class ic ON ic.oid = ix.indexrelid
+		 JOIN pg_class tc ON tc.oid = ix.indrelid
+		 JOIN pg_namespace n ON n.oid = tc.relnamespace
+		 WHERE n.nspname = $1 AND tc.relname = $2`, table.SchemaName, table.Name)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var indexName, indexDef string
-		if err := rows.Scan(&indexName, &indexDef); err != nil {
+		var (
+			indexName, indexDef string
+			unique, primary     bool
+			columns             []*string
+		)
+		if err := rows.Scan(&indexName, &unique, &primary, &indexDef, &columns); err != nil {
 			return err
 		}
 
-		// Skip indexes that back a column-level UNIQUE constraint
-		if skip[indexName] {
+		// Skip primary key indexes and indexes that back a column-level UNIQUE constraint
+		if primary || skip[indexName] {
 			continue
 		}
 
-		// Skip primary key indexes
-		isPK := false
-		for _, pkCol := range table.PrimaryKey {
-			if strings.Contains(indexName, "pkey") || strings.Contains(indexName, pkCol+"_pkey") {
-				isPK = true
+		idx := &schema.Index{Name: indexName, Unique: unique}
+		for _, col := range columns {
+			if col == nil {
+				// Expression index: fall back to the column list in the definition.
+				idx = parseIndexDef(indexName, indexDef)
 				break
 			}
+			idx.Columns = append(idx.Columns, *col)
 		}
-		if isPK {
-			continue
-		}
-
-		idx := parseIndexDef(indexName, indexDef)
 		if idx != nil {
 			table.Indexes = append(table.Indexes, idx)
 		}
