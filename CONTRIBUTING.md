@@ -62,9 +62,10 @@ docker-compose.yml  Test databases for the integration tests
    - `types.go` for generic to provider type mappings
    - `introspect.go` to query `information_schema` or equivalent
    - `sqlgen.go` to generate DDL for each operation type
-2. Add tests in `provider/yourdb/sqlgen_test.go`
-3. Import the provider in `planner/planner.go` and `cmd/inspect.go`
-4. Add the database to `docker-compose.yml`, add `integration/yourdb_test.go` (mirror `postgres_test.go`), and add its supported versions to the `integration` matrix in `.github/workflows/test.yml`
+2. If the database stores several declarations the same way (as MySQL stores `uuid` as `CHAR(36)`), implement `provider.SchemaNormalizer` so they compare equal after introspection. Reject features the database doesn't support in `schema/validate.go`, rather than generating no SQL
+3. Add tests in `provider/yourdb/sqlgen_test.go`
+4. Import the provider in `planner/planner.go` and `cmd/inspect.go`
+5. Add the database to `docker-compose.yml`, add `integration/yourdb_test.go` (mirror `postgres_test.go`), and add its supported versions to the `integration` matrix in `.github/workflows/test.yml`
 
 ## Adding a New Schema Object
 
@@ -76,9 +77,10 @@ docker-compose.yml  Test databases for the integration tests
 6. Add SQL generation to both `provider/postgres/sqlgen.go` and `provider/mysql/sqlgen.go`
 7. Add introspection to both `provider/postgres/introspect.go` and `provider/mysql/introspect.go`. If the database reports the object in a different form than it was declared (casts, quoting, parentheses), normalize it (see `schema/normalize.go`)
 8. Add plan formatting to `planner/formatter.go`
-9. Add unit tests, and extend the integration tests so that applying a schema with the new object and planning again shows no changes, and `inspect` keeps the object
+9. Add checks for the new object to `schema/validate.go` (references to columns or tables that don't exist, invalid values, databases that don't support it)
+10. Add unit tests, and extend the integration tests so that applying a schema with the new object and planning again shows no changes, and `inspect` keeps the object
 
-Step 7 is easy to miss. Without introspection, cadabra can create the object but can't see it afterwards, so every later `plan` tries to create it again.
+Every operation must generate SQL: `GenerateSQL` fails on one that produces none, because it would stay in every later plan. Step 7 is easy to miss. Without introspection, cadabra can create the object but can't see it afterwards, so every later `plan` tries to create it again.
 
 ## Tests
 
