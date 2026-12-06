@@ -618,3 +618,43 @@ func TestDiff_RenamedReferencedUniqueIndexRebuildsForeignKey(t *testing.T) {
 		t.Errorf("expected the foreign key to be dropped and added back, got %d operations on it", rebuilt)
 	}
 }
+
+func TestDiff_CreatesMissingSchemas(t *testing.T) {
+	desired := &Schema{
+		Enums: []*Enum{{Name: "status", SchemaName: "billing", Values: []string{"a"}}},
+		Tables: []*Table{
+			{Name: "users", SchemaName: "public"},
+			{Name: "events", SchemaName: "app"},
+			{Name: "invoices", SchemaName: "billing"},
+			{Name: "logs", SchemaName: "audit"},
+			{Name: "sessions", SchemaName: "auth"},
+		},
+	}
+	// audit exists (introspection found it), and auth holds a current table.
+	current := &Schema{
+		Schemas: []string{"public", "audit"},
+		Tables:  []*Table{{Name: "sessions", SchemaName: "auth"}},
+	}
+
+	ops := Diff(desired, current)
+	var created []string
+	for i, op := range ops {
+		if op.Type != OpCreateSchema {
+			continue
+		}
+		created = append(created, op.SchemaName)
+		if i >= 2 {
+			t.Errorf("CreateSchema %q is operation %d; schemas must be created before anything else", op.SchemaName, i)
+		}
+	}
+	if got := strings.Join(created, ","); got != "app,billing" {
+		t.Errorf("created schemas %q, want app,billing", got)
+	}
+
+	// Nothing is created when every schema exists, and schemas are never dropped.
+	for _, op := range Diff(&Schema{}, &Schema{Schemas: []string{"app"}, Tables: []*Table{{Name: "t", SchemaName: "app"}}}) {
+		if op.Type == OpCreateSchema {
+			t.Errorf("unexpected %s", op.Describe())
+		}
+	}
+}

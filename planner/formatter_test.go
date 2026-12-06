@@ -37,3 +37,18 @@ func TestColumnChanges_ShowsEveryAttribute(t *testing.T) {
 		t.Errorf("identical columns should have no changes, got %v", changes)
 	}
 }
+
+func TestFormatPlan_CreateSchema(t *testing.T) {
+	for dbType, want := range map[string]string{"postgres": `+ schema "app" will be created`, "mysql": `+ database "app" will be created`} {
+		plan := &Plan{
+			Operations: []schema.Operation{{Type: schema.OpCreateSchema, SchemaName: "app"}},
+			Summary:    PlanSummary{SchemasToCreate: 1},
+			Desired:    &schema.Schema{Database: schema.DatabaseConfig{Type: dbType}},
+		}
+		var b strings.Builder
+		FormatPlan(plan, &b)
+		if !strings.Contains(b.String(), want) || !strings.Contains(b.String(), "Plan: 1 to create") {
+			t.Errorf("%s plan:\n%s\nwant %q", dbType, b.String(), want)
+		}
+	}
+}

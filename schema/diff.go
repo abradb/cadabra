@@ -9,9 +9,8 @@ import (
 // Diff compares the desired schema against the current schema and returns
 // an ordered list of operations needed to migrate from current to desired.
 func Diff(desired, current *Schema) []Operation {
-	var ops []Operation
-
-	// Diff enums first (tables may reference them)
+	// Schemas the declared tables and enums need, then enums (tables may reference them).
+	ops := createSchemas(desired, current)
 	ops = append(ops, diffEnums(desired.Enums, current.Enums)...)
 
 	desiredTables := tableMap(desired.Tables)
@@ -74,6 +73,42 @@ func Diff(desired, current *Schema) []Operation {
 		return ops[i].Priority() < ops[j].Priority()
 	})
 
+	return ops
+}
+
+// createSchemas returns an operation creating each schema (on MySQL, database) that a
+// declared table or enum is in and that doesn't exist: introspection didn't find it and
+// no current table or enum is in it. "public" always exists. Schemas are never dropped,
+// so a schema left empty by a plan stays.
+func createSchemas(desired, current *Schema) []Operation {
+	exists := map[string]bool{"": true, "public": true}
+	for _, name := range current.Schemas {
+		exists[name] = true
+	}
+	for _, t := range current.Tables {
+		exists[t.SchemaName] = true
+	}
+	for _, e := range current.Enums {
+		exists[e.SchemaName] = true
+	}
+	var names []string
+	need := func(name string) {
+		if !exists[name] {
+			exists[name] = true
+			names = append(names, name)
+		}
+	}
+	for _, e := range desired.Enums {
+		need(e.SchemaName)
+	}
+	for _, t := range desired.Tables {
+		need(t.SchemaName)
+	}
+	sort.Strings(names)
+	var ops []Operation
+	for _, name := range names {
+		ops = append(ops, Operation{Type: OpCreateSchema, SchemaName: name})
+	}
 	return ops
 }
 

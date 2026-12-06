@@ -25,6 +25,7 @@ const (
 	OpAlterEnum
 	OpAddPrimaryKey
 	OpDropPrimaryKey
+	OpCreateSchema
 )
 
 // String returns a human-readable name for the operation type.
@@ -62,6 +63,8 @@ func (ot OperationType) String() string {
 		return "AddPrimaryKey"
 	case OpDropPrimaryKey:
 		return "DropPrimaryKey"
+	case OpCreateSchema:
+		return "CreateSchema"
 	default:
 		return "Unknown"
 	}
@@ -88,6 +91,8 @@ type Operation struct {
 // Lower numbers execute first.
 func (o Operation) Priority() int {
 	switch o.Type {
+	case OpCreateSchema:
+		return -1 // first: everything created in the schema needs it
 	case OpDropForeignKey:
 		return 0
 	case OpDropIndex:
@@ -131,6 +136,8 @@ func (o Operation) Describe() string {
 		table = fmt.Sprintf("%q.%q", o.SchemaName, o.Table)
 	}
 	switch {
+	case o.Type == OpCreateSchema:
+		return fmt.Sprintf("%s %q", o.Type, o.SchemaName)
 	case o.Enum != nil:
 		return fmt.Sprintf("%s on enum %q", o.Type, o.Enum.Name)
 	case o.NewColumn != nil:

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/schema"
 )
 
 // A schema converted from pg_dump output plans no changes against the database the
@@ -51,14 +52,9 @@ func TestPostgres_ConvertPgDump(t *testing.T) {
 			describeOps(result.Operations), strings.Join(result.SQL, "\n"), out.String())
 	}
 
-	// cadabra doesn't create schemas, so make billing first.
+	// The fresh database has no billing schema: apply creates it.
 	fresh := newPostgresDB(t)
-	conn = pgConnect(t, fresh)
-	if _, err := conn.Exec(context.Background(), "CREATE SCHEMA billing"); err != nil {
-		t.Fatal(err)
-	}
-	conn.Close(context.Background())
 	freshDir := t.TempDir()
 	writeProject(t, freshDir, "postgres", fresh, out.String())
-	applyAndConverge(t, freshDir)
+	requireOps(t, applyAndConverge(t, freshDir), schema.OpCreateSchema)
 }

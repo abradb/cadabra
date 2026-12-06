@@ -34,9 +34,17 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	bold.Fprintln(w, "cadabra will perform the following actions:")
 	fmt.Fprintln(w, "")
 
-	// Print enum operations first
+	// Print schema and enum operations first
 	for _, op := range plan.Operations {
 		switch op.Type {
+		case schema.OpCreateSchema:
+			// On MySQL a schema is a database.
+			kind := "schema"
+			if dbTypeOf(plan) == "mysql" {
+				kind = "database"
+			}
+			green.Fprintf(w, "  + %s %q will be created\n", kind, op.SchemaName)
+			fmt.Fprintln(w, "")
 		case schema.OpCreateEnum:
 			green.Fprintf(w, "  + enum %q will be created [%s]\n", op.Enum.Name, strings.Join(op.Enum.Values, ", "))
 			fmt.Fprintln(w, "")
@@ -58,10 +66,10 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	}
 
 	// Summary
-	// Tables and enums both count as objects, as in "Plan: 2 to create".
+	// Schemas, tables and enums all count as objects, as in "Plan: 2 to create".
 	sum := plan.Summary
 	fmt.Fprintf(w, "Plan: %d to create, %d to modify, %d to destroy.\n",
-		sum.TablesToCreate+sum.EnumsToCreate, sum.TablesToModify+sum.EnumsToModify, sum.TablesToDestroy+sum.EnumsToDestroy)
+		sum.SchemasToCreate+sum.TablesToCreate+sum.EnumsToCreate, sum.TablesToModify+sum.EnumsToModify, sum.TablesToDestroy+sum.EnumsToDestroy)
 
 	if len(plan.Destructive) > 0 {
 		fmt.Fprintln(w, "")
@@ -106,8 +114,8 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	var order []key
 
 	for _, op := range ops {
-		// Skip enum operations. they're printed separately
-		if op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum || op.Type == schema.OpAlterEnum {
+		// Skip schema and enum operations. they're printed separately
+		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum || op.Type == schema.OpAlterEnum {
 			continue
 		}
 		k := key{op.SchemaName, op.Table}

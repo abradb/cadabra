@@ -257,7 +257,9 @@ index "idx_users_active_email" {
 
 #### Schemas
 
-A table's `schema` defaults to `public`. On MySQL, which has no schemas inside a database, `public` means the database in the `db` block, and any other `schema` is another database on the same server, which cadabra reads and changes too (the database must exist and the user needs access to it). `cadabra inspect --schemas app,analytics` reads several databases this way.
+A table's `schema` defaults to `public`. On MySQL, which has no schemas inside a database, `public` means the database in the `db` block, and any other `schema` is another database on the same server, which cadabra reads and changes too (the user needs access to it). `cadabra inspect --schemas app,analytics` reads several databases this way.
+
+When a schema that a declared table or enum is in doesn't exist, `plan` shows it and `apply` creates it first, with `CREATE SCHEMA IF NOT EXISTS` (on MySQL, `CREATE DATABASE IF NOT EXISTS`, with the server's default character set). This needs the privilege to create schemas (on MySQL, to create databases). cadabra never drops a schema or database: one left empty by removing its tables and enums stays. Every schema a table or enum is declared in is read by `plan`, so enums and tables found there that aren't declared are planned to be dropped.
 
 Earlier versions of cadabra ignored a MySQL table's `schema` when creating it, so such a table was created in the `db` block's database and planned again on every run. If your MySQL schema files set `schema` to anything other than `public` or the `db` block's database name, check the first plan after upgrading: cadabra now creates and changes those tables in the database named by `schema`, and the user in the `db` block needs privileges on it.
 

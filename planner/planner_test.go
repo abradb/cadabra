@@ -13,6 +13,7 @@ import (
 
 func TestBuildSummary(t *testing.T) {
 	ops := []schema.Operation{
+		{Type: schema.OpCreateSchema, SchemaName: "app"},
 		{Type: schema.OpCreateEnum},
 		{Type: schema.OpAlterEnum},
 		{Type: schema.OpDropEnum},
@@ -23,7 +24,8 @@ func TestBuildSummary(t *testing.T) {
 	}
 	got := buildSummary(ops)
 	want := PlanSummary{
-		TablesToCreate: 1, TablesToModify: 1, TablesToDestroy: 1,
+		SchemasToCreate: 1,
+		TablesToCreate:  1, TablesToModify: 1, TablesToDestroy: 1,
 		EnumsToCreate: 1, EnumsToModify: 1, EnumsToDestroy: 1,
 	}
 	if got != want {
@@ -120,6 +122,11 @@ func TestCollectSchemaNames(t *testing.T) {
 	s := &schema.Schema{Tables: []*schema.Table{{SchemaName: "public"}, {SchemaName: "billing"}, {SchemaName: "public"}, {SchemaName: "app"}}}
 	if got := strings.Join(collectSchemaNames(s), ","); got != "app,billing,public" {
 		t.Errorf("got %s, want sorted and without duplicates", got)
+	}
+	// An enum's schema is read too, so plan sees the enums that exist there.
+	s.Enums = []*schema.Enum{{Name: "status", SchemaName: "types"}}
+	if got := strings.Join(collectSchemaNames(s), ","); got != "app,billing,public,types" {
+		t.Errorf("got %s, want the enum's schema too", got)
 	}
 	if got := collectSchemaNames(&schema.Schema{}); len(got) != 1 || got[0] != "public" {
 		t.Errorf("empty schema: got %v", got)

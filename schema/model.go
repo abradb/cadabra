@@ -12,6 +12,11 @@ type Schema struct {
 	Tables   []*Table
 	Enums    []*Enum
 
+	// Schemas lists the database schemas (on MySQL, databases) that introspection found
+	// to exist, of those it was asked to read. Diff creates a schema that declared
+	// tables or enums use when it isn't listed here and holds no current table or enum.
+	Schemas []string `json:"-"`
+
 	// Warnings lists objects introspection found but could not represent fully, for
 	// inspect to report.
 	Warnings []string `json:"-"`

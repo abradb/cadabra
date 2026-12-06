@@ -510,3 +510,13 @@ func TestGenerateSQL_TypeChangeUsing(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateSQL_CreateSchema(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpCreateSchema, SchemaName: `odd"name`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `CREATE SCHEMA IF NOT EXISTS "odd""name";`; len(stmts) != 1 || stmts[0] != want {
+		t.Errorf("got %q, want %q", stmts, want)
+	}
+}

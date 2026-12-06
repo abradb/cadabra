@@ -179,6 +179,14 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 			continue
 		}
 		seen[database] = true
+		var found string
+		switch err := p.db.QueryRow(`SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`,
+			database).Scan(&found); {
+		case err == nil:
+			result.Schemas = append(result.Schemas, label)
+		case !errors.Is(err, sql.ErrNoRows):
+			return nil, fmt.Errorf("checking whether database %q exists: %w", database, err)
+		}
 		tables, err := p.introspectTables(p.db, database, label, &result.Warnings)
 		if err != nil {
 			return nil, err

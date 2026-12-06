@@ -104,8 +104,8 @@ func pgExec(t *testing.T, cfg map[string]string, sql string) {
 }
 
 func TestPostgres_ForeignKeyToAnotherSchema(t *testing.T) {
-	// cadabra doesn't create schemas, and auth.users isn't managed by this project.
-	const setup = `CREATE SCHEMA app; CREATE SCHEMA auth; CREATE TABLE auth.users (id integer PRIMARY KEY);
+	// auth.users isn't managed by this project. apply creates the app schema.
+	const setup = `CREATE SCHEMA auth; CREATE TABLE auth.users (id integer PRIMARY KEY);
 	               CREATE TABLE public.orders (id integer PRIMARY KEY);`
 	cfg := newPostgresDB(t)
 	pgExec(t, cfg, setup)

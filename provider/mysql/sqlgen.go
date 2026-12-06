@@ -118,6 +118,10 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return generateAddCheck(op)
 	case schema.OpDropCheck:
 		return generateDropCheck(op)
+	case schema.OpCreateSchema:
+		// A schema other than "public" is another database on the same server. IF NOT
+		// EXISTS: in state-file and --sql-only mode cadabra can't see which exist.
+		return []string{fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s;", backtick(op.SchemaName))}, nil
 	case schema.OpCreateEnum, schema.OpDropEnum, schema.OpAlterEnum:
 		return nil, errEnumBlock
 	case schema.OpAddPrimaryKey:

@@ -79,6 +79,10 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return generateAddCheck(op)
 	case schema.OpDropCheck:
 		return generateDropCheck(op)
+	case schema.OpCreateSchema:
+		// IF NOT EXISTS: in state-file and --sql-only mode cadabra can't see the schemas
+		// that exist, so it may plan one that does.
+		return []string{fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s;", quoteIdent(op.SchemaName))}, nil
 	case schema.OpCreateEnum:
 		return generateCreateEnum(op)
 	case schema.OpDropEnum:

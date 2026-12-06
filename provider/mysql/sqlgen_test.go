@@ -505,3 +505,13 @@ func TestGenerateSQL_CombinedAlterPlacementFromDiff(t *testing.T) {
 		t.Errorf("added foreign keys and checks must come after the combined statement:\n%s", strings.Join(stmts, "\n"))
 	}
 }
+
+func TestGenerateSQL_CreateSchemaCreatesDatabase(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpCreateSchema, SchemaName: "odd`name"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "CREATE DATABASE IF NOT EXISTS `odd``name`;"; len(stmts) != 1 || stmts[0] != want {
+		t.Errorf("got %q, want %q", stmts, want)
+	}
+}

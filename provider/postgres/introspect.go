@@ -16,6 +16,17 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 		Database: schema.DatabaseConfig{Type: "postgres"},
 	}
 
+	// Which of the schemas exist, so plan can create the missing ones.
+	rows, err := p.conn.Query(ctx,
+		`SELECT nspname FROM pg_namespace WHERE nspname = ANY($1) ORDER BY nspname`, schemaNames)
+	if err != nil {
+		return nil, fmt.Errorf("listing schemas: %w", err)
+	}
+	result.Schemas, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("listing schemas: %w", err)
+	}
+
 	// Enums first, so columns in any schema can refer to enums in any other.
 	enumNames := make(map[string]bool)
 	for _, schemaName := range schemaNames {

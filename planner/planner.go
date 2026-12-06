@@ -55,8 +55,9 @@ type Plan struct {
 	Current       *schema.Schema `json:"-"`
 }
 
-// PlanSummary counts the tables and enums the plan creates, modifies and destroys.
+// PlanSummary counts the schemas the plan creates, and the tables and enums the plan creates, modifies and destroys.
 type PlanSummary struct {
+	SchemasToCreate int `json:"schemas_to_create"`
 	TablesToCreate  int `json:"tables_to_create"`
 	TablesToModify  int `json:"tables_to_modify"`
 	TablesToDestroy int `json:"tables_to_destroy"`
@@ -229,11 +230,18 @@ func SavePlan(plan *Plan, path string) error {
 	return os.WriteFile(path, data, 0644)
 }
 
+// collectSchemaNames returns the schemas the declared tables and enums are in, which
+// are the ones plan reads.
 func collectSchemaNames(s *schema.Schema) []string {
 	seen := make(map[string]bool)
 	for _, t := range s.Tables {
 		if t.SchemaName != "" {
 			seen[t.SchemaName] = true
+		}
+	}
+	for _, e := range s.Enums {
+		if e.SchemaName != "" {
+			seen[e.SchemaName] = true
 		}
 	}
 
@@ -255,6 +263,8 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 
 	for _, op := range ops {
 		switch op.Type {
+		case schema.OpCreateSchema:
+			s.SchemasToCreate++
 		case schema.OpCreateTable:
 			s.TablesToCreate++
 		case schema.OpDropTable:
