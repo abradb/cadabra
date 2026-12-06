@@ -14,7 +14,11 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 
 	// MySQL requires an AUTO_INCREMENT column to start a key after every statement, so
 	// a table whose keys change around one gets its key and column changes in a single
-	// ALTER TABLE, emitted at the position of the last of them.
+	// ALTER TABLE, emitted at the position of the last of them. This relies on the order
+	// schema.Diff produces for a table (sorted by Operation.Priority, and within a
+	// priority by diffTable: columns, primary key, indexes, foreign keys, checks): the
+	// statement then comes after the table's column and index operations, and before its
+	// foreign keys and checks, which may need the new columns and keys.
 	combined := combinedTables(ops)
 	last := map[string]int{}
 	for i, op := range ops {
