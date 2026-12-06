@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,7 +54,7 @@ func runConvert(cmd *cobra.Command, args []string) error {
 			sqlInput = string(data)
 		}
 	} else {
-		return fmt.Errorf("provide a SQL file, use --sql flag, or pipe from stdin with -")
+		return usageError{errors.New("provide a SQL file, use --sql flag, or pipe from stdin with -")}
 	}
 
 	sqlInput = strings.TrimSpace(sqlInput)

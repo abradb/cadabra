@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -32,13 +35,47 @@ func SetVersion(v string) {
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	os.Exit(run(os.Args[1:], os.Stderr))
+}
+
+// run runs the command line args and returns the exit code. An error is printed once,
+// to stderr, followed by the command's usage only when the command line itself is wrong
+// (an unknown command or flag, or a missing required flag).
+func run(args []string, stderr io.Writer) int {
+	rootCmd.SetArgs(args)
+	cmd, err := rootCmd.ExecuteC()
+	if err == nil {
+		return 0
 	}
+	fmt.Fprintf(stderr, "Error: %v\n", err)
+	if isUsageError(err) {
+		fmt.Fprintf(stderr, "\n%s", cmd.UsageString())
+	}
+	return 1
+}
+
+// usageError is an error in how a command was invoked.
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+func isUsageError(err error) bool {
+	var ue usageError
+	if errors.As(err, &ue) {
+		return true
+	}
+	// cobra reports these itself, without a way to mark them.
+	msg := err.Error()
+	return strings.HasPrefix(msg, "unknown command ") || strings.HasPrefix(msg, "required flag(s) ")
 }
 
 func init() {
+	// Errors are printed once by run, with the usage only for usage errors.
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
+	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
+
 	rootCmd.PersistentFlags().StringVar(&schemaDir, "schema-dir", ".", "directory containing .cadabra files")
 	rootCmd.PersistentFlags().StringVar(&stateFile, "state-file", "", "path to state file (enables offline mode)")
 	rootCmd.PersistentFlags().BoolVar(&verbose, "verbose", false, "enable verbose output")
