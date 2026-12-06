@@ -504,3 +504,20 @@ func TestDiff_DropEnumAfterTablesAndColumnsUsingIt(t *testing.T) {
 		t.Errorf("DropEnum should run last, got %s", opTypes(ops))
 	}
 }
+
+func TestDiff_BooleanDefaultSpellings(t *testing.T) {
+	table := func(def string) *Schema {
+		return &Schema{Tables: []*Table{{
+			Name: "users", SchemaName: "public",
+			Columns: []*Column{{Name: "active", Type: ColumnType{Generic: "boolean"}, Default: &def}},
+		}}}
+	}
+	for _, pair := range [][2]string{{"true", "1"}, {"FALSE", "0"}, {"true", "true"}} {
+		if ops := Diff(table(pair[0]), table(pair[1])); len(ops) != 0 {
+			t.Errorf("default %s should match %s", pair[0], pair[1])
+		}
+	}
+	if ops := Diff(table("true"), table("0")); len(ops) != 1 {
+		t.Errorf("default true should differ from 0")
+	}
+}

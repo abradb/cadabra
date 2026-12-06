@@ -1,6 +1,9 @@
 package schema
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Diff compares the desired schema against the current schema and returns
 // an ordered list of operations needed to migrate from current to desired.
@@ -331,7 +334,7 @@ func columnsEqual(a, b *Column) bool {
 	if a.Unique != b.Unique {
 		return false
 	}
-	if !defaultsEqual(a.Default, b.Default) {
+	if !defaultsEqual(a.Default, b.Default) && !booleanDefaultsEqual(a, b) {
 		return false
 	}
 	// An empty comment is no comment: both databases store '' as no comment.
@@ -400,6 +403,24 @@ func defaultsEqual(a, b *string) bool {
 		return a == nil && b == nil
 	}
 	return NormalizeDefault(*a) == NormalizeDefault(*b)
+}
+
+// booleanDefaultsEqual reports whether two boolean columns have the same default
+// written differently: MySQL stores true and false as 1 and 0.
+func booleanDefaultsEqual(a, b *Column) bool {
+	if a.Default == nil || b.Default == nil || normalizeTypeName(a.Type.Generic) != "boolean" {
+		return false
+	}
+	canon := func(s string) string {
+		switch strings.ToLower(strings.Trim(NormalizeDefault(s), "'")) {
+		case "true", "1":
+			return "true"
+		case "false", "0":
+			return "false"
+		}
+		return s
+	}
+	return canon(*a.Default) == canon(*b.Default)
 }
 
 func derefString(p *string) string {

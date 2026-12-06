@@ -54,8 +54,7 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 
 func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *schema.Table) error {
 	rows, err := db.Query(
-		`SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
-		        NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE,
+		`SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
 		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
 		 FROM information_schema.COLUMNS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
@@ -69,16 +68,14 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 		var (
 			colName    string
 			dataType   string
-			charMaxLen *int64
-			numPrec    *int64
-			numScale   *int64
+			columnType string
 			isNullable string
 			colDefault *string
 			extra      string
 			comment    string
 		)
 
-		if err := rows.Scan(&colName, &dataType, &charMaxLen, &numPrec, &numScale,
+		if err := rows.Scan(&colName, &dataType, &columnType,
 			&isNullable, &colDefault, &extra, &comment); err != nil {
 			return err
 		}
@@ -101,7 +98,20 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			}
 			col.Default = nil
 		} else {
-			col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale)
+			col.Type = ReverseMapType(columnType)
+		}
+
+		// MySQL stores boolean defaults as 1 and 0. Write them as true and false, which
+		// both databases accept.
+		if col.Default != nil && col.Type.Generic == "boolean" {
+			switch *col.Default {
+			case "1":
+				t := "true"
+				col.Default = &t
+			case "0":
+				f := "false"
+				col.Default = &f
+			}
 		}
 
 		// The primary key is read in key order by introspectIndexes.

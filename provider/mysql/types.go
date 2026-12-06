@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/abradb/cadabra/schema"
@@ -35,25 +36,24 @@ var genericToMySQL = map[string]string{
 	"blob":        "BLOB",
 }
 
-// mysqlToGeneric maps MySQL data_type values to generic types.
-var mysqlToGeneric = map[string]string{
-	"int":       "integer",
-	"bigint":    "bigint",
-	"smallint":  "smallint",
-	"tinyint":   "boolean",
-	"text":      "text",
-	"varchar":   "varchar",
-	"char":      "char",
-	"decimal":   "numeric",
-	"float":     "float",
-	"double":    "double",
-	"timestamp": "timestamp",
-	"datetime":  "timestamp",
-	"date":      "date",
-	"time":      "time",
-	"json":      "json",
-	"blob":      "blob",
+// plainGeneric maps MySQL column types without parameters to generic types.
+var plainGeneric = map[string]string{
+	"int":        "integer",
+	"bigint":     "bigint",
+	"smallint":   "smallint",
+	"tinyint(1)": "boolean",
+	"text":       "text",
+	"float":      "float",
+	"double":     "double",
+	"timestamp":  "timestamp",
+	"date":       "date",
+	"time":       "time",
+	"json":       "json",
+	"blob":       "blob",
 }
+
+// paramTypeRe matches the parameterized column types with a generic equivalent.
+var paramTypeRe = regexp.MustCompile(`^(varchar|char|decimal)\((\d+)(?:,(\d+))?\)$`)
 
 // IsAutoIncrement returns true if the generic type implies AUTO_INCREMENT in MySQL.
 func IsAutoIncrement(generic string) bool {
@@ -82,32 +82,25 @@ func MapType(ct schema.ColumnType) (string, error) {
 	return myType, nil
 }
 
-// ReverseMapType converts a MySQL data type to a generic ColumnType.
-func ReverseMapType(dataType string, charMaxLen *int64, numPrecision *int64, numScale *int64) schema.ColumnType {
-	lower := strings.ToLower(dataType)
-
-	generic, ok := mysqlToGeneric[lower]
-	if !ok {
-		native := dataType
-		return schema.ColumnType{Native: &native}
+// ReverseMapType converts a MySQL COLUMN_TYPE (e.g. "varchar(255)", "int unsigned",
+// "enum('a','b')") to a ColumnType. Types with a generic equivalent come back generic;
+// anything else comes back as a native type, verbatim, so attributes such as unsigned
+// or a display width are kept.
+func ReverseMapType(columnType string) schema.ColumnType {
+	lower := strings.ToLower(strings.TrimSpace(columnType))
+	if generic, ok := plainGeneric[lower]; ok {
+		return schema.ColumnType{Generic: generic}
 	}
-
-	ct := schema.ColumnType{Generic: generic}
-
-	switch generic {
-	case "varchar", "char":
-		if charMaxLen != nil {
-			ct.Parameters = []string{fmt.Sprintf("%d", *charMaxLen)}
+	if m := paramTypeRe.FindStringSubmatch(lower); m != nil {
+		generic := map[string]string{"varchar": "varchar", "char": "char", "decimal": "numeric"}[m[1]]
+		params := []string{m[2]}
+		if m[3] != "" {
+			params = append(params, m[3])
 		}
-	case "numeric":
-		if numPrecision != nil {
-			if numScale != nil && *numScale > 0 {
-				ct.Parameters = []string{fmt.Sprintf("%d", *numPrecision), fmt.Sprintf("%d", *numScale)}
-			} else {
-				ct.Parameters = []string{fmt.Sprintf("%d", *numPrecision)}
-			}
+		if m[1] != "decimal" && len(params) > 1 {
+			return schema.ColumnType{Native: &columnType}
 		}
+		return schema.ColumnType{Generic: generic, Parameters: params}
 	}
-
-	return ct
+	return schema.ColumnType{Native: &columnType}
 }
