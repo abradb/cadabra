@@ -454,3 +454,54 @@ func TestNormalizeSchema_DatabaseNameIsPublic(t *testing.T) {
 		t.Errorf("orders fk ref_schema = %q, want empty (its own database)", got)
 	}
 }
+
+// GenerateSQL puts the combined ALTER TABLE at the position of the table's last column,
+// index or key operation, which relies on the order schema.Diff produces: foreign keys
+// and checks it drops come before the combined statement, and those it adds after it.
+// This pins that order, starting from schema.Diff rather than hand-written operations.
+func TestGenerateSQL_CombinedAlterPlacementFromDiff(t *testing.T) {
+	col := func(name, generic string) *schema.Column {
+		return &schema.Column{Name: name, Type: schema.ColumnType{Generic: generic}, NotNull: true}
+	}
+	parent := &schema.Table{Name: "parents", SchemaName: "public", PrimaryKey: []string{"id"},
+		Columns: []*schema.Column{{Name: "id", Type: schema.ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true}}}
+	current := &schema.Table{Name: "orders", SchemaName: "public", PrimaryKey: []string{"id"},
+		Columns: []*schema.Column{col("id", "serial"), col("parent_id", "integer"), col("old", "text")},
+		Indexes: []*schema.Index{{Name: "idx_old", Columns: []string{"old"}}},
+		ForeignKeys: []*schema.ForeignKey{{Name: "fk_old", Columns: []string{"parent_id"}, References: "parents",
+			RefColumns: []string{"id"}}},
+		Checks: []*schema.Check{{Name: "ck_old", Expr: "id > 0"}},
+	}
+	desired := &schema.Table{Name: "orders", SchemaName: "public", PrimaryKey: []string{"tenant_id", "id"},
+		Columns:     []*schema.Column{col("id", "serial"), col("parent_id", "integer"), col("tenant_id", "integer")},
+		Indexes:     []*schema.Index{{Name: "idx_id", Columns: []string{"id"}}},
+		ForeignKeys: []*schema.ForeignKey{{Name: "fk_new", Columns: []string{"parent_id"}, References: "parents", RefColumns: []string{"id"}}},
+		Checks:      []*schema.Check{{Name: "ck_new", Expr: "tenant_id > 0"}},
+	}
+	ops := schema.Diff(&schema.Schema{Tables: []*schema.Table{parent, desired}}, &schema.Schema{Tables: []*schema.Table{parent, current}})
+	stmts, err := GenerateSQL(ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos := func(substr string) int {
+		for i, s := range stmts {
+			if strings.Contains(s, substr) {
+				return i
+			}
+		}
+		t.Fatalf("no statement contains %q:\n%s", substr, strings.Join(stmts, "\n"))
+		return -1
+	}
+	combined := pos("DROP PRIMARY KEY")
+	for _, part := range []string{"ADD COLUMN `tenant_id`", "ADD PRIMARY KEY (`tenant_id`, `id`)", "ADD INDEX `idx_id`"} {
+		if pos(part) != combined {
+			t.Errorf("%q should be part of the combined ALTER TABLE:\n%s", part, strings.Join(stmts, "\n"))
+		}
+	}
+	if !(pos("DROP FOREIGN KEY `fk_old`") < combined && pos("DROP CHECK `ck_old`") < combined && pos("DROP COLUMN `old`") < combined) {
+		t.Errorf("dropped foreign keys, checks and columns must come before the combined statement:\n%s", strings.Join(stmts, "\n"))
+	}
+	if !(combined < pos("ADD CONSTRAINT `fk_new`") && combined < pos("ADD CONSTRAINT `ck_new`")) {
+		t.Errorf("added foreign keys and checks must come after the combined statement:\n%s", strings.Join(stmts, "\n"))
+	}
+}
