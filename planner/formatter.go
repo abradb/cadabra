@@ -53,7 +53,7 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	tableOps := groupByTable(plan.Operations)
 
 	for _, tg := range tableOps {
-		printTableGroup(w, tg)
+		printTableGroup(w, tg, dbTypeOf(plan))
 		fmt.Fprintln(w, "")
 	}
 
@@ -142,7 +142,7 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	return result
 }
 
-func printTableGroup(w io.Writer, tg tableGroup) {
+func printTableGroup(w io.Writer, tg tableGroup, dbType string) {
 	tableName := fmt.Sprintf("%q", tg.Table)
 	if tg.SchemaName != "" && tg.SchemaName != "public" {
 		tableName = fmt.Sprintf("%s.%s", tg.SchemaName, tableName)
@@ -159,7 +159,7 @@ func printTableGroup(w io.Writer, tg tableGroup) {
 	case "modify":
 		yellow.Fprintf(w, "  ~ table %s will be modified\n", tableName)
 		for _, op := range tg.Ops {
-			printModifyOp(w, op)
+			printModifyOp(w, op, dbType)
 		}
 	}
 }
@@ -187,7 +187,7 @@ func printCreateDetails(w io.Writer, op schema.Operation) {
 	}
 }
 
-func printModifyOp(w io.Writer, op schema.Operation) {
+func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 	switch op.Type {
 	case schema.OpAddColumn:
 		desc := describeColumn(op.Column)
@@ -197,7 +197,7 @@ func printModifyOp(w io.Writer, op schema.Operation) {
 	case schema.OpAlterColumn:
 		yellow.Fprintf(w, "    ~ column %q will be altered\n", op.NewColumn.Name)
 		printColumnChanges(w, op.OldColumn, op.NewColumn)
-		if destructiveChange(op) != "" {
+		if destructiveChange(op, dbType) != "" {
 			red.Fprintf(w, "        the type change can lose data\n")
 		}
 	case schema.OpAddIndex:
@@ -316,4 +316,12 @@ func describeForeignKey(fk *schema.ForeignKey) string {
 		s += " on delete " + fk.OnDelete
 	}
 	return s
+}
+
+// dbTypeOf returns the plan's database type, or "" when it isn't known.
+func dbTypeOf(plan *Plan) string {
+	if plan.Desired == nil {
+		return ""
+	}
+	return plan.Desired.Database.Type
 }

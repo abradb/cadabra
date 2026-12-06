@@ -176,7 +176,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		SQL:           sqlStmts,
 		Summary:       summary,
 		Warnings:      warnings,
-		Destructive:   destructiveChanges(ops),
+		Destructive:   destructiveChanges(ops, desired.Database.Type),
 		Transactional: transactional,
 		Desired:       desired,
 		Current:       current,

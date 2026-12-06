@@ -129,7 +129,7 @@ func TestCollectSchemaNames(t *testing.T) {
 func TestSavePlanAndFormatJSON(t *testing.T) {
 	ops := []schema.Operation{{Type: schema.OpDropTable, Table: "old", SchemaName: "public"}}
 	plan := &Plan{Operations: ops, SQL: []string{`DROP TABLE IF EXISTS "old";`}, Summary: buildSummary(ops),
-		Destructive: destructiveChanges(ops), Transactional: true}
+		Destructive: destructiveChanges(ops, ""), Transactional: true}
 
 	path := filepath.Join(t.TempDir(), "plan.json")
 	if err := SavePlan(plan, path); err != nil {

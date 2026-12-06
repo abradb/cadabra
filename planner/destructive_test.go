@@ -53,7 +53,7 @@ func TestTypeChangeKeepsData(t *testing.T) {
 		{nt("int unsigned"), nt("bigint unsigned"), false},
 	}
 	for _, tt := range tests {
-		if got := typeChangeKeepsData(tt.from, tt.to); got != tt.keeps {
+		if got := typeChangeKeepsData(tt.from, tt.to, "postgres"); got != tt.keeps {
 			t.Errorf("%s -> %s: keeps data = %v, want %v", tt.from.String(), tt.to.String(), got, tt.keeps)
 		}
 	}
@@ -78,7 +78,7 @@ func destructivePlanOps() []schema.Operation {
 }
 
 func TestDestructiveChanges(t *testing.T) {
-	got := destructiveChanges(destructivePlanOps())
+	got := destructiveChanges(destructivePlanOps(), "")
 	want := []string{
 		`drops table "old" and all its rows`,
 		`drops column "draft" of table "app"."users" and its data`,
@@ -91,7 +91,7 @@ func TestDestructiveChanges(t *testing.T) {
 
 func TestFormatPlan_FlagsDestructiveChanges(t *testing.T) {
 	ops := destructivePlanOps()
-	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Destructive: destructiveChanges(ops)}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Destructive: destructiveChanges(ops, "")}
 	var out bytes.Buffer
 	FormatPlan(plan, &out)
 	for _, want := range []string{
@@ -116,10 +116,54 @@ func TestFormatPlan_FlagsDestructiveChanges(t *testing.T) {
 
 func TestFormatPlan_NoDestructiveWarning(t *testing.T) {
 	ops := []schema.Operation{{Type: schema.OpAddColumn, Table: "users", Column: &schema.Column{Name: "x", Type: ct("text")}}}
-	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Destructive: destructiveChanges(ops), Transactional: true}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Destructive: destructiveChanges(ops, ""), Transactional: true}
 	var out bytes.Buffer
 	FormatPlan(plan, &out)
 	if strings.Contains(out.String(), "Warning") || len(ApplyWarnings(plan)) != 0 {
 		t.Errorf("unexpected warning:\n%s\n%q", out.String(), ApplyWarnings(plan))
+	}
+}
+
+func TestTypeChangeKeepsData_Widenings(t *testing.T) {
+	tests := []struct {
+		from, to schema.ColumnType
+		db       string
+		keeps    bool
+	}{
+		{ct("text"), ct("varchar"), "postgres", true},
+		{ct("text"), ct("varchar", "255"), "postgres", false},
+		{ct("integer"), ct("numeric", "10"), "postgres", true},
+		{ct("integer"), ct("numeric", "12", "2"), "postgres", true},
+		{ct("integer"), ct("numeric", "11", "2"), "postgres", false},
+		{ct("smallint"), ct("numeric", "5"), "postgres", true},
+		{ct("bigint"), ct("numeric", "19"), "postgres", true},
+		{ct("bigint"), ct("numeric", "18"), "postgres", false},
+		{ct("integer"), ct("double"), "postgres", true},
+		{ct("smallint"), ct("double"), "postgres", true},
+		{ct("bigint"), ct("double"), "postgres", false},
+		{ct("smallint"), ct("float"), "postgres", true},
+		{ct("integer"), ct("float"), "postgres", false},
+		{ct("json"), ct("jsonb"), "postgres", false},
+		// PostgreSQL's default fractional precision is 6, the most it has.
+		{nt("timestamp(3)"), ct("timestamp"), "postgres", true},
+		{ct("timestamp"), nt("timestamp(3)"), "postgres", false},
+		{nt("timestamp(3)"), nt("timestamp(6)"), "postgres", true},
+		{nt("timestamp(6)"), nt("timestamp(3)"), "postgres", false},
+		{nt("timestamp(3) without time zone"), ct("timestamp"), "postgres", true},
+		{nt("timestamptz(3)"), nt("timestamp(6) with time zone"), "postgres", true},
+		{nt("timestamp(3)"), ct("timestamptz"), "postgres", false},
+		{nt("time(2)"), ct("time"), "postgres", true},
+		// MySQL's default is 0.
+		{nt("timestamp(3)"), ct("timestamp"), "mysql", false},
+		{ct("timestamp"), nt("timestamp(3)"), "mysql", true},
+		{nt("datetime(3)"), nt("datetime(6)"), "mysql", true},
+		// Unknown database: assume the worst.
+		{ct("timestamp"), nt("timestamp(6)"), "", true},
+		{nt("timestamp(6)"), ct("timestamp"), "", false},
+	}
+	for _, tt := range tests {
+		if got := typeChangeKeepsData(tt.from, tt.to, tt.db); got != tt.keeps {
+			t.Errorf("%s -> %s on %q: keeps data = %v, want %v", tt.from.String(), tt.to.String(), tt.db, got, tt.keeps)
+		}
 	}
 }

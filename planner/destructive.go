@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -11,14 +12,14 @@ import (
 // destructiveChange describes how op can delete data: a dropped table or column, or a
 // column type change that can lose or reject existing values. It returns "" for
 // operations that keep all data, such as dropping an index or constraint.
-func destructiveChange(op schema.Operation) string {
+func destructiveChange(op schema.Operation, dbType string) string {
 	switch op.Type {
 	case schema.OpDropTable:
 		return fmt.Sprintf("drops table %s and all its rows", tableLabel(op))
 	case schema.OpDropColumn:
 		return fmt.Sprintf("drops column %q of table %s and its data", op.Column.Name, tableLabel(op))
 	case schema.OpAlterColumn:
-		if !op.OldColumn.Type.Equal(op.NewColumn.Type) && !typeChangeKeepsData(op.OldColumn.Type, op.NewColumn.Type) {
+		if !op.OldColumn.Type.Equal(op.NewColumn.Type) && !typeChangeKeepsData(op.OldColumn.Type, op.NewColumn.Type, dbType) {
 			return fmt.Sprintf("changes column %q of table %s from %s to %s, which can truncate, round or reject existing values",
 				op.NewColumn.Name, tableLabel(op), op.OldColumn.Type.String(), op.NewColumn.Type.String())
 		}
@@ -27,10 +28,10 @@ func destructiveChange(op schema.Operation) string {
 }
 
 // destructiveChanges lists destructiveChange for every operation that has one.
-func destructiveChanges(ops []schema.Operation) []string {
+func destructiveChanges(ops []schema.Operation, dbType string) []string {
 	var out []string
 	for _, op := range ops {
-		if d := destructiveChange(op); d != "" {
+		if d := destructiveChange(op, dbType); d != "" {
 			out = append(out, d)
 		}
 	}
@@ -49,12 +50,24 @@ var integerRank = map[string]int{
 	"smallint": 1, "integer": 2, "int": 2, "serial": 2, "bigint": 3, "bigserial": 3,
 }
 
+// integerDigits is how many decimal digits each integer type's values can have.
+var integerDigits = map[string]int{
+	"smallint": 5, "integer": 10, "int": 10, "serial": 10, "bigint": 19, "bigserial": 19,
+}
+
 // typeChangeKeepsData reports whether every value of type from fits in type to
-// unchanged: a wider integer, float to double, a longer or unlimited varchar, text, or
-// a numeric with at least as many digits on each side of the point, or a MySQL ENUM type
-// that keeps all its values. Any other change, including any other change of a native
-// type, is treated as one that can lose data.
-func typeChangeKeepsData(from, to schema.ColumnType) bool {
+// unchanged: a wider integer; an integer to a numeric with enough digits before the
+// point, or (up to integer) to a floating-point type that holds it exactly; float to
+// double; a longer or unlimited varchar, or text; a numeric with at least as many digits
+// on each side of the point; a time or timestamp with at least as many fractional
+// digits; or a MySQL ENUM type that keeps all its values. Any other change, including
+// any other change of a native type, is treated as one that can lose data. dbType gives
+// the default precision of time types: 6 fractional digits on PostgreSQL, 0 on MySQL.
+func typeChangeKeepsData(from, to schema.ColumnType, dbType string) bool {
+	if fb, fp, ok := timePrecision(from, dbType, true); ok {
+		tb, tp, ok := timePrecision(to, dbType, false)
+		return ok && fb == tb && tp >= fp
+	}
 	if from.Native != nil && to.Native != nil {
 		// A MySQL ENUM type that keeps every value it had.
 		old, ok1 := schema.ParseInlineEnumType(*from.Native)
@@ -70,11 +83,22 @@ func typeChangeKeepsData(from, to schema.ColumnType) bool {
 		return integerRank[t] >= integerRank[f]
 	case integerRank[f] > 0 && (t == "numeric" || t == "decimal"):
 		// numeric without a precision holds any integer.
-		return len(to.Parameters) == 0
+		if len(to.Parameters) == 0 {
+			return true
+		}
+		tp, ts := numericParams(to.Parameters)
+		return tp-ts >= integerDigits[f]
+	case integerRank[f] > 0 && t == "double":
+		// A double holds every integer up to 2^53 exactly, so not every bigint.
+		return integerRank[f] <= integerRank["integer"]
+	case f == "smallint" && t == "float":
+		return true // a single-precision float holds every integer up to 2^24
 	case f == "float" && t == "double":
 		return true
 	case t == "text" && (f == "varchar" || f == "text" || strings.HasPrefix(f, "enum.")):
 		return true
+	case f == "text" && t == "varchar":
+		return len(to.Parameters) == 0 // varchar without a length is unlimited
 	case f == "varchar" && t == "varchar":
 		return len(to.Parameters) == 0 || (len(from.Parameters) == 1 && atLeast(to.Parameters[0], from.Parameters[0]))
 	case (f == "numeric" || f == "decimal") && (t == "numeric" || t == "decimal"):
@@ -89,6 +113,53 @@ func typeChangeKeepsData(from, to schema.ColumnType) bool {
 		return ts >= fs && tp-ts >= fp-fs
 	}
 	return false
+}
+
+var (
+	// timeTypeRe matches time and timestamp types with an optional fractional precision.
+	timeTypeRe = regexp.MustCompile(`^(timestamptz|timetz|timestamp|time|datetime)\s*(?:\(\s*([0-9])\s*\))?\s*(with time zone|without time zone)?$`)
+)
+
+// timePrecision returns a time or timestamp type's kind (timestamp, timestamptz, time,
+// timetz or datetime) and number of fractional second digits. A type without a
+// precision has the database's default: 6 on PostgreSQL and 0 on MySQL. When the
+// database is unknown, the default is taken as 6 for the old type and 0 for the new
+// one, so an unknown case counts as able to lose data.
+func timePrecision(ct schema.ColumnType, dbType string, old bool) (string, int, bool) {
+	text := ct.Generic
+	if ct.Native != nil {
+		text = *ct.Native
+	} else if len(ct.Parameters) > 0 {
+		return "", 0, false
+	}
+	m := timeTypeRe.FindStringSubmatch(strings.Join(strings.Fields(strings.ToLower(text)), " "))
+	if m == nil {
+		return "", 0, false
+	}
+	kind := m[1]
+	switch m[3] {
+	case "with time zone":
+		if kind == "timestamp" || kind == "time" {
+			kind += "tz"
+		}
+	case "without time zone":
+		if kind == "timestamptz" || kind == "timetz" {
+			return "", 0, false
+		}
+	}
+	if m[2] != "" {
+		p, _ := strconv.Atoi(m[2])
+		return kind, p, true
+	}
+	switch {
+	case dbType == "postgres":
+		return kind, 6, true
+	case dbType == "mysql":
+		return kind, 0, true
+	case old:
+		return kind, 6, true
+	}
+	return kind, 0, true
 }
 
 func atLeast(a, b string) bool {
