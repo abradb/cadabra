@@ -183,3 +183,27 @@ func TestMySQL_IndexesCadabraCannotRepresent(t *testing.T) {
 		t.Errorf("unexpected indexes in inspect output:\n%s", out)
 	}
 }
+
+// On MySQL a unique index named after its only column is what unique = true on the
+// column creates, and inspect reports it that way. Declaring it as an index must not
+// show up as a change.
+func TestMySQL_UniqueIndexNamedAfterItsColumn(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "users" {
+  column "id" {
+    type = serial
+    primary_key = true
+  }
+  column "email" {
+    type = "varchar(255)"
+  }
+  index "email" {
+    columns = ["email"]
+    unique  = true
+  }
+}
+`)
+	applyAndConverge(t, dir)
+}

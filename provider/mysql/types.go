@@ -113,13 +113,18 @@ var storedAs = map[string]schema.ColumnType{
 	"bytea":       {Generic: "blob"},
 }
 
-// NormalizeSchema rewrites declared types that MySQL stores as another type (uuid as
-// CHAR(36), jsonb as JSON, timestamptz as TIMESTAMP, bytea as BLOB) into the type it
-// reports, so they compare equal after introspection. An integer or bigint column with
-// generated = "by_default" is AUTO_INCREMENT, which is read back as serial or
-// bigserial. The generated SQL is the same.
+// NormalizeSchema rewrites declarations into the form MySQL reports them in, so they
+// compare equal after introspection. The generated SQL is the same.
+//
+//   - Types MySQL stores as another type: uuid as CHAR(36), jsonb as JSON, timestamptz
+//     as TIMESTAMP, bytea as BLOB.
+//   - An integer or bigint column with generated = "by_default" is AUTO_INCREMENT,
+//     which is read back as serial or bigserial.
+//   - A unique index named after its only column is what unique = true on the column
+//     creates, and is read back as that.
 func NormalizeSchema(s *schema.Schema) {
 	for _, t := range s.Tables {
+		foldColumnUniqueIndexes(t)
 		for _, c := range t.Columns {
 			if c.Type.Native != nil || len(c.Type.Parameters) > 0 {
 				continue
@@ -137,4 +142,20 @@ func NormalizeSchema(s *schema.Schema) {
 			}
 		}
 	}
+}
+
+// foldColumnUniqueIndexes turns a unique index named after its only column into
+// unique = true on the column, which creates the same index.
+func foldColumnUniqueIndexes(t *schema.Table) {
+	kept := t.Indexes[:0]
+	for _, idx := range t.Indexes {
+		if idx.Unique && idx.Where == "" && len(idx.Columns) == 1 && idx.Columns[0] == idx.Name {
+			if col := findColumn(t, idx.Name); col != nil && !col.Unique {
+				col.Unique = true
+				continue
+			}
+		}
+		kept = append(kept, idx)
+	}
+	t.Indexes = kept
 }

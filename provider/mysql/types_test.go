@@ -85,3 +85,25 @@ func TestNormalizeSchema_GeneratedByDefault(t *testing.T) {
 		t.Errorf("native AUTO_INCREMENT columns keep generated, got %s generated=%v", c.Type, c.Generated)
 	}
 }
+
+func TestNormalizeSchema_FoldsColumnUniqueIndex(t *testing.T) {
+	s := &schema.Schema{Tables: []*schema.Table{{Name: "t",
+		Columns: []*schema.Column{
+			{Name: "email", Type: schema.ColumnType{Generic: "text"}},
+			{Name: "code", Type: schema.ColumnType{Generic: "text"}},
+		},
+		Indexes: []*schema.Index{
+			{Name: "email", Columns: []string{"email"}, Unique: true},
+			{Name: "code", Columns: []string{"code"}},                   // not unique
+			{Name: "idx_code", Columns: []string{"code"}, Unique: true}, // another name
+		},
+	}}}
+	NormalizeSchema(s)
+	tbl := s.Tables[0]
+	if !tbl.Columns[0].Unique || tbl.Columns[1].Unique {
+		t.Errorf("only email should become unique: %+v %+v", *tbl.Columns[0], *tbl.Columns[1])
+	}
+	if len(tbl.Indexes) != 2 || tbl.Indexes[0].Name != "code" || tbl.Indexes[1].Name != "idx_code" {
+		t.Errorf("indexes = %+v", tbl.Indexes)
+	}
+}

@@ -245,3 +245,11 @@ func TestValidate_ForeignKeyMustReferenceAUniqueKey(t *testing.T) {
 		}
 	}
 }
+
+func TestValidate_MySQLIndexNamedAfterUniqueColumn(t *testing.T) {
+	s := &Schema{Database: DatabaseConfig{Type: "mysql"}, Tables: []*Table{{Name: "users", SchemaName: "public",
+		Columns: []*Column{{Name: "email", Type: ColumnType{Generic: "text"}, Unique: true}},
+		Indexes: []*Index{{Name: "email", Columns: []string{"email"}, Unique: true}}}}}
+	requireProblems(t, validationErrors(t, s),
+		`table "users": index "email": column "email" has unique = true, which MySQL implements as a unique index named "email"`)
+}

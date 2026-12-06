@@ -108,6 +108,10 @@ func (v *validator) run() {
 			if idx.Where != "" && v.mysql {
 				v.add(t.Source, "%s: MySQL has no partial indexes, so where is not supported. Remove it", iw)
 			}
+			if c := cols[idx.Name]; c != nil && c.Unique && v.mysql {
+				v.add(t.Source, "%s: column %q has unique = true, which MySQL implements as a unique index named %q. "+
+					"Give the index another name, or remove unique from the column", iw, c.Name, c.Name)
+			}
 			scope := t.Name
 			if !v.mysql {
 				scope = t.SchemaName
