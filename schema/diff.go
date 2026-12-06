@@ -483,7 +483,7 @@ func diffChecks(table, schemaName string, desired, current []*Check) []Operation
 		if !exists {
 			continue
 		}
-		if NormalizeCheckExpr(dc.Expr) == NormalizeCheckExpr(cc.Expr) {
+		if ExprEqual(dc.Expr, cc.Expr) {
 			continue
 		}
 		ops = append(ops, Operation{

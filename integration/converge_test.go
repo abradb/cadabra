@@ -321,3 +321,45 @@ table "b" {
 		t.Errorf("unsigned AUTO_INCREMENT column was not inspected as generated:\n%s", out)
 	}
 }
+
+// Check constraints that combine conditions or call functions must match the form the
+// database reports, and survive inspect.
+const checksHCL = `
+table "users" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "email" {
+    type = "varchar(255)"
+  }
+  column "age" {
+    type = integer
+  }
+  check "age_range" {
+    expr = "age > 0 AND age < 200"
+  }
+  check "email_lower" {
+    expr = "lower(email) = email OR email IS NULL"
+  }
+}
+`
+
+func testChecksConverge(t *testing.T, providerType string, cfg, fresh map[string]string, schemaNames []string) {
+	dir := t.TempDir()
+	writeProject(t, dir, providerType, cfg, checksHCL)
+	applyAndConverge(t, dir)
+	_, out := inspectRoundTrip(t, providerType, cfg, fresh, schemaNames)
+	if !strings.Contains(out, "lower(email) = email") {
+		t.Errorf("check expression mangled by inspect:\n%s", out)
+	}
+}
+
+func TestPostgres_ChecksConverge(t *testing.T) {
+	testChecksConverge(t, "postgres", newPostgresDB(t), newPostgresDB(t), []string{"public"})
+}
+
+func TestMySQL_ChecksConverge(t *testing.T) {
+	cfg := newMySQLDB(t)
+	testChecksConverge(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
+}

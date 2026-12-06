@@ -14,8 +14,17 @@ func TestNormalizeCheckExpr(t *testing.T) {
 		{"CHECK ((total >= (0)::numeric))", "total >= 0"},      // PostgreSQL casts literals
 		{"CHECK (((email)::text <> ''::text))", "email <> ''"}, // ...and columns
 		{"((status)::text = 'a'::character varying)", "status = 'a'"},
-		{"(age > 0) AND (age < 200)", "(age > 0) AND (age < 200)"}, // inner parens are meaningful
+		// Parentheses around comparisons combined with AND, OR and NOT don't matter...
+		{"(age > 0) AND (age < 200)", "age > 0 AND age < 200"},
+		{"CHECK (((age > 0) AND (age < 200)))", "age > 0 AND age < 200"},
+		{"((status)::text <> 'archived'::text) AND (deleted_at IS NULL)", "status <> 'archived' AND deleted_at IS NULL"},
+		{"NOT (a IS NULL) or (b = 'x (y) and z')", "NOT a IS NULL or b = 'x (y) and z'"},
+		// ...but around AND or OR inside another AND or OR, arithmetic and function
+		// arguments they do.
+		{"((a > 0) OR (b > 0)) AND (c > 0)", "(a > 0 OR b > 0) AND c > 0"},
 		{"(a + b) * c > 0", "(a + b) * c > 0"},
+		{"lower(email) = email", "lower(email) = email"},
+		{"(a > 0) = (b > 0)", "(a > 0) = (b > 0)"},
 		{"  age   >  0 ", "age > 0"},
 	}
 	for _, c := range cases {
@@ -78,5 +87,14 @@ func TestDiff_CreatesTablesInDeclaredOrder(t *testing.T) {
 				t.Fatalf("run %d: op %d is %q, want %q", run, i, op.Table, names[i])
 			}
 		}
+	}
+}
+
+func TestExprEqual(t *testing.T) {
+	if !ExprEqual("age > 0 AND email IS NOT NULL", "((age > 0) and (email is not null))") {
+		t.Error("keyword case should not matter")
+	}
+	if ExprEqual("status = 'A'", "status = 'a'") {
+		t.Error("case inside string literals matters")
 	}
 }
