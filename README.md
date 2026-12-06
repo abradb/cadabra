@@ -396,6 +396,8 @@ Flags:
 
 Changes that delete data, or can lose it, are marked in the plan and listed in a warning after the summary: dropped tables and columns, and column type changes that can truncate, round or reject existing values (e.g. `varchar(255)` to `varchar(50)`, `bigint` to `integer`, or any change to or from a `native()` type). Widening changes such as `integer` to `bigint` or `varchar(50)` to `text` are not. In `--format-json` output they are in the `destructive` list.
 
+On PostgreSQL, most type changes use PostgreSQL's own conversion, which fails on a value that doesn't fit (a string too long for a shorter `varchar`, a number too large for `integer`), so a failed apply is rolled back and nothing changes. For changes PostgreSQL has no automatic conversion for, cadabra converts explicitly only where the conversion is strict, so invalid data still makes the apply fail and roll back: from a string type to `integer`, `smallint`, `bigint`, `numeric` without a precision, `boolean`, `uuid`, `json`, `native("inet")`, `native("cidr")` or an enum. It refuses the others when planning, because an explicit conversion would change data without an error: from a string to `numeric` with a precision or scale (rounds), `float` or `double` (rounds), `date` (drops a time of day), `time`, `timestamp` or `timestamptz` (drops or assumes a time zone), `jsonb` (drops duplicate keys) or `bytea` (reads backslash escapes), and between integer types and `boolean`. Make such a change by hand: add a new column, fill it with an explicit expression, then drop the old column and rename the new one.
+
 ### `cadabra apply`
 
 Generate a plan, display it, prompt for confirmation, then execute.

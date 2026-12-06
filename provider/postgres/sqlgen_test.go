@@ -453,25 +453,57 @@ func TestGenerateSQL_TypeChangeUsing(t *testing.T) {
 	g := func(generic string, params ...string) schema.ColumnType {
 		return schema.ColumnType{Generic: generic, Parameters: params}
 	}
+	n := func(native string) schema.ColumnType { return schema.ColumnType{Native: &native} }
+	const refused = "refused"
 	tests := []struct {
 		from, to schema.ColumnType
-		want     string
+		want     string // the statement's suffix, or refused
 	}{
+		// Strict conversions get USING: invalid input fails the apply.
 		{g("text"), g("integer"), `TYPE INTEGER USING "c"::INTEGER;`},
-		{g("varchar", "20"), g("uuid"), `TYPE UUID USING "c"::UUID;`},
-		{g("integer"), g("boolean"), `TYPE BOOLEAN USING "c"::BOOLEAN;`},
-		{g("boolean"), g("smallint"), `TYPE SMALLINT USING "c"::SMALLINT;`},
-		// The assignment cast is used, which rejects values that don't fit instead of
-		// cutting them short.
+		{g("varchar", "20"), g("bigint"), `TYPE BIGINT USING "c"::BIGINT;`},
+		{g("char", "3"), g("smallint"), `TYPE SMALLINT USING "c"::SMALLINT;`},
+		{g("text"), g("numeric"), `TYPE NUMERIC USING "c"::NUMERIC;`},
+		{g("text"), g("boolean"), `TYPE BOOLEAN USING "c"::BOOLEAN;`},
+		{g("varchar", "36"), g("uuid"), `TYPE UUID USING "c"::UUID;`},
+		{g("text"), g("json"), `TYPE JSON USING "c"::JSON;`},
+		{g("text"), n("inet"), `TYPE inet USING "c"::inet;`},
+		{g("text"), n("CIDR"), `TYPE CIDR USING "c"::CIDR;`},
+		{g("text"), g("enum.status"), `TYPE "status" USING "c"::"status";`},
+		// Conversions that can round or reinterpret values are refused at plan time.
+		{g("text"), g("numeric", "8", "2"), refused},
+		{g("varchar", "10"), g("decimal", "3"), refused},
+		{g("text"), g("float"), refused},
+		{g("text"), g("double"), refused},
+		{g("text"), g("date"), refused},
+		{g("text"), g("time"), refused},
+		{g("text"), g("timestamp"), refused},
+		{g("text"), g("timestamptz"), refused},
+		{g("text"), g("jsonb"), refused},
+		{g("text"), g("bytea"), refused},
+		{g("integer"), g("boolean"), refused},
+		{g("boolean"), g("smallint"), refused},
+		// PostgreSQL converts these itself, rejecting values that don't fit.
 		{g("varchar", "255"), g("varchar", "50"), `TYPE VARCHAR(50);`},
 		{g("integer"), g("bigint"), `TYPE BIGINT;`},
 		{g("integer"), g("text"), `TYPE TEXT;`},
+		{g("integer"), g("numeric", "10", "2"), `TYPE NUMERIC(10, 2);`},
+		{g("json"), g("jsonb"), `TYPE JSONB;`},
+		{g("text"), n("citext"), `TYPE citext;`},
 	}
 	for _, tt := range tests {
 		stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpAlterColumn, Table: "t", SchemaName: "public",
 			OldColumn: &schema.Column{Name: "c", Type: tt.from}, NewColumn: &schema.Column{Name: "c", Type: tt.to}}})
+		if tt.want == refused {
+			if err == nil || !strings.Contains(err.Error(), `column "c" of table "t" from `+tt.from.String()+" to "+tt.to.String()) ||
+				!strings.Contains(err.Error(), "Migrate it by hand") {
+				t.Errorf("%s -> %s: expected a refusal, got %q, %v", tt.from.String(), tt.to.String(), stmts, err)
+			}
+			continue
+		}
 		if err != nil {
-			t.Fatal(err)
+			t.Errorf("%s -> %s: %v", tt.from.String(), tt.to.String(), err)
+			continue
 		}
 		if len(stmts) != 1 || !strings.HasSuffix(stmts[0], tt.want) {
 			t.Errorf("%s -> %s: got %q, want suffix %q", tt.from.String(), tt.to.String(), stmts, tt.want)

@@ -201,11 +201,19 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.HasPrefix(newCol.Type.Generic, "enum.") || needsUsing(oldCol.Type, newCol.Type) {
+		switch typeChangeCast(oldCol.Type, newCol.Type) {
+		case castUsing:
 			// No implicit or assignment cast exists (e.g. text to integer, or to an
-			// enum), so convert explicitly. Rows whose value doesn't convert fail.
+			// enum), so convert explicitly. The conversion is strict: a value that
+			// doesn't convert fails the apply, which rolls back.
 			alter(fmt.Sprintf("TYPE %s USING %s::%s", newType, colName, newType))
-		} else {
+		case castRefused:
+			return nil, fmt.Errorf("cadabra won't change column %q of table %q from %s to %s: PostgreSQL has no "+
+				"automatic conversion, and an explicit one can round or reinterpret values (e.g. to numeric with a "+
+				"scale, a float, a date or time, jsonb or bytea, or between integers and booleans). Migrate it by hand: "+
+				"add a new column, fill it with an explicit expression, then drop the old column and rename the new one",
+				newCol.Name, op.Table, oldCol.Type.String(), newCol.Type.String())
+		default:
 			alter("TYPE " + newType)
 		}
 		// A serial column's default reads from its sequence. Without the serial type
@@ -564,25 +572,68 @@ func IsAddEnumValue(stmt string) bool {
 var (
 	stringTypes  = map[string]bool{"text": true, "varchar": true, "char": true}
 	integerTypes = map[string]bool{"integer": true, "int": true, "bigint": true, "smallint": true, "serial": true, "bigserial": true}
+	// strictFromString are the generic types a string converts to strictly: a value
+	// that isn't valid input fails, and a valid one converts without rounding or
+	// reinterpretation. numeric counts only without a precision (see typeChangeCast).
+	strictFromString = map[string]bool{"integer": true, "int": true, "bigint": true, "smallint": true,
+		"numeric": true, "decimal": true, "boolean": true, "bool": true, "uuid": true, "json": true}
+	// strictNativeFromString are native types a string converts to strictly.
+	strictNativeFromString = map[string]bool{"inet": true, "cidr": true}
 )
 
-// needsUsing reports whether PostgreSQL needs a USING clause to change a column from one
-// generic type to another: from a string type to any other type, and between integers
-// and booleans. Other changes use the assignment cast, which is stricter than an
-// explicit one: it rejects a value too long for a shorter varchar, where an explicit
-// cast would cut it short.
-func needsUsing(from, to schema.ColumnType) bool {
-	if from.Native != nil || to.Native != nil {
-		return false
+type castKind int
+
+const (
+	castDefault castKind = iota // PostgreSQL's own conversion, without USING
+	castUsing                   // an explicit, strict conversion with USING
+	castRefused                 // no safe conversion: the user migrates the data by hand
+)
+
+// typeChangeCast decides how a column's type change converts its values.
+//
+// PostgreSQL converts most changes itself (castDefault), using its assignment casts,
+// which reject a value that doesn't fit, e.g. one too long for a shorter varchar.
+// Changes it has no automatic conversion for need USING. cadabra adds one only where
+// the explicit conversion is strict (castUsing): from a string to an integer type,
+// numeric without a precision, boolean, uuid, json, inet or cidr, and to an enum, where
+// invalid input makes the apply fail and roll back. The others it refuses
+// (castRefused), because an explicit conversion would change data silently: numeric
+// with a scale rounds, floats round, a date drops a time, timestamps and times drop or
+// assume a time zone, jsonb drops duplicate keys, bytea reads backslash escapes, and
+// integers and booleans map to each other.
+func typeChangeCast(from, to schema.ColumnType) castKind {
+	if to.Native == nil && strings.HasPrefix(to.Generic, "enum.") {
+		return castUsing
 	}
-	f, t := strings.ToLower(from.Generic), strings.ToLower(to.Generic)
+	f := strings.ToLower(from.Generic)
+	if from.Native != nil {
+		f = ""
+	}
+	if to.Native != nil {
+		if stringTypes[f] && strictNativeFromString[strings.ToLower(strings.TrimSpace(*to.Native))] {
+			return castUsing
+		}
+		return castDefault
+	}
+	t := strings.ToLower(to.Generic)
 	switch {
+	case f == "":
+		return castDefault
+	case stringTypes[f] && stringTypes[t]:
+		return castDefault
+	case stringTypes[f] && (t == "numeric" || t == "decimal"):
+		if len(to.Parameters) == 0 {
+			return castUsing
+		}
+		return castRefused
+	case stringTypes[f] && strictFromString[t]:
+		return castUsing
 	case stringTypes[f]:
-		return !stringTypes[t]
+		return castRefused
 	case integerTypes[f] && (t == "boolean" || t == "bool"):
-		return true
+		return castRefused
 	case (f == "boolean" || f == "bool") && integerTypes[t]:
-		return true
+		return castRefused
 	}
-	return false
+	return castDefault
 }
