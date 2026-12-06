@@ -137,6 +137,9 @@ func (v *validator) run() {
 					fw, len(fk.Columns), len(fk.RefColumns))
 			}
 			v.columnsExist(t, fw, fk.Columns, cols)
+			if v.mysql {
+				v.virtualColumns(t, fw, "columns", fk.Columns, cols)
+			}
 			for _, a := range []struct{ attr, value string }{{"on_delete", fk.OnDelete}, {"on_update", fk.OnUpdate}} {
 				if a.value != "" && !validActions[a.value] {
 					v.add(t.Source, "%s: %s = %q is not a referential action. Use cascade, set null, set default, restrict or no action",
@@ -166,6 +169,9 @@ func (v *validator) run() {
 						fw, rc, qualified(refSchema, fk.References))
 				}
 			}
+			if v.mysql {
+				v.virtualColumns(t, fw, "ref_columns", fk.RefColumns, targetCols)
+			}
 			if !missing && len(fk.RefColumns) > 0 && !v.isUniqueKey(target, fk.RefColumns) {
 				v.add(t.Source, "%s: ref_columns (%s) are not the primary key or a unique column or index of table %q, "+
 					"so the database can't create the foreign key. Make them the primary key, set unique = true, "+
@@ -184,6 +190,17 @@ func (v *validator) run() {
 			if strings.TrimSpace(ck.Expr) == "" {
 				v.add(t.Source, "%s has an empty expr", cw)
 			}
+		}
+	}
+}
+
+// virtualColumns reports MySQL virtual computed columns among a foreign key's columns or
+// ref_columns, which MySQL refuses.
+func (v *validator) virtualColumns(t *Table, where, attr string, names []string, cols map[string]*Column) {
+	for _, name := range names {
+		if c := cols[name]; c != nil && c.Computed != nil && !c.Stored {
+			v.add(t.Source, "%s: %s has %q, a virtual computed column, which MySQL doesn't allow in a foreign key. "+
+				"Make it stored (stored = true)", where, attr, name)
 		}
 	}
 }

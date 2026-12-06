@@ -255,7 +255,7 @@ column "total" {
 }
 ```
 
-On PostgreSQL computed columns must be stored. On MySQL, leaving out `stored` makes a virtual column, computed when it is read. A computed column can't have a `default` or be an identity or serial column.
+On PostgreSQL computed columns must be stored. On MySQL, leaving out `stored` makes a virtual column, computed when it is read, which can't be a column of a foreign key or one it references. A computed column can't have a `default` or be an identity or serial column.
 
 The database stores the expression in its own form: PostgreSQL adds casts and parentheses (`price * quantity` on an `integer` and a `numeric` column becomes `price * (quantity)::numeric`), and MySQL adds parentheses and backticks. cadabra ignores the same differences as for check expressions, but doesn't ask the database to compare computed expressions, so write them the way `cadabra inspect` prints them. Otherwise `plan` warns that the expression differs and plans to change the column every time.
 

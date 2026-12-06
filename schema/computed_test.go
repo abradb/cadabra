@@ -107,3 +107,23 @@ func TestValidate_ComputedColumns(t *testing.T) {
 	s.Tables[0].Columns = s.Tables[0].Columns[:2]
 	requireProblems(t, validationErrors(t, s))
 }
+
+func TestValidate_MySQLForeignKeyOnVirtualColumn(t *testing.T) {
+	expr := "id + 1"
+	s := &Schema{Database: DatabaseConfig{Type: "mysql"}, Tables: []*Table{
+		{Name: "p", SchemaName: "public", PrimaryKey: []string{"id"}, Columns: []*Column{
+			{Name: "id", Type: ColumnType{Generic: "integer"}, PrimaryKey: true},
+			{Name: "v", Type: ColumnType{Generic: "integer"}, Computed: &expr, Unique: true},
+		}},
+		{Name: "c", SchemaName: "public", Columns: []*Column{
+			{Name: "pv", Type: ColumnType{Generic: "integer"}},
+			{Name: "x", Type: ColumnType{Generic: "integer"}, Computed: &expr},
+		}, ForeignKeys: []*ForeignKey{
+			{Name: "fk_v", Columns: []string{"pv"}, References: "p", RefColumns: []string{"v"}},
+			{Name: "fk_x", Columns: []string{"x"}, References: "p", RefColumns: []string{"id"}},
+		}},
+	}}
+	requireProblems(t, validationErrors(t, s),
+		`foreign key "fk_v": ref_columns has "v", a virtual computed column, which MySQL doesn't allow`,
+		`foreign key "fk_x": columns has "x", a virtual computed column`)
+}
