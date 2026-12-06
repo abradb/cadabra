@@ -30,7 +30,7 @@ func TestPostgres_PartialIndexes(t *testing.T) {
 		`where = "deleted_at IS NULL"`,
 		`where = "status <> 'archived' AND deleted_at IS NULL"`,
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output is missing %s:\n%s", want, out)
 		}
 	}

@@ -126,7 +126,7 @@ func TestPostgres_InspectRealisticSchema(t *testing.T) {
 		`where = "deleted_at IS NULL"`,
 		`expr = "email ~~ '%@%'"`,
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output is missing %s:\n%s", want, out)
 		}
 	}
@@ -232,7 +232,7 @@ func TestMySQL_InspectRealisticSchema(t *testing.T) {
 		`columns     = ["warehouse_region", "warehouse_code"]`,
 		`on_update   = "cascade"`,
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output is missing %s:\n%s", want, out)
 		}
 	}

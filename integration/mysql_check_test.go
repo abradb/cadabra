@@ -46,7 +46,7 @@ table "orders" {
 		"orders.order_positive", "orders.my_col_small", "orders.code_not_reserved",
 	}})
 	for _, want := range []string{"`order` > 0", "`my col` < 100", "'foo_bar'", "'it''s'"} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output lacks %q:\n%s", want, out)
 		}
 	}

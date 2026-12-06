@@ -1,12 +1,15 @@
 package lang
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"regexp"
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/abradb/cadabra/schema"
 )
@@ -21,29 +24,29 @@ const PasswordEnvVar = "DB_PASSWORD"
 // The password is never written. If the db config has one, the db block reads it with
 // env("DB_PASSWORD") instead.
 func WriteSchema(s *schema.Schema, w io.Writer) error {
-	// Database block
+	var blocks []string
 	if s.Database.Type != "" {
-		writeDatabase(s.Database, w)
-		fmt.Fprintln(w, "")
+		var b bytes.Buffer
+		writeDatabase(s.Database, &b)
+		blocks = append(blocks, b.String())
 	}
-
-	// Enum blocks
 	for _, e := range s.Enums {
-		writeEnum(e, w)
-		fmt.Fprintln(w, "")
+		var b bytes.Buffer
+		writeEnum(e, &b)
+		blocks = append(blocks, b.String())
 	}
-
-	// Table blocks
-	for i, t := range s.Tables {
-		if i > 0 || len(s.Enums) > 0 {
-			fmt.Fprintln(w, "")
-		}
-		if err := writeTable(t, w); err != nil {
+	for _, t := range s.Tables {
+		var b bytes.Buffer
+		if err := writeTable(t, &b); err != nil {
 			return err
 		}
+		blocks = append(blocks, b.String())
 	}
 
-	return nil
+	// Align the = signs of each block, as terraform fmt does. Formatting only changes
+	// spacing, never the tokens, so the escaping of every value stays as written.
+	_, err := w.Write(hclwrite.Format([]byte(strings.Join(blocks, "\n"))))
+	return err
 }
 
 // dbKeyOrder is the order of the well-known db block settings; any others follow
@@ -209,17 +212,17 @@ func writeIndex(idx *schema.Index, w io.Writer) {
 
 func writeForeignKey(fk *schema.ForeignKey, w io.Writer) {
 	fmt.Fprintf(w, "  foreign_key %s {\n", hclString(fk.Name))
-	fmt.Fprintf(w, "    columns     = [%s]\n", quoteList(fk.Columns))
-	fmt.Fprintf(w, "    references  = %s\n", hclString(fk.References))
+	fmt.Fprintf(w, "    columns = [%s]\n", quoteList(fk.Columns))
+	fmt.Fprintf(w, "    references = %s\n", hclString(fk.References))
 	if fk.RefSchema != "" {
-		fmt.Fprintf(w, "    ref_schema  = %s\n", hclString(fk.RefSchema))
+		fmt.Fprintf(w, "    ref_schema = %s\n", hclString(fk.RefSchema))
 	}
 	fmt.Fprintf(w, "    ref_columns = [%s]\n", quoteList(fk.RefColumns))
 	if fk.OnDelete != "" {
-		fmt.Fprintf(w, "    on_delete   = %s\n", hclString(fk.OnDelete))
+		fmt.Fprintf(w, "    on_delete = %s\n", hclString(fk.OnDelete))
 	}
 	if fk.OnUpdate != "" {
-		fmt.Fprintf(w, "    on_update   = %s\n", hclString(fk.OnUpdate))
+		fmt.Fprintf(w, "    on_update = %s\n", hclString(fk.OnUpdate))
 	}
 	fmt.Fprintln(w, "  }")
 }

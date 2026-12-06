@@ -56,7 +56,7 @@ func TestPostgres_InspectTypes(t *testing.T) {
 		`type = "char(2)"`,
 		`type = "enum.mood"`,
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output is missing %s:\n%s", want, out)
 		}
 	}
@@ -107,7 +107,7 @@ func TestMySQL_InspectTypes(t *testing.T) {
 		`default = "true"`,
 		`default = "false"`,
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(out, unaligned(want)) {
 			t.Errorf("inspect output is missing %s:\n%s", want, out)
 		}
 	}

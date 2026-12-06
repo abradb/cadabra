@@ -117,7 +117,7 @@ func TestPostgres_ForeignKeyToAnotherSchema(t *testing.T) {
 	fresh := newPostgresDB(t)
 	pgExec(t, fresh, setup)
 	_, out := inspectRoundTrip(t, "postgres", cfg, fresh, []string{"app"})
-	if !strings.Contains(out, `ref_schema  = "auth"`) || strings.Count(out, "ref_schema") != 1 {
+	if !strings.Contains(out, `ref_schema = "auth"`) || strings.Count(out, "ref_schema") != 1 {
 		t.Errorf("expected ref_schema only on fk_orders_user:\n%s", out)
 	}
 }
@@ -136,7 +136,7 @@ func TestMySQL_ForeignKeyToAnotherDatabase(t *testing.T) {
 	applyAndConverge(t, dir)
 
 	_, out := inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
-	if !strings.Contains(out, `ref_schema  = "`+other["name"]+`"`) || strings.Count(out, "ref_schema") != 1 {
+	if !strings.Contains(out, `ref_schema = "`+other["name"]+`"`) || strings.Count(out, "ref_schema") != 1 {
 		t.Errorf("expected ref_schema only on fk_orders_user:\n%s", out)
 	}
 }

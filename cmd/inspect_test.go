@@ -36,12 +36,12 @@ func TestWriteInspected_NeverWritesPassword(t *testing.T) {
 		}
 	}
 	wantDB := `db "postgres" {
-  host = "db.internal"
-  port = "5433"
-  user = "app"
+  host     = "db.internal"
+  port     = "5433"
+  user     = "app"
   password = env("DB_PASSWORD")
-  name = "mydb"
-  sslmode = "require"
+  name     = "mydb"
+  sslmode  = "require"
 }
 `
 	if !strings.HasPrefix(got, wantDB) {

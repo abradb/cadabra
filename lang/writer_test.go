@@ -187,15 +187,14 @@ func TestWriteSchema_DBBlock(t *testing.T) {
 		}
 	}
 	want := `db "postgres" {
-  host = "localhost"
-  port = "5432"
-  user = "u"
-  password = env("DB_PASSWORD")
-  name = "app$${x}"
+  host        = "localhost"
+  port        = "5432"
+  user        = "u"
+  password    = env("DB_PASSWORD")
+  name        = "app$${x}"
   application = "cadabra"
-  sslmode = "disable"
+  sslmode     = "disable"
 }
-
 `
 	if first != want {
 		t.Errorf("got:\n%s\nwant:\n%s", first, want)

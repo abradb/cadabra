@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -221,7 +222,7 @@ func inspectInto(t *testing.T, providerType string, cfg map[string]string, schem
 	}
 
 	// The password is never written; the db block reads it from DB_PASSWORD.
-	out := readFile(t, filepath.Join(dir, "main.cadabra"))
+	out := unaligned(readFile(t, filepath.Join(dir, "main.cadabra")))
 	if strings.Contains(out, "password = \"") || !strings.Contains(out, `password = env("DB_PASSWORD")`) {
 		t.Fatalf("inspect output must read the password from DB_PASSWORD:\n%s", out)
 	}
@@ -237,7 +238,7 @@ func inspectRoundTrip(t *testing.T, providerType string, cfg, fresh map[string]s
 	t.Helper()
 	dir := t.TempDir()
 	inspected := inspectInto(t, providerType, cfg, schemaNames, dir)
-	out := readFile(t, filepath.Join(dir, "main.cadabra"))
+	out := unaligned(readFile(t, filepath.Join(dir, "main.cadabra")))
 	if _, err := lang.ParseDir(dir); err != nil {
 		t.Fatalf("inspected output does not parse: %v\n%s", err, out)
 	}
@@ -366,6 +367,15 @@ func requireInspected(t *testing.T, s *schema.Schema, want inspectExpect) {
 			t.Errorf("inspect lost foreign key %s", ref)
 		}
 	}
+}
+
+// alignedRe matches the spaces WriteSchema adds before = to align a block.
+var alignedRe = regexp.MustCompile(`(?m)^(\s*[A-Za-z_]+) +=`)
+
+// unaligned removes the alignment from WriteSchema output, so tests can look for
+// attributes as name = value.
+func unaligned(s string) string {
+	return alignedRe.ReplaceAllString(s, "$1 =")
 }
 
 func readFile(t *testing.T, path string) string {
