@@ -324,6 +324,7 @@ func TestExprUsesAny_Dialect(t *testing.T) {
 		want bool
 	}{
 		{DialectStandard, `"total" > 0`, true},
+		{DialectStandard, `x <> E'it\'s' AND total > 0`, true},
 		{DialectMySQL, `"total" > 0`, false},
 		{DialectMySQL, "`total` > 0", true},
 		{DialectMySQL, `x = 'it\'s' AND total > 0`, true},

@@ -232,6 +232,9 @@ func exprUsesAny(expr string, set map[string]bool, d Dialect) bool {
 		switch {
 		case c == '\'':
 			i = quotedEnd(expr, i, '\'')
+		case !d.mysql() && (c == 'E' || c == 'e') && i+1 < len(expr) && expr[i+1] == '\'' && (i == 0 || !isWordChar(expr[i-1])):
+			// A PostgreSQL escape string, in which a backslash escapes a quote.
+			i = quotedEndIn(expr, i+1, '\'', true)
 		case c == '"' || c == '`':
 			end := quotedEnd(expr, i, c)
 			name := strings.ReplaceAll(expr[i+1:max(i+1, end-1)], string([]byte{c, c}), string(c))
