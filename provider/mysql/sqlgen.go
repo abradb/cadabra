@@ -89,9 +89,10 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 	return stmts, nil
 }
 
-// errEnumBlock explains that MySQL has no standalone enum types.
-var errEnumBlock = fmt.Errorf("MySQL has no enum types, so enum blocks are not supported. " +
-	"Declare the column with a native type instead, e.g. type = native(\"enum('a','b')\")")
+// errEnumBlock is returned for an enum operation, which NormalizeSchema prevents: MySQL
+// has no enum types, so enum.x columns get ENUM column types instead.
+var errEnumBlock = fmt.Errorf("MySQL has no standalone enum types; enum blocks become ENUM column types " +
+	"when the schema is planned, so this operation can't be applied")
 
 func generateOp(op schema.Operation) ([]string, error) {
 	switch op.Type {

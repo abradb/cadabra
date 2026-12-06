@@ -51,9 +51,16 @@ var integerRank = map[string]int{
 
 // typeChangeKeepsData reports whether every value of type from fits in type to
 // unchanged: a wider integer, float to double, a longer or unlimited varchar, text, or
-// a numeric with at least as many digits on each side of the point. Any other change,
-// including every change of a native type, is treated as one that can lose data.
+// a numeric with at least as many digits on each side of the point, or a MySQL ENUM type
+// that keeps all its values. Any other change, including any other change of a native
+// type, is treated as one that can lose data.
 func typeChangeKeepsData(from, to schema.ColumnType) bool {
+	if from.Native != nil && to.Native != nil {
+		// A MySQL ENUM type that keeps every value it had.
+		old, ok1 := schema.ParseInlineEnumType(*from.Native)
+		new, ok2 := schema.ParseInlineEnumType(*to.Native)
+		return ok1 && ok2 && subset(old, new)
+	}
 	if from.Native != nil || to.Native != nil {
 		return false
 	}
@@ -97,4 +104,17 @@ func numericParams(params []string) (precision, scale int) {
 		scale, _ = strconv.Atoi(params[1])
 	}
 	return precision, scale
+}
+
+func subset(a, b []string) bool {
+	in := make(map[string]bool, len(b))
+	for _, v := range b {
+		in[v] = true
+	}
+	for _, v := range a {
+		if !in[v] {
+			return false
+		}
+	}
+	return true
 }

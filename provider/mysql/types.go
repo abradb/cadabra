@@ -123,7 +123,12 @@ var storedAs = map[string]schema.ColumnType{
 //   - A unique index named after its only column is what unique = true on the column
 //     creates, and is read back as that.
 //   - A schema named after the database of the db block is the "public" schema.
+//   - MySQL has no enum types, only ENUM column types. A column of type enum.x gets the
+//     type enum('a','b') with x's values, as MySQL reports it, and the enum blocks are
+//     removed. A change to x's values changes the type of each column that uses it.
 func NormalizeSchema(s *schema.Schema) {
+	inlineEnums(s)
+
 	// The database of the db block is the "public" schema, so a table that names it
 	// is the same as one without a schema.
 	dbName := s.Database.Config["name"]
@@ -186,4 +191,69 @@ func foldColumnUniqueIndexes(t *schema.Table) {
 		kept = append(kept, idx)
 	}
 	t.Indexes = kept
+}
+
+// inlineEnums replaces each enum.x column type with x's values as a MySQL ENUM type, and
+// removes the enum blocks, which have no MySQL object of their own.
+func inlineEnums(s *schema.Schema) {
+	if len(s.Enums) == 0 {
+		return
+	}
+	values := map[string][]string{}
+	for _, e := range s.Enums {
+		values[e.Name] = e.Values
+	}
+	for _, t := range s.Tables {
+		for _, c := range t.Columns {
+			name, ok := strings.CutPrefix(c.Type.Generic, "enum.")
+			if !ok || c.Type.Native != nil {
+				continue
+			}
+			if v, ok := values[name]; ok {
+				native := schema.InlineEnumType(v)
+				c.Type = schema.ColumnType{Native: &native}
+			}
+		}
+	}
+	s.Enums = nil
+}
+
+// LiftEnums turns MySQL ENUM column types back into enum blocks referenced as enum.x,
+// for inspect. Columns with the same values share one enum, named after the first
+// column that uses them, or table_column when another enum already has that name.
+// NormalizeSchema turns the result back into the same column types, so it plans no
+// changes.
+func LiftEnums(s *schema.Schema) {
+	byValues := map[string]*schema.Enum{}
+	names := map[string]bool{}
+	for _, e := range s.Enums {
+		names[e.Name] = true
+	}
+	for _, t := range s.Tables {
+		for _, c := range t.Columns {
+			if c.Type.Native == nil {
+				continue
+			}
+			values, ok := schema.ParseInlineEnumType(*c.Type.Native)
+			if !ok || schema.InlineEnumType(values) != *c.Type.Native {
+				continue // not in the exact form NormalizeSchema writes
+			}
+			key := strings.Join(values, "\x00")
+			e := byValues[key]
+			if e == nil {
+				name := c.Name
+				if names[name] {
+					name = t.Name + "_" + c.Name
+				}
+				for i := 2; names[name]; i++ {
+					name = fmt.Sprintf("%s_%s_%d", t.Name, c.Name, i)
+				}
+				names[name] = true
+				e = &schema.Enum{Name: name, SchemaName: "public", Values: values}
+				byValues[key] = e
+				s.Enums = append(s.Enums, e)
+			}
+			c.Type = schema.ColumnType{Generic: "enum." + e.Name}
+		}
+	}
 }

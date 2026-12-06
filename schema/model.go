@@ -117,9 +117,76 @@ var (
 	nativePunctSpaceRe = regexp.MustCompile(` ?([(),\[\]]) ?`)
 )
 
+// normalizeNative puts a native type in a form for comparison: lower case, with spacing
+// collapsed, except inside quoted literals such as MySQL's enum('Active'), where case and
+// spacing are part of the value.
 func normalizeNative(s string) string {
-	s = nativeSpaceRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), " ")
-	return nativePunctSpaceRe.ReplaceAllString(s, "$1")
+	return mapOutsideQuotes(strings.TrimSpace(s), func(part string) string {
+		part = nativeSpaceRe.ReplaceAllString(strings.ToLower(part), " ")
+		return nativePunctSpaceRe.ReplaceAllString(part, "$1")
+	})
+}
+
+// InlineEnumType returns the MySQL column type for an enum with values, as MySQL
+// reports it: enum('a','b'), with quotes and backslashes in values doubled.
+func InlineEnumType(values []string) string {
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		v = strings.ReplaceAll(v, `\`, `\\`)
+		quoted[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+	}
+	return "enum(" + strings.Join(quoted, ",") + ")"
+}
+
+// ParseInlineEnumType returns the values of a MySQL enum column type such as
+// enum('a','it”s'), and whether the type is one.
+func ParseInlineEnumType(t string) ([]string, bool) {
+	t = strings.TrimSpace(t)
+	if len(t) < 6 || !strings.EqualFold(t[:5], "enum(") || t[len(t)-1] != ')' {
+		return nil, false
+	}
+	body := t[5 : len(t)-1]
+	var values []string
+	for i := 0; i < len(body); {
+		if body[i] != '\'' {
+			return nil, false
+		}
+		var b strings.Builder
+		j := i + 1
+		closed := false
+		for j < len(body) {
+			c := body[j]
+			switch {
+			case c == '\\' && j+1 < len(body):
+				b.WriteByte(body[j+1])
+				j += 2
+				continue
+			case c == '\'' && j+1 < len(body) && body[j+1] == '\'':
+				b.WriteByte('\'')
+				j += 2
+				continue
+			case c == '\'':
+				closed = true
+			default:
+				b.WriteByte(c)
+				j++
+				continue
+			}
+			break
+		}
+		if !closed {
+			return nil, false
+		}
+		values = append(values, b.String())
+		i = j + 1
+		if i < len(body) {
+			if body[i] != ',' {
+				return nil, false
+			}
+			i++
+		}
+	}
+	return values, len(values) > 0
 }
 
 // String returns a human-readable representation of the column type.

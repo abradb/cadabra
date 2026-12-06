@@ -79,6 +79,9 @@ func runInspect(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("introspection failed: %w", err)
 	}
+	if r, ok := prov.(provider.InspectRewriter); ok {
+		r.RewriteForInspect(s)
+	}
 
 	// Output
 	if inspectOutput != "" {

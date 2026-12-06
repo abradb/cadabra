@@ -120,7 +120,9 @@ func TestGenerateSQL_ColumnComment(t *testing.T) {
 }
 
 func TestGenerateSQL_EnumBlockRejected(t *testing.T) {
-	// MySQL has no enum types. Silently skipping the operation would plan it forever.
+	// MySQL has no enum types, and NormalizeSchema turns enum blocks into ENUM column
+	// types, so an enum operation can't reach GenerateSQL. Silently skipping one would
+	// plan it forever.
 	ops := []schema.Operation{{
 		Type:       schema.OpCreateEnum,
 		SchemaName: "public",
@@ -128,8 +130,8 @@ func TestGenerateSQL_EnumBlockRejected(t *testing.T) {
 	}}
 
 	_, err := GenerateSQL(ops)
-	if err == nil || !strings.Contains(err.Error(), "native(") {
-		t.Fatalf("expected an error suggesting native(...), got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "no standalone enum types") {
+		t.Fatalf("expected an error, got %v", err)
 	}
 }
 

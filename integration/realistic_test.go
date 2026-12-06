@@ -222,7 +222,7 @@ func TestMySQL_InspectRealisticSchema(t *testing.T) {
 		`type = native("smallint unsigned")`,
 		`type = native("datetime")`,
 		`type = native("datetime(3)")`,
-		`type = native("enum('pending','paid','shipped')")`,
+		`type = "enum.status"`,
 		`type = "numeric(12,2)"`,
 		`type = json`,
 		`type = boolean`,

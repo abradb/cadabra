@@ -174,22 +174,7 @@ table "users" {
 	if err := planError(t, dir); !strings.Contains(err.Error(), "by_default") {
 		t.Errorf("identity: unexpected error: %v", err)
 	}
-
-	writeProject(t, dir, "mysql", cfg, `
-enum "status" {
-  values = ["a", "b"]
-}
-
-table "users" {
-  column "id" {
-    type = serial
-    primary_key = true
-  }
-}
-`)
-	if err := planError(t, dir); !strings.Contains(err.Error(), "native(") {
-		t.Errorf("enum block: unexpected error: %v", err)
-	}
+	// Enums are supported on MySQL: see TestMySQL_Enums.
 }
 
 // Dropping an enum together with the table or column that uses it must drop the enum

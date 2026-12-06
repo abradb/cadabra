@@ -121,10 +121,9 @@ func TestValidate_MySQLUnsupportedFeatures(t *testing.T) {
 				Checks:  []*Check{{Name: "chk", Expr: "id > 0"}}},
 		},
 	}
+	// Enums are supported: they become ENUM column types.
 	requireProblems(t, validationErrors(t, s),
-		`enum "status": MySQL has no enum types`,
 		`column "id": generated = "always" is not supported on MySQL`,
-		`column "status": MySQL has no enum types, so type = "enum.status" is not supported`,
 		`index "idx": MySQL has no partial indexes`,
 		`table "posts": check "chk": the name is already used by a constraint of table "users". MySQL constraint names must be unique per database`,
 	)

@@ -205,6 +205,9 @@ func inspectInto(t *testing.T, providerType string, cfg map[string]string, schem
 	if err != nil {
 		t.Fatalf("introspect: %v", err)
 	}
+	if r, ok := prov.(provider.InspectRewriter); ok {
+		r.RewriteForInspect(s)
+	}
 	s.Database.Type = providerType
 	s.Database.Config = cfg
 

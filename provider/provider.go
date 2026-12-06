@@ -97,3 +97,10 @@ func (e *ExecError) Unwrap() error {
 func TransactionalDDL(p Provider) bool {
 	return p.Metadata().Capabilities["transactional_ddl"]
 }
+
+// InspectRewriter is implemented by providers that write some introspected objects in
+// another form for inspect, e.g. MySQL's ENUM column types as enum blocks. Planning the
+// rewritten schema against the same database must show no changes.
+type InspectRewriter interface {
+	RewriteForInspect(s *schema.Schema)
+}

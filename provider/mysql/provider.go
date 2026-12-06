@@ -199,6 +199,10 @@ func (p *MySQLProvider) NormalizeSchema(s *schema.Schema) {
 	NormalizeSchema(s)
 }
 
+func (p *MySQLProvider) RewriteForInspect(s *schema.Schema) {
+	LiftEnums(s)
+}
+
 func (p *MySQLProvider) GenerateSQL(ops []schema.Operation) ([]string, error) {
 	return GenerateSQL(ops)
 }

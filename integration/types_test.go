@@ -101,7 +101,7 @@ func TestMySQL_InspectTypes(t *testing.T) {
 		`type = native("bigint unsigned")`,
 		`type = native("datetime")`,
 		`type = native("datetime(3)")`,
-		`type = native("enum('a','b')")`,
+		`type = "enum.kind"`,
 		`type = native("mediumtext")`,
 		`type = "numeric(10,2)"`,
 		`default = "true"`,

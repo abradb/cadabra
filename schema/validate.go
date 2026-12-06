@@ -40,10 +40,6 @@ func (v *validator) run() {
 	seenEnums := map[string]bool{}
 	for _, e := range v.s.Enums {
 		where := fmt.Sprintf("enum %q", e.Name)
-		if v.mysql {
-			v.add(e.Source, "%s: MySQL has no enum types. Remove the enum block and declare the column with "+
-				"a native type instead, e.g. type = native(\"enum('a','b')\")", where)
-		}
 		key := e.SchemaName + "." + e.Name
 		if seenEnums[key] {
 			v.add(e.Source, "%s is declared more than once", where)
@@ -289,9 +285,6 @@ func (v *validator) column(t *Table, c *Column, enums map[string]bool) {
 
 	if name, ok := strings.CutPrefix(c.Type.Generic, "enum."); ok && c.Type.Native == nil {
 		switch {
-		case v.mysql:
-			v.add(t.Source, "%s: MySQL has no enum types, so type = \"enum.%s\" is not supported. "+
-				"Use a native type instead, e.g. type = native(\"enum('a','b')\")", where, name)
 		case !enums[name]:
 			v.add(t.Source, "%s: type = \"enum.%s\" refers to an enum that is not declared. Add an enum %q block",
 				where, name, name)

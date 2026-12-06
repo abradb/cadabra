@@ -8,6 +8,10 @@ import (
 	"github.com/abradb/cadabra/schema"
 )
 
+func nt(native string) schema.ColumnType {
+	return schema.ColumnType{Native: &native}
+}
+
 func ct(generic string, params ...string) schema.ColumnType {
 	return schema.ColumnType{Generic: generic, Parameters: params}
 }
@@ -43,6 +47,10 @@ func TestTypeChangeKeepsData(t *testing.T) {
 		{ct("text"), ct("integer"), false},
 		{ct("timestamp"), ct("date"), false},
 		{ct("integer"), schema.ColumnType{Native: &native}, false},
+		{nt("enum('a','b')"), nt("enum('a','b','c')"), true},
+		{nt("enum('a','b')"), nt("enum('b','a')"), true},
+		{nt("enum('a','b')"), nt("enum('a')"), false},
+		{nt("int unsigned"), nt("bigint unsigned"), false},
 	}
 	for _, tt := range tests {
 		if got := typeChangeKeepsData(tt.from, tt.to); got != tt.keeps {

@@ -336,6 +336,8 @@ column "status" {
 }
 ```
 
+On PostgreSQL an `enum` block is a type (`CREATE TYPE ... AS ENUM`), which can only gain values: removing or reordering values is refused with an explanation. MySQL has no enum types, so each column that references an enum gets an inline `ENUM('active','inactive')` column type instead. Changing the enum's values changes the type of every column that uses it; adding values keeps the data, while removing a value is flagged in the plan and fails if rows still use it. `cadabra inspect` on MySQL writes `ENUM` columns back as `enum` blocks (columns with the same values share one) referenced as `enum.x`.
+
 ## Commands
 
 ### `cadabra init`
@@ -357,7 +359,7 @@ Initialized!
 
 ### `cadabra validate`
 
-Parse and validate all `.cadabra` files. Checks for syntax errors, unknown types and enums, columns that don't exist (in primary keys, indexes and foreign keys), foreign keys to undeclared tables or columns, duplicate tables, columns, indexes and constraints, invalid `generated`, `on_delete` and `on_update` values, and features the database in the `db` block doesn't support (e.g. enums or partial indexes on MySQL). Each problem names the file and line of the table (and of the column, for a type cadabra doesn't know). Syntax errors give the file, line and column, and common mistakes come with a hint, e.g. an unquoted `varchar(255)`, an unquoted `enum.status`, a misspelled type keyword, `nullable = true`, single-quoted strings or an `env()` variable that isn't set. `plan` and `apply` run the same checks first.
+Parse and validate all `.cadabra` files. Checks for syntax errors, unknown types and enums, columns that don't exist (in primary keys, indexes and foreign keys), foreign keys to undeclared tables or columns, duplicate tables, columns, indexes and constraints, invalid `generated`, `on_delete` and `on_update` values, and features the database in the `db` block doesn't support (e.g. partial indexes on MySQL). Each problem names the file and line of the table (and of the column, for a type cadabra doesn't know). Syntax errors give the file, line and column, and common mistakes come with a hint, e.g. an unquoted `varchar(255)`, an unquoted `enum.status`, a misspelled type keyword, `nullable = true`, single-quoted strings or an `env()` variable that isn't set. `plan` and `apply` run the same checks first.
 
 ### `cadabra plan`
 
