@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -37,5 +38,35 @@ func TestBuildDSN_Defaults(t *testing.T) {
 	dsn = buildDSN(map[string]string{"name": "mydb", "password": "x", "sslmode": "disable"})
 	if want := "postgres://postgres:x@localhost:5432/mydb?sslmode=disable"; dsn != want {
 		t.Errorf("buildDSN = %q, want %q", dsn, want)
+	}
+}
+
+func TestBuildDSN_TLSOptions(t *testing.T) {
+	dsn := buildDSN(map[string]string{
+		"host": "db.example.com", "name": "mydb", "sslmode": "verify-full",
+		"sslrootcert": "/etc/ssl/ca dir/root.pem", "sslcert": "/c.crt", "sslkey": "/c.key",
+	})
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	for key, want := range map[string]string{"sslmode": "verify-full", "sslrootcert": "/etc/ssl/ca dir/root.pem", "sslcert": "/c.crt", "sslkey": "/c.key"} {
+		if q.Get(key) != want {
+			t.Errorf("%s = %q, want %q (dsn %s)", key, q.Get(key), want, dsn)
+		}
+	}
+
+	// pgx turns verify-full into hostname verification. With no sslrootcert it uses the
+	// system's trusted CAs.
+	pc, err := pgx.ParseConfig(buildDSN(map[string]string{"host": "db.example.com", "name": "mydb", "sslmode": "verify-full"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc.TLSConfig == nil || pc.TLSConfig.InsecureSkipVerify || pc.TLSConfig.ServerName != "db.example.com" || pc.TLSConfig.RootCAs != nil {
+		t.Errorf("verify-full TLS config = %+v", pc.TLSConfig)
+	}
+	if len(pc.Fallbacks) != 0 {
+		t.Error("verify-full must not fall back to plaintext")
 	}
 }

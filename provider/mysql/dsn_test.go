@@ -16,7 +16,7 @@ var reservedConfigs = []map[string]string{
 
 func TestBuildConfig_ReservedCharacters(t *testing.T) {
 	for _, cfg := range reservedConfigs {
-		mc := buildConfig(cfg)
+		mc := mustConfig(t, cfg)
 		requireConfig(t, cfg, mc)
 
 		// The driver re-parses the config when it is formatted as a DSN. Passwords and
@@ -42,14 +42,23 @@ func requireConfig(t *testing.T, cfg map[string]string, mc *mysql.Config) {
 	if !mc.ParseTime {
 		t.Error("parseTime not set")
 	}
-	if mc.TLSConfig != "" || mc.TLS != nil {
-		t.Errorf("unexpected TLS setting %q", mc.TLSConfig)
+	if mc.TLSConfig != "preferred" || !mc.AllowFallbackToPlaintext {
+		t.Errorf("default TLS = %q (fallback %v), want preferred with fallback", mc.TLSConfig, mc.AllowFallbackToPlaintext)
 	}
 }
 
+func mustConfig(t *testing.T, cfg map[string]string) *mysql.Config {
+	t.Helper()
+	mc, err := buildConfig(cfg)
+	if err != nil {
+		t.Fatalf("buildConfig(%v): %v", cfg, err)
+	}
+	return mc
+}
+
 func TestBuildConfig_Defaults(t *testing.T) {
-	dsn := buildConfig(map[string]string{"name": "mydb"}).FormatDSN()
-	if want := "root@tcp(localhost:3306)/mydb?parseTime=true"; dsn != want {
+	dsn := mustConfig(t, map[string]string{"name": "mydb"}).FormatDSN()
+	if want := "root@tcp(localhost:3306)/mydb?allowFallbackToPlaintext=true&parseTime=true&tls=preferred"; dsn != want {
 		t.Errorf("FormatDSN = %q, want %q", dsn, want)
 	}
 }

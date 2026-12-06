@@ -48,13 +48,20 @@ func buildDSN(config map[string]string) string {
 	port := getOrDefault(config, "port", "5432")
 	user := getOrDefault(config, "user", "postgres")
 	password, hasPassword := config["password"]
-	sslmode := getOrDefault(config, "sslmode", "prefer")
+	params := url.Values{"sslmode": {getOrDefault(config, "sslmode", "prefer")}}
+	// TLS files: sslrootcert is the CA used by verify-ca/verify-full (without it, the
+	// system's trusted CAs are used); sslcert/sslkey are a client certificate.
+	for _, key := range []string{"sslrootcert", "sslcert", "sslkey"} {
+		if v := config[key]; v != "" {
+			params.Set(key, v)
+		}
+	}
 
 	u := &url.URL{
 		Scheme:   "postgres",
 		Host:     net.JoinHostPort(host, port),
 		Path:     "/" + config["name"],
-		RawQuery: url.Values{"sslmode": {sslmode}}.Encode(),
+		RawQuery: params.Encode(),
 	}
 	if hasPassword {
 		u.User = url.UserPassword(user, password)

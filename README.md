@@ -119,6 +119,34 @@ db "postgres" {
 }
 ```
 
+#### Connecting securely (TLS)
+
+By default cadabra uses TLS when the server supports it and falls back to an unencrypted connection when it doesn't (`sslmode = "prefer"`). This works with local databases out of the box, but it doesn't verify the server's certificate. For production databases, use `verify-full`:
+
+```hcl
+db "postgres" {
+  host        = "db.example.com"
+  port        = 5432
+  user        = "app"
+  password    = env("DB_PASSWORD")
+  name        = "myapp"
+  sslmode     = "verify-full"
+  sslrootcert = "/etc/ssl/certs/db-ca.pem" # CA that signed the server certificate
+}
+```
+
+| `sslmode` | Encrypted | Verifies certificate | Verifies hostname |
+|---|---|---|---|
+| `disable` | No | No | No |
+| `prefer` (default) | If the server supports it | No | No |
+| `require` | Yes | No | No |
+| `verify-ca` | Yes | Yes | No |
+| `verify-full` | Yes | Yes | Yes |
+
+- `sslrootcert` is the CA certificate (PEM) used by `verify-ca` and `verify-full`. Without it, the system's trusted CAs are used. Managed databases (AWS RDS, Google Cloud SQL, Azure, and others) publish their CA bundle for this.
+- `sslcert` and `sslkey` set a client certificate, if your server requires one.
+- The same settings work for PostgreSQL and MySQL. With `cadabra inspect`, pass them as URL parameters, e.g. `?sslmode=verify-full&sslrootcert=/path/ca.pem`.
+
 ### schema.cadabra
 
 ```hcl
