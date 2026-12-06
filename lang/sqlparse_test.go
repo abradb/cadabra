@@ -1,0 +1,288 @@
+package lang
+
+import (
+	"bytes"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+func stmtSources(sql string, mysql bool) []string {
+	var out []string
+	for _, st := range lexStatements(sql, mysql) {
+		out = append(out, strings.TrimSpace(st.src))
+	}
+	return out
+}
+
+func TestLexStatements_Splitting(t *testing.T) {
+	sql := `\restrict abc123
+CREATE TABLE a (x text DEFAULT 'a;b', y text DEFAULT E'it\'s; here');
+-- a comment; with a semicolon
+/* a block; /* nested; */ comment */
+CREATE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql;
+CREATE FUNCTION g() RETURNS int AS $body$ SELECT ';'; $body$ LANGUAGE sql;
+CREATE TABLE "semi;colon" (id int);
+\unrestrict abc123
+`
+	got := stmtSources(sql, false)
+	want := []string{
+		`CREATE TABLE a (x text DEFAULT 'a;b', y text DEFAULT E'it\'s; here')`,
+		`CREATE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql`,
+		`CREATE FUNCTION g() RETURNS int AS $body$ SELECT ';'; $body$ LANGUAGE sql`,
+		`CREATE TABLE "semi;colon" (id int)`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("statements:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestLexStatements_MySQL(t *testing.T) {
+	sql := "# comment; here\nCREATE TABLE `a;b` (x varchar(10) DEFAULT 'it\\'s;', y varchar(10) DEFAULT \"q;\");\nCREATE TABLE c (id int);"
+	got := stmtSources(sql, true)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "CREATE TABLE `a;b`") || got[1] != "CREATE TABLE c (id int)" {
+		t.Errorf("statements: %q", got)
+	}
+}
+
+func TestParseSQL_Types(t *testing.T) {
+	native := func(s string) schema.ColumnType { return schema.ColumnType{Native: &s} }
+	g := func(generic string, params ...string) schema.ColumnType {
+		return schema.ColumnType{Generic: generic, Parameters: params}
+	}
+	tests := []struct {
+		sqlType string
+		want    schema.ColumnType
+	}{
+		{"character varying(255)", g("varchar", "255")},
+		{"CHARACTER VARYING (40)", g("varchar", "40")},
+		{"character varying", g("varchar")},
+		{"varchar(10)", g("varchar", "10")},
+		{"character(3)", g("char", "3")},
+		{"char", g("char")},
+		{"double precision", g("double")},
+		{"real", g("float")},
+		{"float", g("double")},
+		{"float8", g("double")},
+		{"timestamp without time zone", g("timestamp")},
+		{"timestamp with time zone", g("timestamptz")},
+		{"timestamptz", g("timestamptz")},
+		{"timestamp(3) without time zone", native("timestamp(3) without time zone")},
+		{"time without time zone", g("time")},
+		{"time with time zone", native("time with time zone")},
+		{"numeric(10, 2)", g("numeric", "10", "2")},
+		{"decimal", g("numeric")},
+		{"int4", g("integer")},
+		{"int8", g("bigint")},
+		{"bool", g("boolean")},
+		{"integer[]", native("integer[]")},
+		{"inet", native("inet")},
+		{"geometry(Point, 4326)", native("geometry(Point, 4326)")},
+		{"public.order_status", g("enum.order_status")},
+		{"order_status", g("enum.order_status")},
+		{"public.other_type", native("public.other_type")},
+	}
+	for _, tt := range tests {
+		sql := "CREATE TYPE public.order_status AS ENUM ('a');\nCREATE TABLE t (c " + tt.sqlType + " NOT NULL);"
+		s, err := ParseSQL(sql)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.sqlType, err)
+		}
+		col := s.Tables[0].Columns[0]
+		if !col.Type.Equal(tt.want) || (tt.want.Native != nil) != (col.Type.Native != nil) {
+			t.Errorf("%s: got %s (native %v), want %s", tt.sqlType, col.Type.String(), col.Type.Native != nil, tt.want.String())
+		}
+		if !col.NotNull {
+			t.Errorf("%s: NOT NULL after the type was lost", tt.sqlType)
+		}
+	}
+}
+
+func TestParseSQL_MySQLTypes(t *testing.T) {
+	s, err := ParseSQL("CREATE TABLE `t` (`a` tinyint(1), `b` tinyint, `c` int(11) unsigned, `d` int(11), " +
+		"`e` enum('x','y') NOT NULL, `f` float, `g` datetime, `h` int NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"a": "boolean", "b": "tinyint", "c": "int(11) unsigned", "d": "integer",
+		"e": "enum('x','y')", "f": "float", "g": "datetime", "h": "serial"}
+	for _, col := range s.Tables[0].Columns {
+		if got := col.Type.String(); got != want[col.Name] {
+			t.Errorf("column %s: type %s, want %s", col.Name, got, want[col.Name])
+		}
+	}
+}
+
+func TestParseSQL_AlterTableConstraints(t *testing.T) {
+	s, err := ParseSQL(`
+CREATE TABLE public.users (id integer NOT NULL, email text, org_id integer, CONSTRAINT "Email Set" CHECK ((email <> ''::text)));
+CREATE TABLE public.orgs (id integer NOT NULL);
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.orgs ADD CONSTRAINT orgs_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_email_key UNIQUE (email),
+    ADD CONSTRAINT users_org_fk FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    ADD CONSTRAINT id_positive CHECK ((id > 0)) NOT VALID;
+ALTER TABLE users ADD COLUMN note text DEFAULT 'a, b';
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := s.Tables[0]
+	if strings.Join(users.PrimaryKey, ",") != "id" || !findColumn(users, "id").PrimaryKey {
+		t.Errorf("primary key = %v", users.PrimaryKey)
+	}
+	if !findColumn(users, "email").Unique {
+		t.Error("email should be unique")
+	}
+	if len(users.ForeignKeys) != 1 {
+		t.Fatalf("foreign keys = %+v", users.ForeignKeys)
+	}
+	fk := users.ForeignKeys[0]
+	if fk.Name != "users_org_fk" || fk.References != "orgs" || fk.RefSchema != "" || fk.RefColumns[0] != "id" ||
+		fk.OnDelete != "set null" || fk.OnUpdate != "cascade" {
+		t.Errorf("foreign key = %+v", fk)
+	}
+	if len(users.Checks) != 2 || users.Checks[0].Name != "Email Set" || users.Checks[1].Expr != "(id > 0)" {
+		t.Errorf("checks = %+v %+v", users.Checks[0], users.Checks[1])
+	}
+	note := findColumn(users, "note")
+	if note == nil || note.Default == nil || *note.Default != "'a, b'" {
+		t.Errorf("note = %+v", note)
+	}
+}
+
+func TestParseSQL_InlineConstraintsAndIndexes(t *testing.T) {
+	s, err := ParseSQL(`
+CREATE TABLE parents (id serial PRIMARY KEY);
+CREATE TABLE kids (
+  id bigint GENERATED BY DEFAULT AS IDENTITY,
+  parent_id integer NOT NULL REFERENCES parents ON DELETE CASCADE,
+  age integer CHECK (age > 0),
+  code text UNIQUE,
+  "Mixed Case" text,
+  total numeric(10,2) DEFAULT 0 NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE (parent_id, code),
+  FOREIGN KEY (parent_id) REFERENCES parents (id)
+);
+CREATE INDEX idx_kids_age ON kids (age) WHERE (age > 10);
+CREATE INDEX idx_kids_lower ON kids (lower(code));
+CREATE INDEX idx_kids_desc ON kids (age DESC);
+CREATE INDEX idx_kids_gin ON kids USING gin (code);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kids_mixed ON kids ("Mixed Case");
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kids := s.Tables[1]
+	id := findColumn(kids, "id")
+	if id.Generated == nil || *id.Generated != "by_default" || !id.PrimaryKey {
+		t.Errorf("id = %+v", id)
+	}
+	if total := findColumn(kids, "total"); total.Default == nil || *total.Default != "0" || !total.NotNull {
+		t.Errorf("total = %+v", total)
+	}
+	if findColumn(kids, "Mixed Case") == nil {
+		t.Error("quoted column name was lost")
+	}
+	if len(kids.ForeignKeys) != 2 || kids.ForeignKeys[0].Name != "kids_parent_id_fkey" ||
+		kids.ForeignKeys[0].RefColumns[0] != "id" || kids.ForeignKeys[0].OnDelete != "cascade" {
+		t.Errorf("foreign keys = %+v", kids.ForeignKeys[0])
+	}
+	if len(kids.Checks) != 1 || kids.Checks[0].Name != "kids_age_check" || kids.Checks[0].Expr != "age > 0" {
+		t.Errorf("checks = %+v", kids.Checks)
+	}
+	var names []string
+	for _, idx := range kids.Indexes {
+		names = append(names, idx.Name)
+	}
+	if strings.Join(names, ",") != "kids_parent_id_code_key,idx_kids_age,idx_kids_mixed" {
+		t.Errorf("indexes = %v", names)
+	}
+	if kids.Indexes[1].Where != "(age > 10)" {
+		t.Errorf("where = %q", kids.Indexes[1].Where)
+	}
+	if len(s.Warnings) != 3 {
+		t.Errorf("expected 3 warnings for the skipped indexes, got %q", s.Warnings)
+	}
+}
+
+func TestParseSQL_PgDump(t *testing.T) {
+	src, err := os.ReadFile("testdata/pg_dump.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ParseSQL(string(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Enums) != 1 || strings.Join(s.Enums[0].Values, "|") != "pending|paid|shipped|it's; odd" {
+		t.Errorf("enums = %+v", s.Enums)
+	}
+	tables := map[string]*schema.Table{}
+	for _, tbl := range s.Tables {
+		tables[tbl.SchemaName+"."+tbl.Name] = tbl
+	}
+	if len(tables) != 4 {
+		t.Fatalf("tables = %v", tables)
+	}
+	customers, orders, invoices := tables["public.customers"], tables["public.orders"], tables["billing.invoices"]
+	if typ := findColumn(customers, "id").Type.String(); typ != "serial" {
+		t.Errorf("customers.id = %s, want serial", typ)
+	}
+	if typ := findColumn(invoices, "id").Type.String(); typ != "bigserial" {
+		t.Errorf("billing.invoices.id = %s, want bigserial", typ)
+	}
+	if g := findColumn(orders, "id").Generated; g == nil || *g != "always" {
+		t.Error("orders.id should be an identity column")
+	}
+	status := findColumn(orders, "status")
+	if status.Type.Generic != "enum.order_status" || *status.Default != "'pending'" {
+		t.Errorf("orders.status = %s default %v", status.Type.String(), *status.Default)
+	}
+	if c := findColumn(customers, "email").Comment; c == nil || *c != "Login email; unique" {
+		t.Errorf("comment = %v", c)
+	}
+	if d := findColumn(customers, "display_name").Default; d == nil || *d != "'it''s; me'" {
+		t.Errorf("display_name default = %v", d)
+	}
+	if !findColumn(customers, "username").Unique {
+		t.Error("customers.username should be unique")
+	}
+	if fk := invoices.ForeignKeys; len(fk) != 1 || fk[0].RefSchema != "public" || fk[0].References != "orders" {
+		t.Errorf("invoices foreign keys = %+v", fk)
+	}
+	if strings.Join(tables["public.order_items"].PrimaryKey, ",") != "line,order_id" {
+		t.Errorf("order_items primary key = %v", tables["public.order_items"].PrimaryKey)
+	}
+	var warnings = strings.Join(s.Warnings, "\n")
+	for _, want := range []string{"CREATE FUNCTION public.touch_updated_at", "idx_customers_lower_email", "CREATE TRIGGER customers_touch"} {
+		if !strings.Contains(warnings, want) {
+			t.Errorf("warnings lack %q:\n%s", want, warnings)
+		}
+	}
+
+	// The output parses back to the same schema.
+	var out bytes.Buffer
+	if err := WriteSchema(s, &out); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseBytes(out.Bytes(), "schema.cadabra")
+	if err != nil {
+		t.Fatalf("converted output does not parse: %v\n%s", err, out.String())
+	}
+	if ops := schema.Diff(back, s); len(ops) != 0 {
+		t.Errorf("parsed output differs from the conversion in %d operations", len(ops))
+	}
+}
+
+func TestParseSQL_ErrorNamesStatement(t *testing.T) {
+	_, err := ParseSQL("CREATE TABLE ok (id int);\nCREATE TABLE broken;")
+	if err == nil || !strings.Contains(err.Error(), "CREATE TABLE broken") {
+		t.Errorf("expected an error naming the statement, got %v", err)
+	}
+}

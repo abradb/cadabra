@@ -67,5 +67,11 @@ func runConvert(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to parse SQL: %w", err)
 	}
 
-	return lang.WriteSchema(schema, cmd.OutOrStdout())
+	if err := lang.WriteSchema(schema, cmd.OutOrStdout()); err != nil {
+		return err
+	}
+	for _, w := range schema.Warnings {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", w)
+	}
+	return nil
 }

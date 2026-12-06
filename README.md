@@ -440,6 +440,8 @@ pg_dump --schema-only mydb | cadabra convert -
 cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(255))"
 ```
 
+`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from their own sequence become `serial` or `bigserial`. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements. Views, functions, triggers, indexes on expressions and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
+
 ## Global Flags
 
 - `--schema-dir <dir>` sets the directory containing `.cadabra` files (default: `.`)

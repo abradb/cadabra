@@ -1,0 +1,276 @@
+package lang
+
+import (
+	"strings"
+)
+
+// The SQL converter reads DDL as tokens rather than with regular expressions, so a ';',
+// ',' or parenthesis inside a string literal, quoted name, comment or dollar-quoted body
+// is never mistaken for SQL syntax.
+
+type tokenKind int
+
+const (
+	tokWord   tokenKind = iota // keyword or unquoted name
+	tokIdent                   // quoted name: "x" or `x`
+	tokString                  // string literal, including any prefix: 'x', E'x', _utf8mb4'x'
+	tokNumber                  // numeric literal
+	tokDollar                  // dollar-quoted string: $$x$$, $tag$x$tag$
+	tokPunct                   // anything else, one character, or ::
+)
+
+type token struct {
+	kind       tokenKind
+	text       string // as written
+	start, end int    // byte offsets in the statement's source
+}
+
+// statement is one SQL statement: its source text and tokens, comments excluded.
+type statement struct {
+	src  string
+	toks []token
+}
+
+// lexStatements splits sql into statements at semicolons outside literals, quoted names,
+// comments and dollar quotes. psql meta-commands (lines starting with a backslash, such
+// as pg_dump's \restrict) are skipped. In MySQL mode, backslashes escape characters in
+// string literals, double quotes delimit strings, and # starts a comment.
+func lexStatements(sql string, mysql bool) []statement {
+	var stmts []statement
+	var cur []token
+	stmtStart := 0
+	flush := func(end int) {
+		if len(cur) > 0 {
+			src := sql[stmtStart:end]
+			for i := range cur {
+				cur[i].start -= stmtStart
+				cur[i].end -= stmtStart
+			}
+			stmts = append(stmts, statement{src: src, toks: cur})
+		}
+		cur = nil
+	}
+	startOfLine := true
+	i := 0
+	for i < len(sql) {
+		c := sql[i]
+		switch {
+		case c == '\n':
+			startOfLine = true
+			i++
+			continue
+		case c == ' ' || c == '\t' || c == '\r' || c == '\f':
+			i++
+			continue
+		}
+		atLineStart := startOfLine
+		startOfLine = false
+		if len(cur) == 0 {
+			stmtStart = i
+		}
+
+		switch {
+		case c == '\\' && atLineStart && len(cur) == 0:
+			// A psql meta-command runs to the end of the line.
+			for i < len(sql) && sql[i] != '\n' {
+				i++
+			}
+		case c == '-' && i+1 < len(sql) && sql[i+1] == '-', mysql && c == '#':
+			for i < len(sql) && sql[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
+			i = blockCommentEnd(sql, i)
+		case c == ';':
+			flush(i)
+			i++
+		case c == '\'':
+			end := stringEnd(sql, i, mysql)
+			cur = append(cur, token{tokString, sql[i:end], i, end})
+			i = end
+		case c == '"' && mysql:
+			end := quotedEnd(sql, i, '"', true)
+			cur = append(cur, token{tokString, sql[i:end], i, end})
+			i = end
+		case c == '"' || c == '`':
+			end := quotedEnd(sql, i, c, false)
+			cur = append(cur, token{tokIdent, sql[i:end], i, end})
+			i = end
+		case c == '$' && dollarTagEnd(sql, i) > 0:
+			tagEnd := dollarTagEnd(sql, i)
+			tag := sql[i:tagEnd]
+			end := strings.Index(sql[tagEnd:], tag)
+			if end < 0 {
+				end = len(sql)
+			} else {
+				end += tagEnd + len(tag)
+			}
+			cur = append(cur, token{tokDollar, sql[i:end], i, end})
+			i = end
+		case isWordStart(c):
+			j := i + 1
+			for j < len(sql) && isWordPart(sql[j]) {
+				j++
+			}
+			// A string with a prefix: E'..', N'..', B'..', X'..', U&'..' or a MySQL
+			// charset introducer such as _utf8mb4'..'.
+			if j < len(sql) && sql[j] == '\'' && isStringPrefix(sql[i:j]) {
+				end := stringEnd(sql, j, mysql || strings.EqualFold(sql[i:j], "E"))
+				cur = append(cur, token{tokString, sql[i:end], i, end})
+				i = end
+				continue
+			}
+			cur = append(cur, token{tokWord, sql[i:j], i, j})
+			i = j
+		case c >= '0' && c <= '9' || c == '.' && i+1 < len(sql) && sql[i+1] >= '0' && sql[i+1] <= '9':
+			j := i + 1
+			for j < len(sql) && (sql[j] >= '0' && sql[j] <= '9' || sql[j] == '.' || sql[j] == 'e' || sql[j] == 'E') {
+				j++
+			}
+			cur = append(cur, token{tokNumber, sql[i:j], i, j})
+			i = j
+		case c == ':' && i+1 < len(sql) && sql[i+1] == ':':
+			cur = append(cur, token{tokPunct, "::", i, i + 2})
+			i += 2
+		default:
+			cur = append(cur, token{tokPunct, sql[i : i+1], i, i + 1})
+			i++
+		}
+	}
+	flush(len(sql))
+	return stmts
+}
+
+func isWordStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
+
+func isWordPart(c byte) bool {
+	return isWordStart(c) || c >= '0' && c <= '9' || c == '$'
+}
+
+func isStringPrefix(word string) bool {
+	switch strings.ToUpper(word) {
+	case "E", "N", "B", "X", "U":
+		return true
+	}
+	return strings.HasPrefix(word, "_")
+}
+
+// blockCommentEnd returns the index just past the /* comment starting at start.
+// PostgreSQL allows these comments to nest.
+func blockCommentEnd(s string, start int) int {
+	depth := 0
+	for i := start; i < len(s)-1; i++ {
+		switch {
+		case s[i] == '/' && s[i+1] == '*':
+			depth++
+			i++
+		case s[i] == '*' && s[i+1] == '/':
+			depth--
+			i++
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(s)
+}
+
+// stringEnd returns the index just past the string literal starting at s[start]. A
+// doubled quote is part of the string; with backslashes, so is a backslash-escaped one.
+func stringEnd(s string, start int, backslashes bool) int {
+	for i := start + 1; i < len(s); i++ {
+		switch {
+		case backslashes && s[i] == '\\':
+			i++
+		case s[i] == '\'':
+			if i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+// quotedEnd returns the index just past the quoted name (or MySQL string) starting at
+// s[start], where a doubled quote character is part of the name.
+func quotedEnd(s string, start int, q byte, backslashes bool) int {
+	for i := start + 1; i < len(s); i++ {
+		switch {
+		case backslashes && s[i] == '\\':
+			i++
+		case s[i] == q:
+			if i+1 < len(s) && s[i+1] == q {
+				i++
+				continue
+			}
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+// dollarTagEnd returns the index just past a dollar-quote opening tag ($$ or $tag$)
+// at s[start], or 0 if there is none there.
+func dollarTagEnd(s string, start int) int {
+	if start > 0 && isWordPart(s[start-1]) {
+		return 0 // part of a name, e.g. a$b
+	}
+	j := start + 1
+	if j < len(s) && s[j] == '$' {
+		return j + 1
+	}
+	if j >= len(s) || !(s[j] == '_' || s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z') {
+		return 0
+	}
+	for j < len(s) && (s[j] == '_' || s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z' || s[j] >= '0' && s[j] <= '9') {
+		j++
+	}
+	if j < len(s) && s[j] == '$' {
+		return j + 1
+	}
+	return 0
+}
+
+// unquoteString returns the value of a string literal token: without its prefix and
+// quotes, with doubled quotes (and, with backslashes, backslash escapes) undone.
+func unquoteString(lit string, backslashes bool) string {
+	i := strings.IndexAny(lit, `'"`)
+	if i < 0 || len(lit) < i+2 {
+		return lit
+	}
+	q := lit[i]
+	if strings.EqualFold(lit[:i], "E") {
+		backslashes = true
+	}
+	body := lit[i+1 : len(lit)-1]
+	var b strings.Builder
+	for j := 0; j < len(body); j++ {
+		c := body[j]
+		switch {
+		case backslashes && c == '\\' && j+1 < len(body):
+			j++
+			switch body[j] {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case 'r':
+				b.WriteByte('\r')
+			case '0':
+				b.WriteByte(0)
+			default:
+				b.WriteByte(body[j])
+			}
+		case c == q && j+1 < len(body) && body[j+1] == q:
+			b.WriteByte(q)
+			j++
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}

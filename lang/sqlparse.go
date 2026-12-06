@@ -8,463 +8,1049 @@ import (
 	"github.com/abradb/cadabra/schema"
 )
 
-// ParseSQL parses SQL DDL statements and returns a Schema.
-// Handles CREATE TABLE, CREATE INDEX, ALTER TABLE ADD CONSTRAINT (FK, CHECK).
+// ParseSQL converts SQL DDL, such as the output of pg_dump --schema-only or mysqldump
+// --no-data, into a Schema. It reads CREATE TABLE, CREATE INDEX, CREATE TYPE ... AS ENUM,
+// COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
+// key, unique, foreign key, check), ADD COLUMN, and ALTER COLUMN ... SET DEFAULT,
+// SET NOT NULL and ADD GENERATED ... AS IDENTITY. A column whose default is nextval of
+// its sequence becomes serial or bigserial. Types without a generic equivalent are kept
+// as native types. Anything else is skipped, and Warnings lists what was left out that
+// a schema may need, such as views, functions and indexes on expressions.
 func ParseSQL(sql string) (*schema.Schema, error) {
-	result := &schema.Schema{}
+	c := &sqlConverter{
+		s:      &schema.Schema{},
+		mysql:  looksLikeMySQL(sql),
+		tables: map[string]*schema.Table{},
+		enums:  map[string]string{},
+	}
+	stmts := lexStatements(strings.ReplaceAll(sql, "\r\n", "\n"), c.mysql)
 
-	// Normalize whitespace
-	sql = strings.ReplaceAll(sql, "\r\n", "\n")
-
-	// Split into statements
-	statements := splitStatements(sql)
-
-	for _, stmt := range statements {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
-		}
-
-		upper := strings.ToUpper(stmt)
-
-		switch {
-		case strings.HasPrefix(upper, "CREATE TABLE"):
-			table, err := parseCreateTable(stmt)
-			if err != nil {
+	// Enums first, so columns of an enum type can refer to them.
+	for _, st := range stmts {
+		p := &sqlParser{st: st, mysql: c.mysql}
+		if p.accept("CREATE", "TYPE") {
+			if err := c.createType(p); err != nil {
 				return nil, err
 			}
-			result.Tables = append(result.Tables, table)
-
-		case strings.HasPrefix(upper, "CREATE UNIQUE INDEX") || strings.HasPrefix(upper, "CREATE INDEX"):
-			idx, tableName, err := parseCreateIndex(stmt)
-			if err != nil {
-				continue // skip unparseable indexes
-			}
-			// Find the table and add the index
-			for _, t := range result.Tables {
-				if strings.EqualFold(t.Name, tableName) {
-					t.Indexes = append(t.Indexes, idx)
-					break
-				}
-			}
-
-		case strings.HasPrefix(upper, "CREATE TYPE") && strings.Contains(upper, "ENUM"):
-			e, err := parseCreateEnum(stmt)
-			if err != nil {
-				continue
-			}
-			result.Enums = append(result.Enums, e)
 		}
 	}
-
-	return result, nil
-}
-
-func splitStatements(sql string) []string {
-	var stmts []string
-	var current strings.Builder
-	depth := 0
-
-	for _, ch := range sql {
-		switch ch {
-		case '(':
-			depth++
-			current.WriteRune(ch)
-		case ')':
-			depth--
-			current.WriteRune(ch)
-		case ';':
-			if depth == 0 {
-				stmts = append(stmts, current.String())
-				current.Reset()
-			} else {
-				current.WriteRune(ch)
-			}
-		default:
-			current.WriteRune(ch)
+	for _, st := range stmts {
+		if err := c.statement(&sqlParser{st: st, mysql: c.mysql}); err != nil {
+			return nil, err
 		}
 	}
-
-	if s := strings.TrimSpace(current.String()); s != "" {
-		stmts = append(stmts, s)
-	}
-
-	return stmts
+	return c.s, nil
 }
 
-func parseCreateTable(stmt string) (*schema.Table, error) {
-	// Extract table name
-	re := regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["\x60]?(\w+)["\x60]?(?:\.["\x60]?(\w+)["\x60]?)?\s*\(`)
-	match := re.FindStringSubmatch(stmt)
-	if match == nil {
-		return nil, fmt.Errorf("could not parse CREATE TABLE statement")
-	}
+// mysqlRe matches syntax only MySQL uses: backtick-quoted names, ENGINE= and
+// AUTO_INCREMENT.
+var mysqlRe = regexp.MustCompile("(?i)`|\\bENGINE\\s*=|\\bAUTO_INCREMENT\\b")
 
-	table := &schema.Table{
-		SchemaName: "public",
-	}
+func looksLikeMySQL(sql string) bool {
+	return mysqlRe.MatchString(sql)
+}
 
-	if match[2] != "" {
-		table.SchemaName = match[1]
-		table.Name = match[2]
+type sqlConverter struct {
+	s      *schema.Schema
+	mysql  bool
+	tables map[string]*schema.Table // by schema + "." + name
+	enums  map[string]string        // enum name, by the names a column type may use
+}
+
+func (c *sqlConverter) warn(format string, args ...any) {
+	c.s.Warnings = append(c.s.Warnings, fmt.Sprintf(format, args...))
+}
+
+// skippedObjects are statements for objects cadabra doesn't manage, which the schema
+// may depend on. Others, such as SET, sequences and ownership, are skipped silently.
+var skippedObjects = []struct {
+	words []string
+	what  string
+}{
+	{[]string{"CREATE", "MATERIALIZED", "VIEW"}, "materialized view"},
+	{[]string{"CREATE", "VIEW"}, "view"},
+	{[]string{"CREATE", "OR", "REPLACE", "VIEW"}, "view"},
+	{[]string{"CREATE", "FUNCTION"}, "function"},
+	{[]string{"CREATE", "OR", "REPLACE", "FUNCTION"}, "function"},
+	{[]string{"CREATE", "PROCEDURE"}, "procedure"},
+	{[]string{"CREATE", "TRIGGER"}, "trigger"},
+	{[]string{"CREATE", "DOMAIN"}, "domain"},
+	{[]string{"CREATE", "EXTENSION"}, "extension"},
+	{[]string{"CREATE", "POLICY"}, "policy"},
+	{[]string{"CREATE", "RULE"}, "rule"},
+}
+
+func (c *sqlConverter) statement(p *sqlParser) error {
+	switch {
+	case p.peek("CREATE", "TYPE"):
+		return nil // read in the first pass
+	case p.accept("CREATE", "TABLE"),
+		p.accept("CREATE", "UNLOGGED", "TABLE"):
+		return c.createTable(p)
+	case p.accept("CREATE", "INDEX"):
+		return c.createIndex(p, false)
+	case p.accept("CREATE", "UNIQUE", "INDEX"):
+		return c.createIndex(p, true)
+	case p.accept("ALTER", "TABLE"):
+		return c.alterTable(p)
+	case p.accept("COMMENT", "ON", "COLUMN"):
+		return c.commentOnColumn(p)
+	case p.peek("CREATE", "FULLTEXT", "INDEX"), p.peek("CREATE", "SPATIAL", "INDEX"):
+		c.warn("skipped %s: cadabra can only manage B-tree indexes", p.summary())
+		return nil
+	}
+	for _, obj := range skippedObjects {
+		if p.peek(obj.words...) {
+			c.warn("skipped %s: cadabra doesn't manage %ss", p.summary(), obj.what)
+			return nil
+		}
+	}
+	return nil
+}
+
+func (c *sqlConverter) createType(p *sqlParser) error {
+	schemaName, name, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("expected a type name")
+	}
+	if !p.accept("AS", "ENUM") {
+		c.warn("skipped %s: only enum types are supported", p.summary())
+		return nil
+	}
+	group, ok := p.group()
+	if !ok {
+		return p.errorf("expected the enum's values in parentheses")
+	}
+	e := &schema.Enum{Name: name, SchemaName: orPublic(schemaName)}
+	for _, item := range splitTopLevel(group) {
+		if len(item) != 1 || item[0].kind != tokString {
+			return p.errorf("enum %q: expected a list of quoted values", name)
+		}
+		e.Values = append(e.Values, unquoteString(item[0].text, c.mysql))
+	}
+	c.s.Enums = append(c.s.Enums, e)
+	c.enums[name] = name
+	c.enums[e.SchemaName+"."+name] = name
+	return nil
+}
+
+func (c *sqlConverter) createTable(p *sqlParser) error {
+	p.accept("IF", "NOT", "EXISTS")
+	schemaName, name, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("expected a table name")
+	}
+	if p.peek("AS") || p.peek("PARTITION") || p.peek("OF") {
+		c.warn("skipped %s: only tables with column definitions are supported", p.summary())
+		return nil
+	}
+	group, ok := p.group()
+	if !ok {
+		return p.errorf("table %q: expected column definitions in parentheses", name)
+	}
+	t := &schema.Table{Name: name, SchemaName: orPublic(schemaName)}
+	key := t.SchemaName + "." + t.Name
+	if c.tables[key] != nil {
+		return p.errorf("table %q is created twice", name)
+	}
+	c.tables[key] = t
+	c.s.Tables = append(c.s.Tables, t)
+
+	for _, item := range splitTopLevel(group) {
+		if len(item) == 0 {
+			continue
+		}
+		ip := &sqlParser{st: statement{src: p.st.src, toks: item}, mysql: c.mysql}
+		if err := c.tableElement(ip, t, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableElement reads a column definition or a table constraint, in CREATE TABLE or
+// after ALTER TABLE ... ADD. In ALTER TABLE, a column definition must start with COLUMN
+// unless it can't be a constraint.
+func (c *sqlConverter) tableElement(p *sqlParser, t *schema.Table, alter bool) error {
+	constraintName := ""
+	if p.accept("CONSTRAINT") {
+		n, ok := p.name()
+		if !ok {
+			return p.errorf("table %q: expected a constraint name", t.Name)
+		}
+		constraintName = n
+	}
+	switch {
+	case p.accept("PRIMARY", "KEY"):
+		cols, err := c.keyColumns(p, t)
+		if err != nil {
+			return err
+		}
+		t.PrimaryKey = cols
+		for _, name := range cols {
+			if col := findColumn(t, name); col != nil {
+				col.PrimaryKey = true
+				col.NotNull = true
+			}
+		}
+	case p.accept("UNIQUE"):
+		if p.accept("KEY") || p.accept("INDEX") {
+			if !p.peekPunct("(") {
+				constraintName, _ = p.name()
+			}
+		}
+		cols, err := c.keyColumns(p, t)
+		if err != nil {
+			return err
+		}
+		c.addUnique(t, constraintName, cols)
+	case p.accept("FOREIGN", "KEY"):
+		if !p.peekPunct("(") {
+			if n, ok := p.name(); ok && constraintName == "" {
+				constraintName = n
+			}
+		}
+		cols, err := c.keyColumns(p, t)
+		if err != nil {
+			return err
+		}
+		if !p.accept("REFERENCES") {
+			return p.errorf("table %q: expected REFERENCES", t.Name)
+		}
+		if constraintName == "" {
+			constraintName = t.Name + "_" + strings.Join(cols, "_") + "_fkey"
+		}
+		return c.references(p, t, constraintName, cols)
+	case p.accept("CHECK"):
+		expr, ok := p.groupText()
+		if !ok {
+			return p.errorf("table %q: expected the check expression in parentheses", t.Name)
+		}
+		if constraintName == "" {
+			constraintName = c.uniqueCheckName(t, t.Name+"_check")
+		}
+		t.Checks = append(t.Checks, &schema.Check{Name: constraintName, Expr: expr})
+	case constraintName != "":
+		c.warn("skipped constraint %q of table %q: only primary key, unique, foreign key and check constraints are supported",
+			constraintName, t.Name)
+	case p.peek("KEY") || p.peek("INDEX"):
+		p.next()
+		name := ""
+		if !p.peekPunct("(") {
+			name, _ = p.name()
+		}
+		return c.inlineIndex(p, t, name)
+	case p.peek("FULLTEXT") || p.peek("SPATIAL") || p.peek("EXCLUDE") || p.peek("LIKE") || p.peek("PERIOD"):
+		c.warn("skipped %s in table %q: it is not supported", strings.ToUpper(p.cur().text), t.Name)
+	default:
+		if alter {
+			p.accept("COLUMN")
+			p.accept("IF", "NOT", "EXISTS")
+		}
+		return c.column(p, t)
+	}
+	return nil
+}
+
+// keyColumns reads a parenthesized list of column names, as in PRIMARY KEY (a, b).
+// Anything after a name, such as a MySQL prefix length, is ignored.
+func (c *sqlConverter) keyColumns(p *sqlParser, t *schema.Table) ([]string, error) {
+	group, ok := p.group()
+	if !ok {
+		return nil, p.errorf("table %q: expected column names in parentheses", t.Name)
+	}
+	var cols []string
+	for _, item := range splitTopLevel(group) {
+		if len(item) == 0 || (item[0].kind != tokWord && item[0].kind != tokIdent) {
+			return nil, p.errorf("table %q: expected a column name", t.Name)
+		}
+		cols = append(cols, c.identName(item[0]))
+	}
+	return cols, nil
+}
+
+// addUnique records a unique constraint: as the column's unique when it covers one
+// column and has the name the database would give it, otherwise as a unique index.
+func (c *sqlConverter) addUnique(t *schema.Table, name string, cols []string) {
+	if len(cols) == 1 {
+		defaultName := t.Name + "_" + cols[0] + "_key"
+		if c.mysql {
+			defaultName = cols[0]
+		}
+		if col := findColumn(t, cols[0]); col != nil && (name == "" || name == defaultName) {
+			col.Unique = true
+			return
+		}
+	}
+	if name == "" {
+		name = t.Name + "_" + strings.Join(cols, "_") + "_key"
+	}
+	t.Indexes = append(t.Indexes, &schema.Index{Name: name, Columns: cols, Unique: true})
+}
+
+// references reads the rest of a foreign key after REFERENCES.
+func (c *sqlConverter) references(p *sqlParser, t *schema.Table, name string, cols []string) error {
+	refSchema, refTable, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("foreign key %q: expected the referenced table", name)
+	}
+	fk := &schema.ForeignKey{Name: name, Columns: cols, References: refTable}
+	if refSchema != "" && refSchema != t.SchemaName {
+		fk.RefSchema = refSchema
+	}
+	if p.peekPunct("(") {
+		refCols, err := c.keyColumns(p, t)
+		if err != nil {
+			return err
+		}
+		fk.RefColumns = refCols
 	} else {
-		table.Name = match[1]
+		// The referenced table's primary key.
+		if target := c.tables[orPublic(refSchema)+"."+refTable]; target != nil && len(target.PrimaryKey) > 0 {
+			fk.RefColumns = append([]string(nil), target.PrimaryKey...)
+		} else {
+			c.warn("foreign key %q of table %q names no referenced columns; assuming %q", name, t.Name, "id")
+			fk.RefColumns = []string{"id"}
+		}
 	}
-
-	// Extract the content between outer parentheses
-	start := strings.Index(stmt, "(")
-	end := strings.LastIndex(stmt, ")")
-	if start == -1 || end == -1 {
-		return nil, fmt.Errorf("could not find column definitions in CREATE TABLE")
-	}
-
-	body := stmt[start+1 : end]
-	parts := splitColumnDefs(body)
-
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		upper := strings.ToUpper(part)
-
+	for !p.done() {
 		switch {
-		case strings.HasPrefix(upper, "PRIMARY KEY"):
-			cols := extractParenColumns(part)
-			table.PrimaryKey = cols
-		case strings.HasPrefix(upper, "CONSTRAINT") && strings.Contains(upper, "FOREIGN KEY"):
-			fk := parseForeignKeyConstraint(part)
-			if fk != nil {
-				table.ForeignKeys = append(table.ForeignKeys, fk)
-			}
-		case strings.HasPrefix(upper, "CONSTRAINT") && strings.Contains(upper, "CHECK"):
-			ck := parseCheckConstraint(part)
-			if ck != nil {
-				table.Checks = append(table.Checks, ck)
-			}
-		case strings.HasPrefix(upper, "UNIQUE"):
-			// skip inline UNIQUE constraints for now
+		case p.accept("ON", "DELETE"):
+			fk.OnDelete = normalizeAction(p.action())
+		case p.accept("ON", "UPDATE"):
+			fk.OnUpdate = normalizeAction(p.action())
 		default:
-			col := parseColumnDef(part)
-			if col != nil {
-				table.Columns = append(table.Columns, col)
-				if col.PrimaryKey {
-					table.PrimaryKey = append(table.PrimaryKey, col.Name)
-				}
+			p.next() // MATCH, DEFERRABLE, NOT VALID, ...
+		}
+	}
+	t.ForeignKeys = append(t.ForeignKeys, fk)
+	return nil
+}
+
+// inlineIndex reads a MySQL index declared in CREATE TABLE: KEY name (cols).
+func (c *sqlConverter) inlineIndex(p *sqlParser, t *schema.Table, name string) error {
+	p.accept("USING", "BTREE")
+	group, ok := p.group()
+	if !ok {
+		return p.errorf("table %q: expected the index columns in parentheses", t.Name)
+	}
+	cols, reason := c.indexColumns(group)
+	if reason != "" {
+		c.warn("skipped index %q on table %q: %s, which cadabra can't declare", name, t.Name, reason)
+		return nil
+	}
+	if name == "" {
+		name = cols[0]
+	}
+	t.Indexes = append(t.Indexes, &schema.Index{Name: name, Columns: cols})
+	return nil
+}
+
+// indexColumns returns the column names of an index's column list, or why the index
+// can't be declared: an expression, a prefix length, a sort order, an operator class.
+func (c *sqlConverter) indexColumns(group []token) ([]string, string) {
+	var cols []string
+	for _, item := range splitTopLevel(group) {
+		switch {
+		case len(item) == 1 && (item[0].kind == tokWord || item[0].kind == tokIdent):
+			cols = append(cols, c.identName(item[0]))
+		case len(item) == 2 && strings.EqualFold(item[1].text, "ASC"):
+			cols = append(cols, c.identName(item[0]))
+		case len(item) > 1 && strings.EqualFold(item[len(item)-1].text, "DESC"):
+			return nil, "it has DESC columns"
+		case len(item) > 1 && item[1].text == "(" && (item[0].kind == tokWord || item[0].kind == tokIdent) && c.mysql:
+			return nil, "it indexes a prefix of a column"
+		default:
+			return nil, "it indexes an expression or uses an operator class or collation"
+		}
+	}
+	if len(cols) == 0 {
+		return nil, "it has no columns"
+	}
+	return cols, ""
+}
+
+// columnStop are the words that end a column's type or default.
+var columnStop = map[string]bool{
+	"NOT": true, "NULL": true, "DEFAULT": true, "PRIMARY": true, "UNIQUE": true, "REFERENCES": true,
+	"CHECK": true, "CONSTRAINT": true, "COLLATE": true, "GENERATED": true, "AUTO_INCREMENT": true,
+	"COMMENT": true, "ON": true, "CHARSET": true, "VISIBLE": true, "INVISIBLE": true, "AS": true,
+	"KEY": true, "STORAGE": true, "COMPRESSION": true, "SRID": true,
+}
+
+func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
+	name, ok := p.name()
+	if !ok {
+		return p.errorf("table %q: expected a column name, found %q", t.Name, p.cur().text)
+	}
+	col := &schema.Column{Name: name}
+	typeText := p.textUntil(func(tok token, depth int) bool {
+		if depth > 0 || tok.kind != tokWord {
+			return false
+		}
+		w := strings.ToUpper(tok.text)
+		if w == "CHARACTER" {
+			return p.wordAfter(tok) == "SET"
+		}
+		return columnStop[w]
+	})
+	if typeText == "" {
+		return p.errorf("table %q: column %q has no type", t.Name, name)
+	}
+	col.Type = c.columnType(typeText, t, name)
+
+	autoIncrement := false
+	constraintName := ""
+	for !p.done() {
+		switch {
+		case p.accept("CONSTRAINT"):
+			constraintName, _ = p.name()
+			continue
+		case p.accept("NOT", "NULL"):
+			col.NotNull = true
+		case p.accept("NULL"):
+		case p.accept("DEFAULT"):
+			if p.accept("NULL") {
+				break
+			}
+			def := p.textUntil(func(tok token, depth int) bool {
+				return depth == 0 && tok.kind == tokWord && columnStop[strings.ToUpper(tok.text)]
+			})
+			if def != "" {
+				def = cleanDefault(def)
+				col.Default = &def
+			}
+		case p.accept("PRIMARY", "KEY"):
+			col.PrimaryKey = true
+			col.NotNull = true
+		case p.accept("UNIQUE"):
+			p.accept("KEY")
+			col.Unique = true
+		case p.accept("KEY"): // MySQL: KEY alone means PRIMARY KEY
+			col.PrimaryKey = true
+			col.NotNull = true
+		case p.accept("REFERENCES"):
+			fkName := constraintName
+			if fkName == "" {
+				fkName = t.Name + "_" + name + "_fkey"
+			}
+			sub := p.rest(func(tok token, depth int) bool {
+				return depth == 0 && tok.kind == tokWord && columnStop[strings.ToUpper(tok.text)] &&
+					!(strings.EqualFold(tok.text, "ON") || strings.EqualFold(tok.text, "NULL") ||
+						strings.EqualFold(tok.text, "DEFAULT") || strings.EqualFold(tok.text, "NOT"))
+			})
+			if err := c.references(sub, t, fkName, []string{name}); err != nil {
+				return err
+			}
+		case p.accept("CHECK"):
+			expr, ok := p.groupText()
+			if !ok {
+				return p.errorf("column %q: expected the check expression in parentheses", name)
+			}
+			ckName := constraintName
+			if ckName == "" {
+				ckName = c.uniqueCheckName(t, t.Name+"_"+name+"_check")
+			}
+			t.Checks = append(t.Checks, &schema.Check{Name: ckName, Expr: expr})
+		case p.accept("COLLATE"):
+			p.qualifiedName()
+		case p.accept("CHARACTER", "SET"), p.accept("CHARSET"):
+			p.next()
+		case p.accept("GENERATED", "ALWAYS", "AS", "IDENTITY"):
+			g := "always"
+			col.Generated = &g
+			col.NotNull = true
+			p.group()
+		case p.accept("GENERATED", "BY", "DEFAULT", "AS", "IDENTITY"):
+			g := "by_default"
+			col.Generated = &g
+			col.NotNull = true
+			p.group()
+		case p.accept("GENERATED", "ALWAYS", "AS"), p.accept("AS"):
+			p.group()
+			p.accept("STORED")
+			p.accept("VIRTUAL")
+			c.warn("column %q of table %q is a generated (computed) column, which cadabra can't declare. "+
+				"It is written as a plain column", name, t.Name)
+		case p.accept("AUTO_INCREMENT"):
+			autoIncrement = true
+		case p.accept("COMMENT"):
+			if p.cur().kind == tokString {
+				comment := unquoteString(p.next().text, c.mysql)
+				col.Comment = &comment
+			}
+		case p.accept("ON", "UPDATE"):
+			expr := p.textUntil(func(tok token, depth int) bool {
+				return depth == 0 && tok.kind == tokWord && columnStop[strings.ToUpper(tok.text)]
+			})
+			c.warn("column %q of table %q: ON UPDATE %s is not supported and was left out", name, t.Name, expr)
+		default:
+			p.next()
+		}
+		constraintName = ""
+	}
+
+	if autoIncrement {
+		c.makeAutoIncrement(col)
+	}
+	t.Columns = append(t.Columns, col)
+	if col.PrimaryKey && !contains(t.PrimaryKey, col.Name) {
+		t.PrimaryKey = append(t.PrimaryKey, col.Name)
+	}
+	return nil
+}
+
+// makeAutoIncrement turns an integer column filled by a sequence or AUTO_INCREMENT into
+// serial or bigserial, or another type into an identity column.
+func (c *sqlConverter) makeAutoIncrement(col *schema.Column) {
+	col.Default = nil
+	col.NotNull = true
+	if col.Type.Native == nil {
+		switch col.Type.Generic {
+		case "integer", "serial":
+			col.Type = schema.ColumnType{Generic: "serial"}
+			return
+		case "bigint", "bigserial":
+			col.Type = schema.ColumnType{Generic: "bigserial"}
+			return
+		}
+	}
+	g := "by_default"
+	col.Generated = &g
+}
+
+// uniqueCheckName returns name, or name with a number when the table already has a
+// check of that name, as PostgreSQL names unnamed checks.
+func (c *sqlConverter) uniqueCheckName(t *schema.Table, name string) string {
+	taken := func(n string) bool {
+		for _, ck := range t.Checks {
+			if ck.Name == n {
+				return true
+			}
+		}
+		return false
+	}
+	candidate := name
+	for i := 1; taken(candidate); i++ {
+		candidate = fmt.Sprintf("%s%d", name, i)
+	}
+	return candidate
+}
+
+func (c *sqlConverter) createIndex(p *sqlParser, unique bool) error {
+	p.accept("CONCURRENTLY")
+	p.accept("IF", "NOT", "EXISTS")
+	name := ""
+	if !p.peek("ON") {
+		name, _ = p.name()
+	}
+	if c.mysql && p.accept("USING") {
+		p.next()
+	}
+	if !p.accept("ON") {
+		return p.errorf("index %q: expected ON", name)
+	}
+	p.accept("ONLY")
+	schemaName, tableName, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("index %q: expected a table name", name)
+	}
+	t := c.tables[orPublic(schemaName)+"."+tableName]
+	if t == nil {
+		c.warn("skipped index %q: table %q is not created in this SQL", name, tableName)
+		return nil
+	}
+	method := ""
+	if p.accept("USING") {
+		method = strings.ToLower(p.next().text)
+	}
+	group, ok := p.group()
+	if !ok {
+		return p.errorf("index %q: expected the index columns in parentheses", name)
+	}
+	if c.mysql && p.accept("USING") {
+		method = strings.ToLower(p.next().text)
+	}
+	if method != "" && method != "btree" {
+		c.warn("skipped index %q on table %q: it is a %s index, which cadabra can't declare", name, t.Name, method)
+		return nil
+	}
+	cols, reason := c.indexColumns(group)
+	if reason != "" {
+		c.warn("skipped index %q on table %q: %s, which cadabra can't declare", name, t.Name, reason)
+		return nil
+	}
+	idx := &schema.Index{Name: name, Columns: cols, Unique: unique}
+	if idx.Name == "" {
+		idx.Name = t.Name + "_" + strings.Join(cols, "_") + "_idx"
+	}
+	for !p.done() {
+		switch {
+		case p.accept("WHERE"):
+			idx.Where = p.textUntil(func(token, int) bool { return false })
+		case p.accept("INCLUDE"):
+			c.warn("skipped index %q on table %q: it has INCLUDE columns, which cadabra can't declare", name, t.Name)
+			return nil
+		default:
+			p.next() // WITH (...), TABLESPACE, NULLS DISTINCT, ...
+		}
+	}
+	t.Indexes = append(t.Indexes, idx)
+	return nil
+}
+
+func (c *sqlConverter) alterTable(p *sqlParser) error {
+	p.accept("IF", "EXISTS")
+	p.accept("ONLY")
+	schemaName, tableName, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("ALTER TABLE: expected a table name")
+	}
+	p.acceptPunct("*")
+	t := c.tables[orPublic(schemaName)+"."+tableName]
+	if t == nil {
+		return nil // e.g. a table created elsewhere; nothing to add to
+	}
+	rest := p.st.toks[p.pos:]
+	for _, action := range splitTopLevel(rest) {
+		ap := &sqlParser{st: statement{src: p.st.src, toks: action}, mysql: c.mysql}
+		switch {
+		case ap.accept("ADD"):
+			if err := c.tableElement(ap, t, true); err != nil {
+				return err
+			}
+		case ap.accept("ALTER"):
+			ap.accept("COLUMN")
+			if err := c.alterColumn(ap, t); err != nil {
+				return err
 			}
 		}
 	}
-
-	return table, nil
+	return nil
 }
 
-func splitColumnDefs(body string) []string {
+var nextvalRe = regexp.MustCompile(`(?i)^nextval\(`)
+
+func (c *sqlConverter) alterColumn(p *sqlParser, t *schema.Table) error {
+	name, ok := p.name()
+	if !ok {
+		return p.errorf("table %q: ALTER COLUMN: expected a column name", t.Name)
+	}
+	col := findColumn(t, name)
+	if col == nil {
+		return nil
+	}
+	switch {
+	case p.accept("SET", "DEFAULT"):
+		def := cleanDefault(p.textUntil(func(token, int) bool { return false }))
+		if nextvalRe.MatchString(def) {
+			// The default of a serial column: pg_dump writes serial as a column
+			// filled from a sequence it owns.
+			c.makeAutoIncrement(col)
+			return nil
+		}
+		col.Default = &def
+	case p.accept("SET", "NOT", "NULL"):
+		col.NotNull = true
+	case p.accept("ADD", "GENERATED", "ALWAYS", "AS", "IDENTITY"):
+		g := "always"
+		col.Generated, col.NotNull, col.Default = &g, true, nil
+	case p.accept("ADD", "GENERATED", "BY", "DEFAULT", "AS", "IDENTITY"):
+		g := "by_default"
+		col.Generated, col.NotNull, col.Default = &g, true, nil
+	}
+	return nil
+}
+
+func (c *sqlConverter) commentOnColumn(p *sqlParser) error {
 	var parts []string
-	var current strings.Builder
-	depth := 0
-
-	for _, ch := range body {
-		switch ch {
-		case '(':
-			depth++
-			current.WriteRune(ch)
-		case ')':
-			depth--
-			current.WriteRune(ch)
-		case ',':
-			if depth == 0 {
-				parts = append(parts, current.String())
-				current.Reset()
-			} else {
-				current.WriteRune(ch)
-			}
-		default:
-			current.WriteRune(ch)
+	for {
+		n, ok := p.name()
+		if !ok {
+			return p.errorf("COMMENT ON COLUMN: expected a column name")
+		}
+		parts = append(parts, n)
+		if !p.acceptPunct(".") {
+			break
 		}
 	}
-
-	if s := strings.TrimSpace(current.String()); s != "" {
-		parts = append(parts, s)
+	if len(parts) < 2 || !p.accept("IS") {
+		return nil
 	}
-
-	return parts
+	schemaName := "public"
+	if len(parts) > 2 {
+		schemaName = parts[len(parts)-3]
+	}
+	t := c.tables[schemaName+"."+parts[len(parts)-2]]
+	if t == nil {
+		return nil
+	}
+	col := findColumn(t, parts[len(parts)-1])
+	if col == nil || p.cur().kind != tokString {
+		return nil
+	}
+	comment := unquoteString(p.next().text, c.mysql)
+	col.Comment = &comment
+	return nil
 }
 
-func parseColumnDef(def string) *schema.Column {
+// stringCastRe matches a string literal with a cast, as pg_dump writes defaults:
+// 'pending'::public.order_status or '{}'::jsonb.
+var stringCastRe = regexp.MustCompile(`^('(?:[^']|'')*')::[A-Za-z0-9_."\s\[\]()]+$`)
+
+// cleanDefault removes the cast pg_dump adds to a string default; the column's type
+// gives the literal its type.
+func cleanDefault(def string) string {
 	def = strings.TrimSpace(def)
-	if def == "" {
-		return nil
+	if m := stringCastRe.FindStringSubmatch(def); m != nil {
+		return m[1]
 	}
-
-	// Tokenize. respect quoted identifiers
-	tokens := tokenize(def)
-	if len(tokens) < 2 {
-		return nil
-	}
-
-	col := &schema.Column{
-		Name: unquote(tokens[0]),
-	}
-
-	// Parse type
-	typeStr := tokens[1]
-	// Handle parameterized types like VARCHAR(255)
-	if len(tokens) > 2 && strings.HasPrefix(tokens[2], "(") {
-		typeStr += tokens[2]
-		tokens = append(tokens[:2], tokens[3:]...)
-	}
-
-	// Map SQL type to generic
-	col.Type = sqlTypeToGeneric(typeStr)
-
-	// Parse remaining tokens for constraints
-	upper := strings.ToUpper(strings.Join(tokens[2:], " "))
-
-	if strings.Contains(upper, "PRIMARY KEY") {
-		col.PrimaryKey = true
-		col.NotNull = true
-	}
-	if strings.Contains(upper, "NOT NULL") {
-		col.NotNull = true
-	}
-	if strings.Contains(upper, "UNIQUE") {
-		col.Unique = true
-	}
-	if strings.Contains(upper, "SERIAL") || strings.Contains(upper, "AUTO_INCREMENT") {
-		col.Type = schema.ColumnType{Generic: "serial"}
-	}
-
-	// Extract DEFAULT
-	if idx := strings.Index(upper, "DEFAULT "); idx != -1 {
-		rest := strings.Join(tokens[2:], " ")
-		defIdx := strings.Index(strings.ToUpper(rest), "DEFAULT ")
-		if defIdx != -1 {
-			defaultVal := strings.TrimSpace(rest[defIdx+8:])
-			// Trim trailing constraints
-			for _, kw := range []string{" NOT NULL", " NULL", " UNIQUE", " PRIMARY KEY", " CHECK", " REFERENCES"} {
-				if i := strings.Index(strings.ToUpper(defaultVal), kw); i != -1 {
-					defaultVal = strings.TrimSpace(defaultVal[:i])
-				}
-			}
-			col.Default = &defaultVal
-		}
-	}
-
-	return col
+	return def
 }
 
-func sqlTypeToGeneric(sqlType string) schema.ColumnType {
-	upper := strings.ToUpper(strings.TrimSpace(sqlType))
+var typeParamsRe = regexp.MustCompile(`\(([^()]*)\)`)
 
-	// Handle parameterized types
-	if idx := strings.Index(upper, "("); idx != -1 {
-		baseName := upper[:idx]
-		params := upper[idx+1 : len(upper)-1]
-		generic := mapSQLTypeName(baseName)
-		return schema.ColumnType{
-			Generic:    generic,
-			Parameters: parseParams(params),
-		}
+// columnType converts a SQL type, as written, to a ColumnType: a generic type when there
+// is one, an enum declared in the same SQL, or else a native type kept as written.
+func (c *sqlConverter) columnType(raw string, t *schema.Table, column string) schema.ColumnType {
+	raw = strings.Join(strings.Fields(raw), " ")
+	native := func() schema.ColumnType {
+		n := raw
+		return schema.ColumnType{Native: &n}
 	}
 
-	generic := mapSQLTypeName(upper)
+	// Enums, by their name with or without a schema.
+	enumName := strings.ReplaceAll(raw, `"`, "")
+	if e, ok := c.enums[enumName]; ok {
+		return schema.ColumnType{Generic: "enum." + e}
+	}
+	if e, ok := c.enums[strings.ToLower(enumName)]; ok && !c.mysql && !strings.Contains(raw, `"`) {
+		return schema.ColumnType{Generic: "enum." + e}
+	}
+
+	lower := strings.ToLower(raw)
+	var params []string
+	if m := typeParamsRe.FindStringSubmatchIndex(lower); m != nil {
+		params = parseParams(lower[m[2]:m[3]])
+		lower = strings.Join(strings.Fields(lower[:m[0]]+" "+lower[m[1]:]), " ")
+	}
+	if schema.ValidateTypeParameters(params) != nil {
+		return native()
+	}
+
+	generic := map[string]string{
+		"integer": "integer", "int": "integer", "int4": "integer",
+		"bigint": "bigint", "int8": "bigint",
+		"smallint": "smallint", "int2": "smallint",
+		"serial": "serial", "serial4": "serial", "bigserial": "bigserial", "serial8": "bigserial",
+		"boolean": "boolean", "bool": "boolean",
+		"text":    "text",
+		"varchar": "varchar", "character varying": "varchar",
+		"char": "char", "character": "char", "bpchar": "char",
+		"numeric": "numeric", "decimal": "numeric",
+		"real": "float", "float4": "float",
+		"double precision": "double", "double": "double", "float8": "double",
+		"timestamp": "timestamp", "timestamp without time zone": "timestamp",
+		"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
+		"date": "date",
+		"time": "time", "time without time zone": "time",
+		"uuid": "uuid", "json": "json", "jsonb": "jsonb", "bytea": "bytea", "blob": "blob",
+	}[lower]
+
+	switch {
+	case lower == "float" && len(params) == 0:
+		// PostgreSQL's float is double precision; MySQL's is single precision.
+		if c.mysql {
+			return schema.ColumnType{Generic: "float"}
+		}
+		return schema.ColumnType{Generic: "double"}
+	case lower == "tinyint" && c.mysql && len(params) == 1 && params[0] == "1":
+		return schema.ColumnType{Generic: "boolean"}
+	case generic == "":
+		return native()
+	case generic == "varchar" || generic == "char" || generic == "numeric":
+		return schema.ColumnType{Generic: generic, Parameters: params}
+	case len(params) > 0 && c.mysql && (generic == "integer" || generic == "bigint" || generic == "smallint"):
+		// MySQL's display width, e.g. int(11), doesn't change the type.
+		return schema.ColumnType{Generic: generic}
+	case len(params) > 0:
+		return native()
+	}
 	return schema.ColumnType{Generic: generic}
 }
 
-func mapSQLTypeName(name string) string {
-	mapping := map[string]string{
-		"INT":              "integer",
-		"INTEGER":          "integer",
-		"BIGINT":           "bigint",
-		"SMALLINT":         "smallint",
-		"SERIAL":           "serial",
-		"BIGSERIAL":        "bigserial",
-		"BOOLEAN":          "boolean",
-		"BOOL":             "boolean",
-		"TEXT":             "text",
-		"VARCHAR":          "varchar",
-		"CHARACTER VARYING": "varchar",
-		"CHAR":             "char",
-		"CHARACTER":        "char",
-		"NUMERIC":          "numeric",
-		"DECIMAL":          "numeric",
-		"REAL":             "float",
-		"FLOAT":            "float",
-		"DOUBLE PRECISION": "double",
-		"DOUBLE":           "double",
-		"TIMESTAMP":        "timestamp",
-		"TIMESTAMPTZ":      "timestamptz",
-		"DATE":             "date",
-		"TIME":             "time",
-		"UUID":             "uuid",
-		"JSON":             "json",
-		"JSONB":            "jsonb",
-		"BYTEA":            "bytea",
-		"BLOB":             "blob",
-		"TINYINT":          "boolean",
+func orPublic(schemaName string) string {
+	if schemaName == "" {
+		return "public"
 	}
-
-	if g, ok := mapping[strings.ToUpper(name)]; ok {
-		return g
-	}
-	return strings.ToLower(name)
+	return schemaName
 }
 
-func parseCreateIndex(stmt string) (*schema.Index, string, error) {
-	re := regexp.MustCompile(`(?i)CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["\x60]?(\w+)["\x60]?\s+ON\s+["\x60]?(\w+)["\x60]?\s*\(([^)]+)\)`)
-	match := re.FindStringSubmatch(stmt)
-	if match == nil {
-		return nil, "", fmt.Errorf("could not parse CREATE INDEX")
-	}
-
-	idx := &schema.Index{
-		Name:   match[2],
-		Unique: strings.TrimSpace(match[1]) != "",
-	}
-
-	cols := strings.Split(match[4], ",")
-	for _, c := range cols {
-		c = strings.TrimSpace(unquote(strings.TrimSpace(c)))
-		if c != "" {
-			idx.Columns = append(idx.Columns, c)
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
 		}
 	}
-
-	return idx, match[3], nil
+	return false
 }
 
-func parseCreateEnum(stmt string) (*schema.Enum, error) {
-	re := regexp.MustCompile(`(?i)CREATE\s+TYPE\s+["\x60]?(\w+)["\x60]?\s+AS\s+ENUM\s*\(([^)]+)\)`)
-	match := re.FindStringSubmatch(stmt)
-	if match == nil {
-		return nil, fmt.Errorf("could not parse CREATE TYPE ... AS ENUM")
-	}
+// sqlParser reads one statement's tokens.
+type sqlParser struct {
+	st    statement
+	pos   int
+	mysql bool
+}
 
-	e := &schema.Enum{
-		Name:       match[1],
-		SchemaName: "public",
-	}
+func (p *sqlParser) done() bool { return p.pos >= len(p.st.toks) }
 
-	vals := strings.Split(match[2], ",")
-	for _, v := range vals {
-		v = strings.TrimSpace(v)
-		v = strings.Trim(v, "'\"")
-		if v != "" {
-			e.Values = append(e.Values, v)
+func (p *sqlParser) cur() token {
+	if p.done() {
+		return token{kind: tokPunct}
+	}
+	return p.st.toks[p.pos]
+}
+
+func (p *sqlParser) next() token {
+	t := p.cur()
+	if !p.done() {
+		p.pos++
+	}
+	return t
+}
+
+// peek reports whether the next tokens are the keywords words, ignoring case.
+func (p *sqlParser) peek(words ...string) bool {
+	for i, w := range words {
+		j := p.pos + i
+		if j >= len(p.st.toks) || p.st.toks[j].kind != tokWord || !strings.EqualFold(p.st.toks[j].text, w) {
+			return false
 		}
 	}
-
-	return e, nil
+	return true
 }
 
-func parseForeignKeyConstraint(def string) *schema.ForeignKey {
-	re := regexp.MustCompile(`(?i)CONSTRAINT\s+["\x60]?(\w+)["\x60]?\s+FOREIGN\s+KEY\s*\(([^)]+)\)\s+REFERENCES\s+["\x60]?(\w+)["\x60]?\s*\(([^)]+)\)`)
-	match := re.FindStringSubmatch(def)
-	if match == nil {
-		return nil
+// accept consumes the keywords words if they come next.
+func (p *sqlParser) accept(words ...string) bool {
+	if !p.peek(words...) {
+		return false
 	}
-
-	fk := &schema.ForeignKey{
-		Name:       match[1],
-		Columns:    extractCols(match[2]),
-		References: match[3],
-		RefColumns: extractCols(match[4]),
-	}
-
-	upper := strings.ToUpper(def)
-	if strings.Contains(upper, "ON DELETE CASCADE") {
-		fk.OnDelete = "cascade"
-	} else if strings.Contains(upper, "ON DELETE SET NULL") {
-		fk.OnDelete = "set null"
-	} else if strings.Contains(upper, "ON DELETE RESTRICT") {
-		fk.OnDelete = "restrict"
-	}
-
-	if strings.Contains(upper, "ON UPDATE CASCADE") {
-		fk.OnUpdate = "cascade"
-	} else if strings.Contains(upper, "ON UPDATE SET NULL") {
-		fk.OnUpdate = "set null"
-	}
-
-	return fk
+	p.pos += len(words)
+	return true
 }
 
-func parseCheckConstraint(def string) *schema.Check {
-	re := regexp.MustCompile(`(?i)CONSTRAINT\s+["\x60]?(\w+)["\x60]?\s+CHECK\s*\((.+)\)`)
-	match := re.FindStringSubmatch(def)
-	if match == nil {
-		return nil
-	}
-
-	return &schema.Check{
-		Name: match[1],
-		Expr: strings.TrimSpace(match[2]),
-	}
+func (p *sqlParser) peekPunct(s string) bool {
+	return !p.done() && p.cur().kind == tokPunct && p.cur().text == s
 }
 
-func extractCols(s string) []string {
-	parts := strings.Split(s, ",")
-	var cols []string
-	for _, p := range parts {
-		c := strings.TrimSpace(unquote(strings.TrimSpace(p)))
-		if c != "" {
-			cols = append(cols, c)
+func (p *sqlParser) acceptPunct(s string) bool {
+	if !p.peekPunct(s) {
+		return false
+	}
+	p.pos++
+	return true
+}
+
+// wordAfter returns the word following tok, upper-cased, or "".
+func (p *sqlParser) wordAfter(tok token) string {
+	for i, t := range p.st.toks {
+		if t.start == tok.start && i+1 < len(p.st.toks) && p.st.toks[i+1].kind == tokWord {
+			return strings.ToUpper(p.st.toks[i+1].text)
 		}
 	}
-	return cols
+	return ""
 }
 
-func extractParenColumns(s string) []string {
-	start := strings.Index(s, "(")
-	end := strings.LastIndex(s, ")")
-	if start == -1 || end == -1 {
-		return nil
+// name reads a name: unquoted (folded to lower case, except on MySQL) or quoted.
+func (p *sqlParser) name() (string, bool) {
+	t := p.cur()
+	if t.kind != tokWord && t.kind != tokIdent {
+		return "", false
 	}
-	return extractCols(s[start+1 : end])
+	p.pos++
+	return (&sqlConverter{mysql: p.mysql}).identName(t), true
 }
 
-func tokenize(s string) []string {
-	var tokens []string
-	var current strings.Builder
-	inQuote := false
-	quoteChar := rune(0)
-	inParen := 0
+// identName returns the name a word or quoted-name token stands for.
+func (c *sqlConverter) identName(t token) string {
+	if t.kind == tokIdent {
+		q := t.text[:1]
+		inner := t.text[1:]
+		inner = strings.TrimSuffix(inner, q)
+		return strings.ReplaceAll(inner, q+q, q)
+	}
+	if c.mysql {
+		return t.text
+	}
+	return strings.ToLower(t.text)
+}
 
-	for _, ch := range s {
-		switch {
-		case inQuote:
-			current.WriteRune(ch)
-			if ch == quoteChar {
-				inQuote = false
+// qualifiedName reads name or schema.name.
+func (p *sqlParser) qualifiedName() (schemaName, name string, ok bool) {
+	first, ok := p.name()
+	if !ok {
+		return "", "", false
+	}
+	if p.acceptPunct(".") {
+		second, ok := p.name()
+		if !ok {
+			return "", "", false
+		}
+		return first, second, true
+	}
+	return "", first, true
+}
+
+// group reads a parenthesized group and returns the tokens inside it.
+func (p *sqlParser) group() ([]token, bool) {
+	if !p.peekPunct("(") {
+		return nil, false
+	}
+	start := p.pos
+	depth := 0
+	for !p.done() {
+		t := p.next()
+		if t.kind != tokPunct {
+			continue
+		}
+		switch t.text {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 {
+				return p.st.toks[start+1 : p.pos-1], true
 			}
-		case ch == '"' || ch == '`' || ch == '\'':
-			inQuote = true
-			quoteChar = ch
-			current.WriteRune(ch)
-		case ch == '(':
-			inParen++
-			current.WriteRune(ch)
-		case ch == ')':
-			inParen--
-			current.WriteRune(ch)
-		case ch == ' ' || ch == '\t' || ch == '\n':
-			if inParen > 0 {
-				current.WriteRune(ch)
-			} else if current.Len() > 0 {
-				tokens = append(tokens, current.String())
-				current.Reset()
-			}
-		default:
-			current.WriteRune(ch)
 		}
 	}
-
-	if current.Len() > 0 {
-		tokens = append(tokens, current.String())
-	}
-
-	return tokens
+	return p.st.toks[start+1:], true
 }
 
-func unquote(s string) string {
-	s = strings.Trim(s, "\"")
-	s = strings.Trim(s, "`")
-	return s
+// groupText reads a parenthesized group and returns the source text inside it.
+func (p *sqlParser) groupText() (string, bool) {
+	toks, ok := p.group()
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(p.text(toks)), true
+}
+
+// textUntil consumes tokens until stop reports true for one (at its parenthesis depth)
+// and returns their source text.
+func (p *sqlParser) textUntil(stop func(tok token, depth int) bool) string {
+	start := p.pos
+	depth := 0
+	for !p.done() {
+		t := p.cur()
+		if stop(t, depth) {
+			break
+		}
+		if t.kind == tokPunct {
+			switch t.text {
+			case "(":
+				depth++
+			case ")":
+				depth--
+			}
+		}
+		p.pos++
+	}
+	return strings.TrimSpace(p.text(p.st.toks[start:p.pos]))
+}
+
+// rest consumes tokens until stop and returns a parser for them.
+func (p *sqlParser) rest(stop func(tok token, depth int) bool) *sqlParser {
+	start := p.pos
+	p.textUntil(stop)
+	return &sqlParser{st: statement{src: p.st.src, toks: p.st.toks[start:p.pos]}, mysql: p.mysql}
+}
+
+// action reads a referential action: CASCADE, SET NULL, SET DEFAULT, RESTRICT or NO ACTION.
+func (p *sqlParser) action() string {
+	switch {
+	case p.accept("SET", "NULL"):
+		return "set null"
+	case p.accept("SET", "DEFAULT"):
+		return "set default"
+	case p.accept("NO", "ACTION"):
+		return "no action"
+	}
+	return strings.ToLower(p.next().text)
+}
+
+// text returns the source text spanned by toks.
+func (p *sqlParser) text(toks []token) string {
+	if len(toks) == 0 {
+		return ""
+	}
+	return p.st.src[toks[0].start:toks[len(toks)-1].end]
+}
+
+// summary is the start of the statement, up to the name of the object it is about,
+// for messages, e.g. CREATE FUNCTION public.touch_updated_at.
+func (p *sqlParser) summary() string {
+	toks := p.st.toks
+	end := 0
+	for end < len(toks) && toks[end].kind == tokWord && isKeyword(toks[end].text) {
+		end++
+	}
+	// The name: words or quoted names joined by dots.
+	for end < len(toks) && (toks[end].kind == tokWord || toks[end].kind == tokIdent) {
+		end++
+		if end < len(toks) && toks[end].text == "." {
+			end++
+			continue
+		}
+		break
+	}
+	if end == 0 {
+		end = min(len(toks), 3)
+	}
+	return p.text(toks[:end])
+}
+
+// summaryKeywords are the words summary skips to reach an object's name.
+var summaryKeywords = map[string]bool{
+	"CREATE": true, "OR": true, "REPLACE": true, "MATERIALIZED": true, "VIEW": true, "FUNCTION": true,
+	"PROCEDURE": true, "TRIGGER": true, "DOMAIN": true, "EXTENSION": true, "POLICY": true, "RULE": true,
+	"TYPE": true, "TABLE": true, "INDEX": true, "UNIQUE": true, "FULLTEXT": true, "SPATIAL": true,
+	"IF": true, "NOT": true, "EXISTS": true, "CONSTRAINT": true, "UNLOGGED": true,
+}
+
+func isKeyword(w string) bool {
+	return summaryKeywords[strings.ToUpper(w)]
+}
+
+func (p *sqlParser) errorf(format string, args ...any) error {
+	s := strings.Join(strings.Fields(p.st.src), " ")
+	if len(s) > 80 {
+		s = s[:77] + "..."
+	}
+	return fmt.Errorf("%s, in: %s", fmt.Sprintf(format, args...), s)
+}
+
+// splitTopLevel splits tokens at commas outside parentheses.
+func splitTopLevel(toks []token) [][]token {
+	var out [][]token
+	depth, start := 0, 0
+	for i, t := range toks {
+		if t.kind != tokPunct {
+			continue
+		}
+		switch t.text {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case ",":
+			if depth == 0 {
+				out = append(out, toks[start:i])
+				start = i + 1
+			}
+		}
+	}
+	if start < len(toks) {
+		out = append(out, toks[start:])
+	}
+	return out
 }
