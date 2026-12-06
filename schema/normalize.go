@@ -29,35 +29,62 @@ type Dialect int
 
 const (
 	// DialectStandard is PostgreSQL's: 'x' is a string and "x" a quoted name.
-	DialectStandard Dialect = iota
+	DialectStandard Dialect = 0
 	// DialectMySQL is MySQL's by default: 'x' and "x" are strings, in which a backslash
 	// escapes the next character, and `x` is a quoted name.
-	DialectMySQL
+	DialectMySQL Dialect = 1
+
+	dialectANSIQuotes         Dialect = 2
+	dialectNoBackslashEscapes Dialect = 4
+
 	// DialectMySQLANSIQuotes is MySQL's with ANSI_QUOTES in sql_mode: "x" is a quoted
 	// name, like `x`.
-	DialectMySQLANSIQuotes
+	DialectMySQLANSIQuotes = DialectMySQL | dialectANSIQuotes
+	// DialectMySQLNoBackslashEscapes is MySQL's with NO_BACKSLASH_ESCAPES in sql_mode:
+	// a backslash in a string is a backslash.
+	DialectMySQLNoBackslashEscapes = DialectMySQL | dialectNoBackslashEscapes
 )
 
-// DialectOf returns the dialect of a database type. ansiQuotes says whether a MySQL
-// server reads double quotes as names (sql_mode ANSI_QUOTES).
-func DialectOf(dbType string, ansiQuotes bool) Dialect {
-	switch {
-	case dbType != "mysql":
+// DialectOf returns the dialect of a database type. sqlMode is a MySQL server's
+// sql_mode, a comma-separated list, of which ANSI_QUOTES and NO_BACKSLASH_ESCAPES
+// change how expressions are read.
+func DialectOf(dbType, sqlMode string) Dialect {
+	if dbType != "mysql" {
 		return DialectStandard
-	case ansiQuotes:
-		return DialectMySQLANSIQuotes
 	}
-	return DialectMySQL
+	d := DialectMySQL
+	if HasSQLMode(sqlMode, "ANSI_QUOTES") {
+		d |= dialectANSIQuotes
+	}
+	if HasSQLMode(sqlMode, "NO_BACKSLASH_ESCAPES") {
+		d |= dialectNoBackslashEscapes
+	}
+	return d
 }
 
-func (d Dialect) mysql() bool { return d != DialectStandard }
+// HasSQLMode reports whether a MySQL sql_mode value, a comma-separated list, has mode.
+func HasSQLMode(sqlMode, mode string) bool {
+	for _, m := range strings.Split(sqlMode, ",") {
+		if strings.EqualFold(strings.TrimSpace(m), mode) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d Dialect) mysql() bool      { return d&DialectMySQL != 0 }
+func (d Dialect) ansiQuotes() bool { return d&dialectANSIQuotes != 0 }
+
+// backslashEscapes reports whether a backslash in a string escapes the next character.
+func (d Dialect) backslashEscapes() bool { return d.mysql() && d&dialectNoBackslashEscapes == 0 }
 
 // standardStrings rewrites a MySQL expression's string literals in standard form, as
 // MySQL reports them: in single quotes, with a single quote inside written as two. A
 // string in double quotes (without ANSI_QUOTES) becomes one in single quotes, and \'
 // and \" inside a string are written as the quote itself. Other backslash escapes, and
-// names in backticks or (with ANSI_QUOTES) double quotes, are kept as they are. A
-// standard expression is returned unchanged.
+// names in backticks or (with ANSI_QUOTES) double quotes, are kept as they are. With
+// NO_BACKSLASH_ESCAPES, a backslash is a backslash, which MySQL reports escaped, so it
+// is written as two. A standard expression is returned unchanged.
 func standardStrings(s string, d Dialect) string {
 	if !d.mysql() || !strings.ContainsAny(s, `'"`) {
 		return s
@@ -66,12 +93,13 @@ func standardStrings(s string, d Dialect) string {
 	for i := 0; i < len(s); {
 		c := s[i]
 		switch {
-		case c == '`' || (c == '"' && d == DialectMySQLANSIQuotes):
+		case c == '`' || (c == '"' && d.ansiQuotes()):
 			end := quotedEndIn(s, i, c, false)
 			b.WriteString(s[i:end])
 			i = end
 		case c == '\'' || c == '"':
-			end := quotedEndIn(s, i, c, true)
+			escapes := d.backslashEscapes()
+			end := quotedEndIn(s, i, c, escapes)
 			closed := end-i >= 2 && s[end-1] == c
 			body := s[i+1 : end]
 			if closed {
@@ -80,6 +108,8 @@ func standardStrings(s string, d Dialect) string {
 			b.WriteByte('\'')
 			for j := 0; j < len(body); j++ {
 				switch ch := body[j]; {
+				case ch == '\\' && !escapes:
+					b.WriteString(`\\`)
 				case ch == '\\' && j+1 < len(body) && (body[j+1] == '\'' || body[j+1] == '"'):
 					if body[j+1] == '\'' {
 						b.WriteString("''")
@@ -488,7 +518,9 @@ func exprKey(expr string) string {
 
 // exprKeyIn returns the form of an expression in dialect d that ExprEqualIn compares.
 func exprKeyIn(d Dialect, expr string) string {
-	s, literals := protectLiterals(NormalizeCheckExprIn(d, expr), true, d)
+	// NormalizeCheckExprIn has written the strings in standard form, with backslashes
+	// escaped, so they are read again with backslash escapes.
+	s, literals := protectLiterals(NormalizeCheckExprIn(d, expr), true, d&^dialectNoBackslashEscapes)
 	s = lowerOutsideQuotes(s)
 	s = mapOutsideQuotes(s, func(part string) string {
 		part = backtickNameRe.ReplaceAllString(part, "$1")

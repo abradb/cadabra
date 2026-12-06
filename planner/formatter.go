@@ -375,7 +375,11 @@ func describeForeignKey(fk *schema.ForeignKey) string {
 
 // planDialect returns the dialect of the plan's expressions.
 func planDialect(plan *Plan) schema.Dialect {
-	return schema.DialectOf(dbTypeOf(plan), plan.Current != nil && plan.Current.ANSIQuotes)
+	sqlMode := ""
+	if plan.Current != nil {
+		sqlMode = plan.Current.SQLMode
+	}
+	return schema.DialectOf(dbTypeOf(plan), sqlMode)
 }
 
 // dbTypeOf returns the plan's database type, or "" when it isn't known.

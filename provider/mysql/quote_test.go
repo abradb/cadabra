@@ -128,8 +128,24 @@ func TestMapType_RejectsNonNumericParameters(t *testing.T) {
 
 func TestMySQLDefault_EscapesLiteral(t *testing.T) {
 	def := `it's a\b`
-	got := mysqlDefault(&def, "varchar", "")
+	got := mysqlDefault(&def, "varchar", "", false)
 	if got == nil || *got != `'it''s a\\b'` {
 		t.Fatalf("mysqlDefault = %v", got)
+	}
+	// With NO_BACKSLASH_ESCAPES a backslash is a backslash.
+	if got := mysqlDefault(&def, "varchar", "", true); got == nil || *got != `'it''s a\b'` {
+		t.Fatalf("mysqlDefault = %v", got)
+	}
+}
+
+func TestRawLiterals(t *testing.T) {
+	for in, want := range map[string]string{
+		`x <> 'a\\' OR y = 'it''s'`:   `x <> 'a\' OR y = 'it''s'`,
+		`y = 'a\nb' AND z LIKE 'a\%'`: "y = 'a\nb' AND z LIKE 'a\\%'",
+		"`a\\b` = 'c'":                "`a\\b` = 'c'",
+	} {
+		if got := rawLiterals(in); got != want {
+			t.Errorf("rawLiterals(%s) = %q, want %q", in, got, want)
+		}
 	}
 }

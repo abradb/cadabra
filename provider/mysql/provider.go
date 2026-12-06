@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -31,6 +30,11 @@ type MySQLProvider struct {
 	config   map[string]string
 	database string
 	reserved map[string]bool // reserved words, read by Introspect
+
+	// noBackslashEscapes is set by Introspect when the connection's sql_mode has
+	// NO_BACKSLASH_ESCAPES: the string literals of the expressions and defaults it reads
+	// are then written as the connection reads them, with a backslash as a backslash.
+	noBackslashEscapes bool
 }
 
 func (p *MySQLProvider) Name() string {
@@ -170,12 +174,13 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 		schemaNames = []string{"public"}
 	}
 	p.reserved = reservedWords(p.db)
-	// Declared expressions are compared knowing whether double quotes are strings or
-	// names, as they are for this connection.
+	// Declared expressions are read as this connection reads them: whether double
+	// quotes are strings or names, and whether a backslash escapes.
 	var sqlMode string
 	if err := p.db.QueryRow(`SELECT @@SESSION.sql_mode`).Scan(&sqlMode); err == nil {
-		result.ANSIQuotes = hasSQLMode(sqlMode, "ANSI_QUOTES")
+		result.SQLMode = sqlMode
 	}
+	p.noBackslashEscapes = schema.HasSQLMode(sqlMode, "NO_BACKSLASH_ESCAPES")
 	seen := map[string]bool{}
 	for _, name := range schemaNames {
 		database, label := p.database, "public"
@@ -304,16 +309,6 @@ func isConnectionError(err error) bool {
 	case errors.Is(err, driver.ErrBadConn), errors.Is(err, mysql.ErrInvalidConn),
 		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &netErr):
 		return true
-	}
-	return false
-}
-
-// hasSQLMode reports whether a sql_mode value, a comma-separated list, has mode.
-func hasSQLMode(sqlMode, mode string) bool {
-	for _, m := range strings.Split(sqlMode, ",") {
-		if strings.EqualFold(strings.TrimSpace(m), mode) {
-			return true
-		}
 	}
 	return false
 }

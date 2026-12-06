@@ -160,7 +160,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		}
 		warnings = append(warnings, viewWarnings...)
 	}
-	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.ANSIQuotes))...)
+	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.SQLMode))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 
 	// 4. Generate SQL

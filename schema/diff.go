@@ -61,7 +61,7 @@ func Diff(desired, current *Schema) []Operation {
 		if !exists {
 			continue
 		}
-		ops = append(ops, diffTable(dt, ct, desired.Database.Type, DialectOf(desired.Database.Type, current.ANSIQuotes))...)
+		ops = append(ops, diffTable(dt, ct, desired.Database.Type, DialectOf(desired.Database.Type, current.SQLMode))...)
 	}
 
 	// Foreign keys that use a primary key or unique key being dropped or replaced must

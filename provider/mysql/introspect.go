@@ -115,7 +115,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database, tableCollation s
 		col := &schema.Column{
 			Name:    colName,
 			NotNull: isNullable == "NO",
-			Default: mysqlDefault(colDefault, dataType, extra),
+			Default: mysqlDefault(colDefault, dataType, extra, p.noBackslashEscapes),
 		}
 		if comment != "" {
 			col.Comment = &comment
@@ -136,7 +136,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database, tableCollation s
 		// A computed column: EXTRA says VIRTUAL GENERATED or STORED GENERATED, and the
 		// expression is escaped like a check clause.
 		if strings.Contains(extra, "VIRTUAL GENERATED") || strings.Contains(extra, "STORED GENERATED") {
-			expr := schema.NormalizeCheckExprIn(schema.DialectMySQL, cleanCheckClause(generation.String, p.reserved))
+			expr := p.expression(generation.String)
 			col.Computed = &expr
 			col.Stored = strings.Contains(extra, "STORED GENERATED")
 			col.Default = nil
@@ -364,11 +364,93 @@ func (p *MySQLProvider) introspectChecks(db *sql.DB, database string, table *sch
 		}
 		table.Checks = append(table.Checks, &schema.Check{
 			Name: name,
-			Expr: schema.NormalizeCheckExprIn(schema.DialectMySQL, cleanCheckClause(clause, p.reserved)),
+			Expr: p.expression(clause),
 		})
 	}
 
 	return rows.Err()
+}
+
+// expression returns a check clause or computed column expression as introspection
+// reports it (see cleanCheckClause). With NO_BACKSLASH_ESCAPES its string literals are
+// written as the connection reads them (see rawLiterals).
+func (p *MySQLProvider) expression(clause string) string {
+	expr := schema.NormalizeCheckExprIn(schema.DialectMySQL, cleanCheckClause(clause, p.reserved))
+	if p.noBackslashEscapes {
+		expr = rawLiterals(expr)
+	}
+	return expr
+}
+
+// rawLiterals rewrites the backslash escapes in an expression's string literals as the
+// characters they stand for, for a connection with NO_BACKSLASH_ESCAPES, where a
+// backslash is a backslash: 'a\\b' becomes 'a\b' and 'x\ny' has a newline. A quote
+// stays doubled. \% and \_ keep their backslash, as MySQL does.
+func rawLiterals(expr string) string {
+	var b strings.Builder
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		switch c {
+		case '`':
+			end := i + 1
+			for end < len(expr) && expr[end] != '`' {
+				end++
+			}
+			end = min(end+1, len(expr))
+			b.WriteString(expr[i:end])
+			i = end
+		case '\'':
+			b.WriteByte(c)
+			i++
+			for i < len(expr) {
+				ch := expr[i]
+				if ch == '\'' {
+					if i+1 < len(expr) && expr[i+1] == '\'' {
+						b.WriteString("''")
+						i += 2
+						continue
+					}
+					b.WriteByte(ch)
+					i++
+					break
+				}
+				if ch == '\\' && i+1 < len(expr) {
+					b.WriteString(unescapeMySQL(expr[i+1]))
+					i += 2
+					continue
+				}
+				b.WriteByte(ch)
+				i++
+			}
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}
+
+// unescapeMySQL returns what a backslash followed by c stands for in a MySQL string.
+func unescapeMySQL(c byte) string {
+	switch c {
+	case '0':
+		return "\x00"
+	case 'b':
+		return "\b"
+	case 'n':
+		return "\n"
+	case 'r':
+		return "\r"
+	case 't':
+		return "\t"
+	case 'Z':
+		return "\x1a"
+	case '\'':
+		return "''"
+	case '%', '_':
+		return "\\" + string(c)
+	}
+	return string(c)
 }
 
 // cleanCheckClause turns MySQL's rendering of a check clause (information_schema's
@@ -517,8 +599,10 @@ func reservedWords(db *sql.DB) map[string]bool {
 
 // mysqlDefault converts information_schema's COLUMN_DEFAULT to SQL. MySQL returns
 // literal defaults unquoted (active, not 'active'). Expression defaults are marked
-// DEFAULT_GENERATED in EXTRA and returned as-is.
-func mysqlDefault(def *string, dataType, extra string) *string {
+// DEFAULT_GENERATED in EXTRA and returned as-is. With noBackslashEscapes (sql_mode
+// NO_BACKSLASH_ESCAPES), a backslash in a literal is written as one, as the connection
+// reads it.
+func mysqlDefault(def *string, dataType, extra string, noBackslashEscapes bool) *string {
 	if def == nil {
 		return nil
 	}
@@ -526,8 +610,13 @@ func mysqlDefault(def *string, dataType, extra string) *string {
 	switch {
 	case strings.Contains(extra, "DEFAULT_GENERATED"):
 		out = schema.NormalizeDefaultIn(schema.DialectMySQL, *def)
+		if noBackslashEscapes {
+			out = rawLiterals(out)
+		}
 	case isNumericType(dataType):
 		out = *def
+	case noBackslashEscapes:
+		out = "'" + strings.ReplaceAll(*def, "'", "''") + "'"
 	default:
 		out = quoteString(*def)
 	}

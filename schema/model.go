@@ -21,9 +21,9 @@ type Schema struct {
 	// inspect to report.
 	Warnings []string `json:"-"`
 
-	// ANSIQuotes is set by MySQL introspection when the server reads double quotes as
-	// names (sql_mode ANSI_QUOTES) rather than strings, for comparing expressions.
-	ANSIQuotes bool `json:"-"`
+	// SQLMode is a MySQL server's sql_mode, set by introspection, for reading declared
+	// expressions as the server does (see DialectOf).
+	SQLMode string `json:"-"`
 }
 
 // DatabaseConfig holds the database type and connection settings.

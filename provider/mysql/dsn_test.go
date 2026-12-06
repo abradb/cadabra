@@ -62,10 +62,3 @@ func TestBuildConfig_Defaults(t *testing.T) {
 		t.Errorf("FormatDSN = %q, want %q", dsn, want)
 	}
 }
-
-func TestHasSQLMode(t *testing.T) {
-	mode := "REAL_AS_FLOAT,PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ONLY_FULL_GROUP_BY,ANSI"
-	if !hasSQLMode(mode, "ANSI_QUOTES") || hasSQLMode("STRICT_TRANS_TABLES,NO_ANSI_QUOTES_X", "ANSI_QUOTES") || hasSQLMode("", "ANSI_QUOTES") {
-		t.Error("hasSQLMode")
-	}
-}

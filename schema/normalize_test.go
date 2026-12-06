@@ -339,3 +339,48 @@ func TestExprUsesAny_Dialect(t *testing.T) {
 		}
 	}
 }
+
+func TestDialectOf(t *testing.T) {
+	for _, c := range []struct {
+		db, mode string
+		want     Dialect
+	}{
+		{"postgres", "ANSI_QUOTES", DialectStandard},
+		{"mysql", "STRICT_TRANS_TABLES", DialectMySQL},
+		{"mysql", "REAL_AS_FLOAT,PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ANSI", DialectMySQLANSIQuotes},
+		{"mysql", "NO_BACKSLASH_ESCAPES", DialectMySQLNoBackslashEscapes},
+		{"mysql", "ansi_quotes,NO_BACKSLASH_ESCAPES", DialectMySQLANSIQuotes | DialectMySQLNoBackslashEscapes},
+		{"mysql", "NO_ANSI_QUOTES_X", DialectMySQL},
+	} {
+		if got := DialectOf(c.db, c.mode); got != c.want {
+			t.Errorf("DialectOf(%s, %s) = %d, want %d", c.db, c.mode, got, c.want)
+		}
+	}
+}
+
+// With NO_BACKSLASH_ESCAPES a backslash in a string is a backslash: it doesn't escape
+// the quote after it, and it matches the escaped backslash MySQL reports.
+func TestExprEqualIn_NoBackslashEscapes(t *testing.T) {
+	nbe := DialectMySQLNoBackslashEscapes
+	for _, c := range []struct {
+		d     Dialect
+		a, b  string
+		equal bool
+	}{
+		// What introspection reports, in this mode, for x <> 'a\' or y = '\n'.
+		{nbe, `x <> 'a\' OR y = '\n'`, `(x <> 'a\') or (y = '\n')`, true},
+		{nbe, `x <> 'a\'`, `x <> 'a\\'`, false},
+		// Read with backslash escapes, 'a\', ' would be one literal and B a word,
+		// whose case is ignored: a false equal.
+		{nbe, `x IN ('a\', 'b')`, `x IN ('a\', 'B')`, false},
+		{DialectMySQL, `x IN ('a\', 'b')`, `x IN ('a\', 'B')`, true},
+		{nbe, `x = "a\"`, `x = 'a\'`, true},
+	} {
+		if got := ExprEqualIn(c.d, c.a, c.b); got != c.equal {
+			t.Errorf("dialect %d: ExprEqualIn(%s, %s) = %v\n  keys %s\n       %s", c.d, c.a, c.b, got, exprKeyIn(c.d, c.a), exprKeyIn(c.d, c.b))
+		}
+	}
+	if got := NormalizeDefaultIn(nbe, `'d\e'`); got != `'d\\e'` {
+		t.Errorf("default = %s", got)
+	}
+}

@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/abradb/cadabra/schema"
@@ -150,4 +151,31 @@ table "notes" {
 }
 `)
 	applyAndConverge(t, dir)
+}
+
+// With NO_BACKSLASH_ESCAPES a backslash in a string is a backslash: checks and defaults
+// with one match what MySQL reports, and inspect writes them so.
+func TestMySQL_NoBackslashEscapes(t *testing.T) {
+	cfg := newMySQLDB(t)
+	withGlobalSQLMode(t, cfg, "NO_BACKSLASH_ESCAPES")
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "paths" {
+  column "x" {
+    type    = "varchar(20)"
+    default = "'d\\e'"
+  }
+  column "y" {
+    type = "varchar(20)"
+  }
+  check "not_root" {
+    expr = "x <> 'a\\' OR y IN ('b', 'c\\')"
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	_, out := inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
+	if !strings.Contains(out, `"'d\\e'"`) {
+		t.Errorf("inspect output:\n%s", out)
+	}
 }
