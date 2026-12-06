@@ -25,6 +25,6 @@ You'll get an acknowledgement as soon as possible. Once the issue is confirmed, 
 
 ## Scope and trust model
 
-- `.cadabra` files are code. Column `default` values, check `expr` values, index `where` predicates and `native(...)` types are inserted into SQL as written, so review schema files from others before running `cadabra apply`, the same way you would review a migration.
+- `.cadabra` files are code. Column `default` values, check `expr` values, index `where` predicates and `native(...)` types are inserted into SQL as written, so review schema files from others before running `cadabra apply`, the same way you would review a migration. On PostgreSQL, `cadabra plan` also runs check expressions and index predicates that differ from the database's, one statement at a time, against an empty temporary table in a transaction it rolls back, to compare them.
 - Names (tables, columns, indexes, constraints, enums) and comments are escaped by cadabra. A name or comment that changes the generated SQL beyond the object it describes is a vulnerability, so please report it.
 - `cadabra inspect` should never write credentials to its output. If it does, please report it.

@@ -39,7 +39,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(plan.Operations) == 0 {
-		fmt.Println("No changes. Your database is up to date.")
+		planner.FormatPlan(plan, cmd.OutOrStdout())
 		return nil
 	}
 

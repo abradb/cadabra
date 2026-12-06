@@ -27,6 +27,7 @@ type Plan struct {
 	Operations []schema.Operation `json:"operations"`
 	SQL        []string           `json:"sql"`
 	Summary    PlanSummary        `json:"summary"`
+	Warnings   []string           `json:"warnings,omitempty"`
 	Desired    *schema.Schema     `json:"-"`
 	Current    *schema.Schema     `json:"-"`
 }
@@ -62,6 +63,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 
 	// 2. Get current state
 	var current *schema.Schema
+	var warnings []string
 
 	if p.SQLOnly {
 		// SQL-only mode: assume empty database
@@ -103,6 +105,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			if err != nil {
 				return nil, fmt.Errorf("introspecting database: %w", err)
 			}
+			if r, ok := prov.(provider.ExprRenderer); ok {
+				warnings = reconcileExpressions(desired, current, r)
+			}
 		}
 	}
 
@@ -132,6 +137,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		Operations: ops,
 		SQL:        sqlStmts,
 		Summary:    summary,
+		Warnings:   warnings,
 		Desired:    desired,
 		Current:    current,
 	}, nil

@@ -215,6 +215,8 @@ table "posts" {
 
 Column `default` values, check `expr` values, index `where` predicates and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
 
+Check `expr` values and index `where` predicates are compared with the database's own rendering of them, which differs from what you wrote (PostgreSQL stores `status IN ('a', 'b')` as `status = ANY (ARRAY['a', 'b'])`, MySQL lower-cases keywords). cadabra ignores differences in case, spacing and parentheses and the usual rewrites (`!=`, `LIKE`, `IN`). On PostgreSQL, when the text still differs, `plan` asks the database how it would store the declared expression, on an empty temporary copy of the table in a transaction that is rolled back, and plans a change only if the two really differ. If the database can't do that (for example on a read-only connection), `plan` warns and the difference is planned as a change. Writing expressions the way `cadabra inspect` prints them avoids all of this.
+
 #### Identity columns
 
 `generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected. MySQL also requires an auto-increment column (`serial`, `bigserial` or `generated = "by_default"`) to be the first column of a key: the primary key, an index, or `unique = true`. `validate` checks this.

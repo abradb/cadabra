@@ -42,3 +42,22 @@ type Provider interface {
 type SchemaNormalizer interface {
 	NormalizeSchema(s *schema.Schema)
 }
+
+// Expression is a check constraint expression or partial index predicate declared on a
+// table, for ExprRenderer.
+type Expression struct {
+	Check   bool     // a check constraint; otherwise an index predicate
+	Expr    string   // as declared
+	Columns []string // the index's columns, for a predicate
+}
+
+// ExprRenderer is implemented by providers that can ask the database how it would
+// store declared expressions, e.g. PostgreSQL rewrites x BETWEEN 1 AND 2 as
+// x >= 1 AND x <= 2. The planner uses it when a declared expression differs from the
+// stored one only in text, to tell a change from a different spelling of the same
+// expression. It must not change the database.
+type ExprRenderer interface {
+	// RenderExpressions returns the database's rendering of each expression on table t,
+	// in the form introspection reports, or "" for one it could not render.
+	RenderExpressions(t *schema.Table, exprs []Expression) ([]string, error)
+}

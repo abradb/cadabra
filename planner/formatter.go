@@ -20,6 +20,9 @@ var (
 
 // FormatPlan writes a human-readable, colored plan to the writer.
 func FormatPlan(plan *Plan, w io.Writer) {
+	for _, warning := range plan.Warnings {
+		yellow.Fprintf(w, "Warning: %s\n\n", warning)
+	}
 	if len(plan.Operations) == 0 {
 		fmt.Fprintln(w, "No changes. Your database is up to date.")
 		return
