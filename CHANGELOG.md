@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.0](https://github.com/abradb/cadabra/compare/v0.5.0...v0.6.0) (2026-12-06)
+
+
+### Features
+
+* add MySQL table charset and collation ([2a8aee1](https://github.com/abradb/cadabra/commit/2a8aee18da5903ed39f93faddea17110ec400b36))
+
+
+### Bug Fixes
+
+* compare ANSI_QUOTES names on MySQL as names in backticks ([600415c](https://github.com/abradb/cadabra/commit/600415cbcc06b04b11ebcb8ce52690c872492d5e))
+* keep a column character set when its table default changes ([2793315](https://github.com/abradb/cadabra/commit/27933154dd26650c857329cf08df359da7a19859))
+* keep an older state file when its names cannot be read ([2f6dbc8](https://github.com/abradb/cadabra/commit/2f6dbc81b0e9a7ce91a7a69d6b0886832ad0171a))
+* keep database names from changing connection error hints ([00b95fa](https://github.com/abradb/cadabra/commit/00b95fa92c3ec20c586c721548d443923dc133f2))
+* name the views that block a column rebuild at plan time ([e607faf](https://github.com/abradb/cadabra/commit/e607faf92935c6e92af12d537d5903ce0e7a2883))
+* name the views that use a table a plan drops ([2262dd7](https://github.com/abradb/cadabra/commit/2262dd726ae468a8a6dfc1ebb77b9b993a7e863f))
+* read double quotes in expressions as each database does ([6d236d4](https://github.com/abradb/cadabra/commit/6d236d44a054787be1e1635a109da68d322d7749))
+* read MySQL strings as NO_BACKSLASH_ESCAPES does ([6ac0d3d](https://github.com/abradb/cadabra/commit/6ac0d3de5982dd687e5df580f6d1d0a12367e134))
+* read PostgreSQL escape strings when finding columns in a check ([7457c95](https://github.com/abradb/cadabra/commit/7457c958420e96a935354368a6a87d8b8dd9f575))
+* record MySQL collations in the state file ([bf72cc4](https://github.com/abradb/cadabra/commit/bf72cc4c4a45b01175db55419a33b1f696bd5015))
+* report a change cadabra cannot make before the views it affects ([7d7f431](https://github.com/abradb/cadabra/commit/7d7f4319813940b116a9f69d25d94351577959a1))
+* say a MySQL user may not use the database on error 1044 ([0a18310](https://github.com/abradb/cadabra/commit/0a183105df29fc8e7469a64cb8373c9f916cacea))
+* upgrade an older state file on an apply with no changes ([0464d1c](https://github.com/abradb/cadabra/commit/0464d1cef96a1e7cb71847c41f5fc1dbfceca965))
+
 ## [0.5.0](https://github.com/abradb/cadabra/compare/v0.4.0...v0.5.0) (2026-12-06)
 
 
