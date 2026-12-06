@@ -508,6 +508,17 @@ If the database can't be reached, `plan` and `apply` fail. They don't quietly us
 
 Don't use `--state-file-fallback` in CI: the warning goes to stderr and `plan` still exits 0, so an unreachable database would give a passing plan against a state file that may be out of date.
 
+## Upgrading to 0.5
+
+Review the first `plan` after upgrading before you `apply` it. Changes from 0.4.0 that can show up in it:
+
+- **Computed columns.** `cadabra inspect` in 0.4.0 wrote computed (generated) columns as plain columns. 0.5 reads computed columns, so a file that declares one as plain now plans to make it stop being computed. `plan` flags this as a change that can lose data and warns about it. To keep the column computed, run `cadabra inspect` again and copy its `computed` and `stored` attributes into your file (see [Computed columns](#computed-columns)).
+- **Enums of other schemas.** 0.4.0 wrote a column using an enum of a schema other than `public` as `native("app.level")`, with a default such as `'low'.level`, which isn't valid SQL. 0.5 still accepts both and plans no change for them, and `cadabra inspect` now writes `type = "enum.app.level"` and `default = "'low'"`. Running `inspect` again cleans these up.
+- **Enum schemas are read.** `plan` now reads every schema an `enum` block is in, not only those with declared tables. Tables and enums found there that aren't declared are planned to be dropped, and flagged. Declare them, or move the enum to a schema cadabra manages fully.
+- **Schemas are created.** A missing schema (on MySQL, database) that a declared table or enum is in is now created by `apply`. Schemas are never dropped.
+- **MySQL column options.** 0.5 reads `ON UPDATE CURRENT_TIMESTAMP` and column character sets and collations. A column that doesn't declare `on_update`, `charset` or `collation` keeps what the database has, so files from 0.4.0 plan no changes for them, and changes cadabra makes to such a column for another reason keep them too. Use `on_update = "none"` to remove an `ON UPDATE`.
+- **State files.** `--state-file` now writes version 3 of the format, which records constraint names. 0.5 reads older versions; 0.4.0 can't read version 3.
+
 ## Build & Test
 
 ```bash
