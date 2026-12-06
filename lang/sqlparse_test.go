@@ -399,3 +399,44 @@ CREATE TABLE c (
 		t.Errorf("checks = %+v", c.Checks)
 	}
 }
+
+// mysqldump output differs from what MySQL reports in a few ways convert evens out:
+// quoted numeric defaults, the index MySQL made for a foreign key, and string
+// literals with a character set introducer and backslash-escaped quotes.
+func TestParseSQL_MysqldumpForms(t *testing.T) {
+	s, err := ParseSQL("CREATE TABLE `t` (\n" +
+		"  `id` int NOT NULL,\n" +
+		"  `p` int DEFAULT NULL,\n" +
+		"  `score` double NOT NULL DEFAULT '0',\n" +
+		"  `price` decimal(10,2) DEFAULT '-1.50',\n" +
+		"  `code` varchar(5) DEFAULT '0',\n" +
+		"  `label` varchar(50) GENERATED ALWAYS AS (concat(_utf8mb4'it\\'s ',`code`,_latin1'\\\\')) VIRTUAL,\n" +
+		"  PRIMARY KEY (`id`),\n" +
+		"  KEY `fk_t_p` (`p`),\n" +
+		"  KEY `idx_t_p` (`p`),\n" +
+		"  FULLTEXT KEY `ft_t_code` (`code`),\n" +
+		"  CONSTRAINT `fk_t_p` FOREIGN KEY (`p`) REFERENCES `t` (`id`),\n" +
+		"  CONSTRAINT `c1` CHECK ((`code` <> _utf8mb4'a''b _x\\'y'))\n" +
+		") ENGINE=InnoDB;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl := s.Tables[0]
+	for col, want := range map[string]string{"score": "0", "price": "-1.50", "code": "'0'"} {
+		if d := findColumn(tbl, col).Default; d == nil || *d != want {
+			t.Errorf("%s default = %v, want %s", col, ptr(d), want)
+		}
+	}
+	if got := *findColumn(tbl, "label").Computed; got != "concat('it''s ',`code`,'\\\\')" {
+		t.Errorf("computed = %s", got)
+	}
+	if got := tbl.Checks[0].Expr; got != "(`code` <> 'a''b _x''y')" {
+		t.Errorf("check = %s", got)
+	}
+	if len(tbl.Indexes) != 1 || tbl.Indexes[0].Name != "idx_t_p" {
+		t.Errorf("indexes = %+v, want only idx_t_p", tbl.Indexes)
+	}
+	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], `FULLTEXT index "ft_t_code" of table "t"`) {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+}

@@ -167,7 +167,96 @@ func (c *sqlConverter) createTable(p *sqlParser) error {
 			return err
 		}
 	}
+	if c.mysql {
+		dropForeignKeyIndexes(t)
+	}
 	return nil
+}
+
+// dropForeignKeyIndexes removes the indexes mysqldump writes for foreign keys: MySQL
+// creates an index named after a foreign key when no other index covers it, and the
+// foreign key creates it again. Introspection doesn't report it either.
+func dropForeignKeyIndexes(t *schema.Table) {
+	kept := t.Indexes[:0]
+	for _, idx := range t.Indexes {
+		backs := false
+		for _, fk := range t.ForeignKeys {
+			if fk.Name == idx.Name && !idx.Unique && strings.Join(fk.Columns, "\x00") == strings.Join(idx.Columns, "\x00") {
+				backs = true
+			}
+		}
+		if !backs {
+			kept = append(kept, idx)
+		}
+	}
+	t.Indexes = kept
+}
+
+// expr returns a check or computed column expression as cadabra compares it. MySQL
+// writes string literals with a character set introducer and a quote inside escaped
+// with a backslash, _utf8mb4'it\'s', where introspection reports 'it”s'.
+func (c *sqlConverter) expr(s string) string {
+	if !c.mysql {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		switch ch := s[i]; {
+		case ch == '\'':
+			// Copy the literal, writing \' as ''. Other escapes stay as they are.
+			b.WriteByte(ch)
+			j := i + 1
+			for j < len(s) {
+				switch {
+				case s[j] == '\\' && j+1 < len(s) && s[j+1] == '\'':
+					b.WriteString("''")
+					j += 2
+					continue
+				case s[j] == '\\' && j+1 < len(s):
+					b.WriteString(s[j : j+2])
+					j += 2
+					continue
+				case s[j] == '\'' && j+1 < len(s) && s[j+1] == '\'':
+					b.WriteString("''")
+					j += 2
+					continue
+				}
+				b.WriteByte(s[j])
+				j++
+				if s[j-1] == '\'' {
+					break
+				}
+			}
+			i = j
+		case ch == '`':
+			end := strings.IndexByte(s[i+1:], '`')
+			if end < 0 {
+				b.WriteString(s[i:])
+				return b.String()
+			}
+			b.WriteString(s[i : i+end+2])
+			i += end + 2
+		case ch == '_' && (i == 0 || !isIdentChar(s[i-1])):
+			j := i + 1
+			for j < len(s) && isIdentChar(s[j]) {
+				j++
+			}
+			if j > i+1 && j < len(s) && s[j] == '\'' {
+				i = j // an introducer: drop it
+				continue
+			}
+			b.WriteString(s[i:j])
+			i = j
+		default:
+			b.WriteByte(ch)
+			i++
+		}
+	}
+	return b.String()
+}
+
+func isIdentChar(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // tableElement reads a column definition or a table constraint, in CREATE TABLE or
@@ -231,7 +320,7 @@ func (c *sqlConverter) tableElement(p *sqlParser, t *schema.Table, alter bool) e
 		if constraintName == "" {
 			constraintName = c.uniqueCheckName(t, t.Name+"_check")
 		}
-		t.Checks = append(t.Checks, &schema.Check{Name: constraintName, Expr: expr})
+		t.Checks = append(t.Checks, &schema.Check{Name: constraintName, Expr: c.expr(expr)})
 	case constraintName != "":
 		c.warn("skipped constraint %q of table %q: only primary key, unique, foreign key and check constraints are supported",
 			constraintName, t.Name)
@@ -242,7 +331,12 @@ func (c *sqlConverter) tableElement(p *sqlParser, t *schema.Table, alter bool) e
 			name, _ = p.name()
 		}
 		return c.inlineIndex(p, t, name)
-	case p.peek("FULLTEXT") || p.peek("SPATIAL") || p.peek("EXCLUDE") || p.peek("LIKE") || p.peek("PERIOD"):
+	case p.peek("FULLTEXT") || p.peek("SPATIAL"):
+		kind := strings.ToUpper(p.next().text)
+		_ = p.accept("KEY") || p.accept("INDEX")
+		name, _ := p.name()
+		c.warn("skipped %s index %q of table %q: cadabra can only manage B-tree indexes", kind, name, t.Name)
+	case p.peek("EXCLUDE") || p.peek("LIKE") || p.peek("PERIOD"):
 		c.warn("skipped %s in table %q: it is not supported", strings.ToUpper(p.cur().text), t.Name)
 	default:
 		if alter {
@@ -467,7 +561,7 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 			if ckName == "" {
 				ckName = c.uniqueCheckName(t, t.Name+"_"+name+"_check")
 			}
-			t.Checks = append(t.Checks, &schema.Check{Name: ckName, Expr: expr})
+			t.Checks = append(t.Checks, &schema.Check{Name: ckName, Expr: c.expr(expr)})
 		case p.accept("COLLATE"):
 			_, collation, _ := p.qualifiedName()
 			if c.mysql {
@@ -497,6 +591,7 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 			if !ok {
 				return p.errorf("column %q: expected the computed expression in parentheses", name)
 			}
+			expr = c.expr(expr)
 			col.Computed = &expr
 			col.Stored = p.accept("STORED")
 			p.accept("VIRTUAL")
@@ -525,11 +620,33 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 	if autoIncrement {
 		c.makeAutoIncrement(col)
 	}
+	// mysqldump quotes numeric defaults, DEFAULT '0', which MySQL reports as 0.
+	if c.mysql && col.Default != nil && quotedNumberRe.MatchString(*col.Default) && numericColumn(col.Type) {
+		def := strings.Trim(*col.Default, "'")
+		col.Default = &def
+	}
 	t.Columns = append(t.Columns, col)
 	if col.PrimaryKey && !contains(t.PrimaryKey, col.Name) {
 		t.PrimaryKey = append(t.PrimaryKey, col.Name)
 	}
 	return nil
+}
+
+var (
+	quotedNumberRe  = regexp.MustCompile(`^'-?[0-9]+(?:\.[0-9]+)?'$`)
+	numericNativeRe = regexp.MustCompile(`(?i)^(tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|float|double|real)\b`)
+)
+
+// numericColumn reports whether a MySQL column type is numeric.
+func numericColumn(ct schema.ColumnType) bool {
+	if ct.Native != nil {
+		return numericNativeRe.MatchString(strings.TrimSpace(*ct.Native))
+	}
+	switch strings.ToLower(ct.Generic) {
+	case "integer", "int", "bigint", "smallint", "numeric", "decimal", "float", "double", "boolean", "bool":
+		return true
+	}
+	return false
 }
 
 // makeAutoIncrement turns an integer column filled by a sequence or AUTO_INCREMENT into
