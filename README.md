@@ -217,7 +217,7 @@ Column `default` values, check `expr` values and `native("...")` types are raw S
 
 #### Identity columns
 
-`generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected.
+`generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected. MySQL also requires an auto-increment column (`serial`, `bigserial` or `generated = "by_default"`) to be the first column of a key: the primary key, an index, or `unique = true`. `validate` checks this.
 
 #### Partial indexes
 

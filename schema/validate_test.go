@@ -150,3 +150,44 @@ func TestValidate_ForeignKeyToAnotherSchemaNeedsRefSchema(t *testing.T) {
 	requireProblems(t, validationErrors(t, &Schema{Tables: []*Table{orders("")}}),
 		`foreign key "fk" references table "app.users", which is not declared. Declare it, fix references, or set ref_schema`)
 }
+
+func TestValidate_MySQLAutoIncrementMustStartAKey(t *testing.T) {
+	serial := func(name string) *Column { return &Column{Name: name, Type: ColumnType{Generic: "serial"}} }
+	plain := func(name string) *Column { return &Column{Name: name, Type: ColumnType{Generic: "integer"}} }
+	mysql := func(tables ...*Table) *Schema {
+		return &Schema{Database: DatabaseConfig{Type: "mysql"}, Tables: tables}
+	}
+
+	ok := []*Table{
+		{Name: "a", SchemaName: "public", PrimaryKey: []string{"id", "tenant_id"}, Columns: []*Column{serial("id"), plain("tenant_id")}},
+		{Name: "b", SchemaName: "public", PrimaryKey: []string{"tenant_id", "id"}, Columns: []*Column{serial("id"), plain("tenant_id")},
+			Indexes: []*Index{{Name: "idx_b_id", Columns: []string{"id"}}}},
+		{Name: "c", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "serial"}, Unique: true}}},
+	}
+	for _, tbl := range ok {
+		if err := Validate(mysql(tbl)); err != nil {
+			t.Errorf("table %s: unexpected problems: %v", tbl.Name, err)
+		}
+	}
+
+	byDefault := "by_default"
+	requireProblems(t, validationErrors(t, mysql(
+		&Table{Name: "orders", SchemaName: "public", PrimaryKey: []string{"tenant_id", "id"},
+			Columns: []*Column{serial("id"), plain("tenant_id")}},
+		&Table{Name: "events", SchemaName: "public", PrimaryKey: []string{"id"},
+			Columns: []*Column{plain("id"), {Name: "seq", Type: ColumnType{Generic: "bigint"}, Generated: &byDefault}}},
+		&Table{Name: "two", SchemaName: "public", PrimaryKey: []string{"a"}, Columns: []*Column{serial("a"), serial("b")},
+			Indexes: []*Index{{Name: "idx_b", Columns: []string{"b"}}}},
+	)),
+		`table "orders": column "id" is AUTO_INCREMENT (serial, bigserial or generated = "by_default"), and MySQL requires it to be the first column of a key`,
+		`table "events": column "seq" is AUTO_INCREMENT`,
+		`table "two": columns "a" and "b" are both AUTO_INCREMENT`,
+	)
+
+	// PostgreSQL has no such rule.
+	pg := &Schema{Database: DatabaseConfig{Type: "postgres"}, Tables: []*Table{{Name: "orders", SchemaName: "public",
+		PrimaryKey: []string{"tenant_id", "id"}, Columns: []*Column{serial("id"), plain("tenant_id")}}}}
+	if err := Validate(pg); err != nil {
+		t.Errorf("unexpected problems on PostgreSQL: %v", err)
+	}
+}

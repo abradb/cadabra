@@ -91,6 +91,9 @@ func (v *validator) run() {
 				v.add(t.Source, "%s: primary key column %q is not a column of the table", where, name)
 			}
 		}
+		if v.mysql {
+			v.autoIncrementKeys(t, where)
+		}
 
 		constraints := map[string]bool{}
 		for _, idx := range t.Indexes {
@@ -172,6 +175,37 @@ func (v *validator) run() {
 			if strings.TrimSpace(ck.Expr) == "" {
 				v.add(t.Source, "%s has an empty expr", cw)
 			}
+		}
+	}
+}
+
+// autoIncrementKeys checks MySQL's rules for AUTO_INCREMENT columns (serial, bigserial
+// and generated = "by_default"): a table has at most one, and it must be the first
+// column of a key, or MySQL rejects the table.
+func (v *validator) autoIncrementKeys(t *Table, where string) {
+	var auto []*Column
+	for _, c := range t.Columns {
+		g := strings.ToLower(c.Type.Generic)
+		if (c.Type.Native == nil && (g == "serial" || g == "bigserial")) ||
+			(c.Generated != nil && *c.Generated == "by_default") {
+			auto = append(auto, c)
+		}
+	}
+	if len(auto) > 1 {
+		v.add(t.Source, "%s: columns %q and %q are both AUTO_INCREMENT (serial, bigserial or generated = \"by_default\"), "+
+			"but MySQL allows one per table", where, auto[0].Name, auto[1].Name)
+	}
+	for _, c := range auto {
+		starts := c.Unique || (len(t.PrimaryKey) > 0 && t.PrimaryKey[0] == c.Name)
+		for _, idx := range t.Indexes {
+			if len(idx.Columns) > 0 && idx.Columns[0] == c.Name {
+				starts = true
+			}
+		}
+		if !starts {
+			v.add(t.Source, "%s: column %q is AUTO_INCREMENT (serial, bigserial or generated = \"by_default\"), and MySQL "+
+				"requires it to be the first column of a key. Make it the first column of the primary key, add an index "+
+				"whose columns start with it, or set unique = true on it", where, c.Name)
 		}
 	}
 }
