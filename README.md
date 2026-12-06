@@ -219,6 +219,18 @@ Column `default` values, check `expr` values and `native("...")` types are raw S
 
 `generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected.
 
+#### Partial indexes
+
+On PostgreSQL, an index can cover only the rows matching a `where` condition:
+
+```hcl
+index "idx_users_active_email" {
+  columns = ["email"]
+  unique  = true
+  where   = "deleted_at IS NULL"
+}
+```
+
 #### Foreign keys
 
 `references` names a table in the same schema as the table that declares the key. To reference a table in another schema (on MySQL, another database on the same server), add `ref_schema`:

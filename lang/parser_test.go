@@ -317,3 +317,24 @@ table "orders" {
 		t.Errorf("ref_schema = %q, want empty", fks[1].RefSchema)
 	}
 }
+
+func TestParseBytes_IndexWhere(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+table "users" {
+  column "email" {
+    type = text
+  }
+  index "idx_active_email" {
+    columns = ["email"]
+    unique  = true
+    where   = "deleted_at IS NULL"
+  }
+}
+`), "test.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Tables[0].Indexes[0].Where; got != "deleted_at IS NULL" {
+		t.Errorf("where = %q", got)
+	}
+}

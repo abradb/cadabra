@@ -415,3 +415,12 @@ func TestGenerateSQL_ForeignKeyRefSchema(t *testing.T) {
 		`ALTER TABLE "app"."orders" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "auth"."users" ("id");`,
 		`ALTER TABLE "app"."orders" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "users" ("id");`)
 }
+
+func TestGenerateSQL_PartialIndex(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddIndex, Table: "users", SchemaName: "public",
+		Index: &schema.Index{Name: "idx_active_email", Columns: []string{"email"}, Unique: true, Where: "deleted_at IS NULL"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, `CREATE UNIQUE INDEX "idx_active_email" ON "users" ("email") WHERE (deleted_at IS NULL);`)
+}

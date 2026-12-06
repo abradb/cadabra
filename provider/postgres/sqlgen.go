@@ -343,8 +343,12 @@ func indexStmt(tableName string, idx *schema.Index) string {
 	if idx.Unique {
 		unique = "UNIQUE "
 	}
-	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s);",
-		unique, quoteIdent(idx.Name), tableName, quoteCols(idx.Columns))
+	where := ""
+	if idx.Where != "" {
+		where = " WHERE (" + idx.Where + ")"
+	}
+	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s)%s;",
+		unique, quoteIdent(idx.Name), tableName, quoteCols(idx.Columns), where)
 }
 
 // addFKStmt adds fk to table schemaName.table. The referenced table is in fk.RefSchema,

@@ -201,6 +201,9 @@ func writeIndex(idx *schema.Index, w io.Writer) {
 	if idx.Unique {
 		fmt.Fprintln(w, "    unique = true")
 	}
+	if idx.Where != "" {
+		fmt.Fprintf(w, "    where = %s\n", hclString(idx.Where))
+	}
 	fmt.Fprintln(w, "  }")
 }
 

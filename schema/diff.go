@@ -351,6 +351,9 @@ func indexesEqual(a, b *Index) bool {
 	if a.Unique != b.Unique {
 		return false
 	}
+	if !ExprEqual(a.Where, b.Where) {
+		return false
+	}
 	if len(a.Columns) != len(b.Columns) {
 		return false
 	}

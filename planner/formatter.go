@@ -276,6 +276,9 @@ func describeColumn(col *schema.Column) string {
 
 func describeIndex(idx *schema.Index) string {
 	cols := "on (" + strings.Join(idx.Columns, ", ") + ")"
+	if idx.Where != "" {
+		cols += " where " + idx.Where
+	}
 	if idx.Unique {
 		return cols + ", unique"
 	}

@@ -260,3 +260,11 @@ func TestGenerateSQL_ForeignKeyRefSchema(t *testing.T) {
 	requireStmts(t, stmts,
 		"ALTER TABLE `orders` ADD CONSTRAINT `fk` FOREIGN KEY (`user_id`) REFERENCES `auth`.`users` (`id`);")
 }
+
+func TestGenerateSQL_PartialIndexRejected(t *testing.T) {
+	_, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddIndex, Table: "users",
+		Index: &schema.Index{Name: "idx", Columns: []string{"email"}, Where: "deleted_at IS NULL"}}})
+	if err == nil || !strings.Contains(err.Error(), "partial") {
+		t.Errorf("expected where to be rejected on MySQL, got %v", err)
+	}
+}

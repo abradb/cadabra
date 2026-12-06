@@ -57,6 +57,7 @@ type hclIndex struct {
 	Name    string   `hcl:"name,label"`
 	Columns []string `hcl:"columns"`
 	Unique  *bool    `hcl:"unique,optional"`
+	Where   *string  `hcl:"where,optional"`
 }
 
 type hclForeignKey struct {
@@ -344,6 +345,9 @@ func decodeIndex(hi hclIndex) *schema.Index {
 	}
 	if hi.Unique != nil {
 		idx.Unique = *hi.Unique
+	}
+	if hi.Where != nil {
+		idx.Where = *hi.Where
 	}
 	return idx
 }

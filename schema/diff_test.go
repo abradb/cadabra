@@ -538,3 +538,20 @@ func TestDiff_ForeignKeyRefSchema(t *testing.T) {
 		t.Errorf("same ref_schema should have no changes, got %s", opTypes(ops))
 	}
 }
+
+func TestDiff_IndexWhere(t *testing.T) {
+	build := func(where string) *Schema {
+		return &Schema{Tables: []*Table{{
+			Name: "users", SchemaName: "public",
+			Columns: []*Column{{Name: "email", Type: ColumnType{Generic: "text"}}},
+			Indexes: []*Index{{Name: "idx", Columns: []string{"email"}, Where: where}},
+		}}}
+	}
+	// The database's form of the predicate matches the declared one.
+	if ops := Diff(build("status <> 'archived'"), build("((status)::text <> 'archived'::text)")); len(ops) != 0 {
+		t.Errorf("equivalent predicates should have no changes, got %s", opTypes(ops))
+	}
+	if got, want := opTypes(Diff(build("deleted_at IS NULL"), build(""))), "DropIndex users, AddIndex users"; got != want {
+		t.Errorf("ops = %s, want %s", got, want)
+	}
+}

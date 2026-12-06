@@ -111,7 +111,11 @@ func generateCreateTable(op schema.Operation) ([]string, error) {
 	stmts := []string{stmt}
 
 	for _, idx := range t.Indexes {
-		stmts = append(stmts, indexStmt(op.Table, idx))
+		stmt, err := indexStmt(op.Table, idx)
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, stmt)
 	}
 
 	return stmts, nil
@@ -178,9 +182,11 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 }
 
 func generateAddIndex(op schema.Operation) ([]string, error) {
-	return []string{
-		indexStmt(op.Table, op.Index),
-	}, nil
+	stmt, err := indexStmt(op.Table, op.Index)
+	if err != nil {
+		return nil, err
+	}
+	return []string{stmt}, nil
 }
 
 func generateDropIndex(op schema.Operation) ([]string, error) {
@@ -262,13 +268,16 @@ func columnDef(col *schema.Column) (string, error) {
 	return strings.Join(parts, " "), nil
 }
 
-func indexStmt(tableName string, idx *schema.Index) string {
+func indexStmt(tableName string, idx *schema.Index) (string, error) {
+	if idx.Where != "" {
+		return "", fmt.Errorf("index %q: MySQL has no partial indexes, so where is not supported", idx.Name)
+	}
 	unique := ""
 	if idx.Unique {
 		unique = "UNIQUE "
 	}
 	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s);",
-		unique, backtick(idx.Name), backtick(tableName), backtickCols(idx.Columns))
+		unique, backtick(idx.Name), backtick(tableName), backtickCols(idx.Columns)), nil
 }
 
 func addFKStmt(tableName string, fk *schema.ForeignKey) (string, error) {

@@ -162,6 +162,7 @@ type Index struct {
 	Name    string
 	Columns []string
 	Unique  bool
+	Where   string // predicate of a partial index (PostgreSQL); "" for none
 }
 
 // ForeignKey represents a foreign key constraint.

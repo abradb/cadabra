@@ -329,7 +329,8 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 		              FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
 		              LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 		              WHERE k.ord <= ix.indnkeyatts
-		              ORDER BY k.ord)
+		              ORDER BY k.ord),
+		        pg_get_expr(ix.indpred, ix.indrelid)
 		 FROM pg_index ix
 		 JOIN pg_class ic ON ic.oid = ix.indexrelid
 		 JOIN pg_class tc ON tc.oid = ix.indrelid
@@ -345,8 +346,9 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 			indexName, indexDef string
 			unique, primary     bool
 			columns             []*string
+			predicate           *string
 		)
-		if err := rows.Scan(&indexName, &unique, &primary, &indexDef, &columns); err != nil {
+		if err := rows.Scan(&indexName, &unique, &primary, &indexDef, &columns, &predicate); err != nil {
 			return err
 		}
 
@@ -365,6 +367,10 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 			idx.Columns = append(idx.Columns, *col)
 		}
 		if idx != nil {
+			if predicate != nil {
+				// pg_get_expr adds casts and parentheses, e.g. ((status)::text <> 'x'::text).
+				idx.Where = schema.NormalizeCheckExpr(*predicate)
+			}
 			table.Indexes = append(table.Indexes, idx)
 		}
 	}
