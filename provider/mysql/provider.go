@@ -3,8 +3,9 @@ package mysql
 import (
 	"database/sql"
 	"fmt"
+	"net"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/abradb/cadabra/provider"
 	"github.com/abradb/cadabra/schema"
@@ -29,21 +30,13 @@ func (p *MySQLProvider) Name() string {
 
 func (p *MySQLProvider) Connect(config map[string]string) error {
 	p.config = config
+	p.database = config["name"]
 
-	host := getOrDefault(config, "host", "localhost")
-	port := getOrDefault(config, "port", "3306")
-	user := getOrDefault(config, "user", "root")
-	password := config["password"]
-	database := config["name"]
-	p.database = database
-
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true",
-		user, password, host, port, database)
-
-	db, err := sql.Open("mysql", dsn)
+	connector, err := mysql.NewConnector(buildConfig(config))
 	if err != nil {
 		return fmt.Errorf("failed to connect to MySQL: %w", err)
 	}
+	db := sql.OpenDB(connector)
 
 	if err := db.Ping(); err != nil {
 		return fmt.Errorf("failed to ping MySQL: %w", err)
@@ -51,6 +44,20 @@ func (p *MySQLProvider) Connect(config map[string]string) error {
 
 	p.db = db
 	return nil
+}
+
+// buildConfig builds the driver configuration from the db block settings. It is passed
+// to the driver as a struct rather than a DSN string, so reserved characters in the
+// user, password or database name can't be read as part of another field.
+func buildConfig(config map[string]string) *mysql.Config {
+	cfg := mysql.NewConfig()
+	cfg.User = getOrDefault(config, "user", "root")
+	cfg.Passwd = config["password"]
+	cfg.Net = "tcp"
+	cfg.Addr = net.JoinHostPort(getOrDefault(config, "host", "localhost"), getOrDefault(config, "port", "3306"))
+	cfg.DBName = config["name"]
+	cfg.ParseTime = true
+	return cfg
 }
 
 func (p *MySQLProvider) Close() error {
@@ -125,19 +132,19 @@ func (p *MySQLProvider) Metadata() provider.DBMetadata {
 		Version: "0.1.0",
 		Source:  "built-in",
 		Capabilities: map[string]bool{
-			"introspect":        true,
-			"migrate":           true,
-			"enums":             true,
-			"check_constraints": true,
-			"identity_columns":  false,
-			"column_comments":   true,
-			"views":             false,
+			"introspect":         true,
+			"migrate":            true,
+			"enums":              true,
+			"check_constraints":  true,
+			"identity_columns":   false,
+			"column_comments":    true,
+			"views":              false,
 			"materialized_views": false,
-			"functions":         false,
-			"procedures":        false,
-			"triggers":          false,
-			"sequences":         false,
-			"extensions":        false,
+			"functions":          false,
+			"procedures":         false,
+			"triggers":           false,
+			"sequences":          false,
+			"extensions":         false,
 		},
 		Types: []string{
 			"integer", "bigint", "smallint", "serial", "bigserial",

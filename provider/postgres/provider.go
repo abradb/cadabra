@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 
 	"github.com/jackc/pgx/v5"
 
@@ -29,23 +31,37 @@ func (p *PostgresProvider) Name() string {
 func (p *PostgresProvider) Connect(config map[string]string) error {
 	p.config = config
 
-	host := getOrDefault(config, "host", "localhost")
-	port := getOrDefault(config, "port", "5432")
-	user := getOrDefault(config, "user", "postgres")
-	password := config["password"]
-	database := config["name"]
-	sslmode := getOrDefault(config, "sslmode", "prefer")
-
-	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
-		user, password, host, port, database, sslmode)
-
-	conn, err := pgx.Connect(context.Background(), dsn)
+	conn, err := pgx.Connect(context.Background(), buildDSN(config))
 	if err != nil {
 		return fmt.Errorf("failed to connect to PostgreSQL: %w", err)
 	}
 
 	p.conn = conn
 	return nil
+}
+
+// buildDSN builds a postgres:// connection URL from the db block settings. Each part is
+// escaped, so reserved characters in the user, password or database name stay part of
+// that value.
+func buildDSN(config map[string]string) string {
+	host := getOrDefault(config, "host", "localhost")
+	port := getOrDefault(config, "port", "5432")
+	user := getOrDefault(config, "user", "postgres")
+	password, hasPassword := config["password"]
+	sslmode := getOrDefault(config, "sslmode", "prefer")
+
+	u := &url.URL{
+		Scheme:   "postgres",
+		Host:     net.JoinHostPort(host, port),
+		Path:     "/" + config["name"],
+		RawQuery: url.Values{"sslmode": {sslmode}}.Encode(),
+	}
+	if hasPassword {
+		u.User = url.UserPassword(user, password)
+	} else {
+		u.User = url.User(user)
+	}
+	return u.String()
 }
 
 func (p *PostgresProvider) Close() error {
