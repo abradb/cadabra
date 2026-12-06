@@ -14,15 +14,23 @@ import (
 // renderTable is the temporary table expressions are rendered on.
 const renderTable = "cadabra_render"
 
+// Limits for the rendering transaction. PostgreSQL evaluates the constant parts of an
+// expression (immutable functions with constant arguments) when it stores it, even on
+// an empty table, so a declared expression can make the server work.
+const (
+	renderStatementTimeout = "5s"
+	renderLockTimeout      = "2s"
+)
+
 // RenderExpressions asks PostgreSQL how it would store each expression: it adds them
 // to an empty temporary copy of table t, reads them back the way introspection does,
 // and rolls everything back.
 //
 // Declared expressions are raw SQL pasted into ALTER TABLE ... CHECK (...) and CREATE
 // INDEX ... WHERE (...), and plan is expected not to change anything. So each one is
-// checked first (see checkExpression), and after each statement the temporary table
-// must have changed only by the one constraint or index added. An expression failing
-// either isn't rendered.
+// checked first (see checkExpression), the transaction has statement and lock
+// timeouts, and after each statement the temporary table must have changed only by the
+// one constraint or index added. An expression failing any of this isn't rendered.
 func (p *PostgresProvider) RenderExpressions(t *schema.Table, exprs []provider.Expression) ([]provider.Rendering, error) {
 	ctx := context.Background()
 	tx, err := p.conn.Begin(ctx)
@@ -31,9 +39,15 @@ func (p *PostgresProvider) RenderExpressions(t *schema.Table, exprs []provider.E
 	}
 	defer tx.Rollback(ctx)
 
-	// checkExpression reads string literals this way, so the server must too.
-	if err := execOne(ctx, tx, "SET LOCAL standard_conforming_strings = on"); err != nil {
-		return nil, err
+	for _, setting := range []string{
+		"SET LOCAL statement_timeout = '" + renderStatementTimeout + "'",
+		"SET LOCAL lock_timeout = '" + renderLockTimeout + "'",
+		// checkExpression reads string literals this way, so the server must too.
+		"SET LOCAL standard_conforming_strings = on",
+	} {
+		if err := execOne(ctx, tx, setting); err != nil {
+			return nil, err
+		}
 	}
 
 	source := quoteIdent(t.SchemaName) + "." + quoteIdent(t.Name)

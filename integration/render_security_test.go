@@ -95,3 +95,25 @@ func TestPostgres_RenderRefusesClauseBreakout(t *testing.T) {
 		t.Errorf("payments has %d columns and %d inheritance links, want 1 and 0", columns, parents)
 	}
 }
+
+// PostgreSQL evaluates the constant parts of an expression when it stores it. One that
+// makes the server work is stopped by a timeout and reported, and plan doesn't hang.
+func TestPostgres_RenderTimesOut(t *testing.T) {
+	cfg := newPostgresDB(t)
+	pgExec(t, cfg, renderTargetSQL+`
+CREATE FUNCTION cadabra_slow() RETURNS integer IMMUTABLE LANGUAGE plpgsql AS
+  'BEGIN PERFORM pg_sleep(30); RETURN 1; END';
+`)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, renderTargetHCL("a > 0 OR cadabra_slow() = 1", "a > 0"))
+
+	start := time.Now()
+	result, out := planWithWarnings(t, dir)
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("plan took %s", elapsed)
+	}
+	requireOps(t, result, schema.OpDropCheck, schema.OpAddCheck)
+	if !strings.Contains(out, "Warning:") || !strings.Contains(out, "statement timeout") {
+		t.Errorf("expected a warning about the timeout:\n%s", out)
+	}
+}

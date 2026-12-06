@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abradb/cadabra/provider"
 	"github.com/abradb/cadabra/schema"
@@ -67,5 +68,35 @@ func TestRenderExpressions_ShapeCheck(t *testing.T) {
 	}
 	if got[1].Err != nil || got[1].Expr != "a >= 1 AND a <= 2" {
 		t.Errorf("the next expression should still render, got %+v", got[1])
+	}
+}
+
+// Constant parts of an expression are evaluated when it is stored; the statement
+// timeout stops one that makes the server work.
+func TestRenderExpressions_Timeout(t *testing.T) {
+	p := testProvider(t)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		"CREATE TEMP TABLE render_slow (a integer)",
+		// Marked immutable, so PostgreSQL evaluates it when storing the constraint.
+		`CREATE FUNCTION pg_temp.cadabra_slow() RETURNS integer IMMUTABLE LANGUAGE plpgsql AS
+		 'BEGIN PERFORM pg_sleep(30); RETURN 1; END'`,
+	} {
+		if _, err := p.conn.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	start := time.Now()
+	got, err := p.RenderExpressions(&schema.Table{Name: "render_slow", SchemaName: "pg_temp"},
+		[]provider.Expression{{Check: true, Expr: "a > pg_temp.cadabra_slow()"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("rendering took %s", elapsed)
+	}
+	if got[0].Err == nil || !strings.Contains(got[0].Err.Error(), "statement timeout") {
+		t.Errorf("expected a statement timeout, got %+v", got[0])
 	}
 }
