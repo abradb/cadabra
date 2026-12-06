@@ -247,10 +247,26 @@ func modifyColumnDef(op schema.Operation) (string, error) {
 	}
 	if n.Charset == "" && n.Collation == "" && textType(n.Type) {
 		// The collation names its character set too.
-		if collation := o.ActualCollation(); collation != "" {
-			n.Collation = collation
-		} else {
+		switch t := op.OldTable; {
+		case o.ActualCollation() != "":
+			n.Collation = o.ActualCollation()
+		case o.Charset != "":
 			n.Charset = o.Charset
+		case t == nil:
+			// The table's default doesn't change in this plan, and a MODIFY without a
+			// character set gives the column that default.
+		case t.ActualCollation() != "":
+			// The default changes in this plan, and the column, whose own isn't known
+			// (as from a state file), has the old one: keep it, or MODIFY would
+			// convert its values to the new one.
+			n.Collation = t.ActualCollation()
+		case t.Charset != "":
+			n.Charset = t.Charset
+		default:
+			return "", fmt.Errorf("column %q: the table's default character set changes in this plan, and cadabra "+
+				"doesn't know the column's own, as the state file doesn't record it, so changing the column could "+
+				"convert its values. Plan against the database, without --state-file, or declare charset or "+
+				"collation on the column", n.Name)
 		}
 	}
 	return columnDef(&n)

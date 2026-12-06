@@ -87,7 +87,7 @@ type Operation struct {
 	Enum       *Enum    // for CreateEnum, DropEnum, AlterEnum
 	OldEnum    *Enum    // for AlterEnum (the "before" state)
 	TableDef   *Table   // for CreateTable (full table definition); the table for primary key ops and AlterTable
-	OldTable   *Table   // for AlterTable (the "before" state)
+	OldTable   *Table   // for AlterTable (the "before" state); for AlterColumn, the current table when the plan changes its default character set
 	PrimaryKey []string // for AddPrimaryKey, DropPrimaryKey: the key's columns
 
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database

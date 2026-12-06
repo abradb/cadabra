@@ -121,7 +121,8 @@ func diffTable(desired, current *Table, dbType string, d Dialect) []Operation {
 
 	// The table's default character set and collation (MySQL), before the columns
 	// added in the same plan, which get them.
-	if !TableCharsetsEqual(desired, current) {
+	defaultChanges := !TableCharsetsEqual(desired, current)
+	if defaultChanges {
 		ops = append(ops, Operation{
 			Type:       OpAlterTable,
 			Table:      tableName,
@@ -135,8 +136,15 @@ func diffTable(desired, current *Table, dbType string, d Dialect) []Operation {
 	// are the keys, indexes, foreign keys and checks that use them.
 	rebuilt := rebuiltColumns(desired, current, dbType, d)
 
-	// Diff columns
-	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns, rebuilt, d)...)
+	// Diff columns. A column changed while the table's default changes must keep its
+	// own character set, which may only be known from the old default (see OldTable).
+	columnOps := diffColumns(tableName, schemaName, desired.Columns, current.Columns, rebuilt, d)
+	for i := range columnOps {
+		if defaultChanges && columnOps[i].Type == OpAlterColumn {
+			columnOps[i].OldTable = current
+		}
+	}
+	ops = append(ops, columnOps...)
 
 	// Diff the primary key
 	if !stringsEqual(desired.PrimaryKey, current.PrimaryKey) || usesAny(current.PrimaryKey, rebuilt) {

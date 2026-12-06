@@ -623,3 +623,48 @@ func TestGenerateSQL_TableOptions(t *testing.T) {
 	}
 	requireStmts(t, stmts, "ALTER TABLE `app`.`t` DEFAULT COLLATE `utf8mb4_bin`;")
 }
+
+// A column whose own character set isn't known, as from a state file, keeps the old
+// table default when the plan changes the default, so MODIFY doesn't convert it.
+func TestGenerateSQL_ModifyKeepsOldTableDefault(t *testing.T) {
+	varchar := schema.ColumnType{Generic: "varchar", Parameters: []string{"100"}}
+	old := &schema.Column{Name: "body", Type: varchar}
+	new := &schema.Column{Name: "body", Type: varchar, NotNull: true}
+	modify := func(table *schema.Table) ([]string, error) {
+		return GenerateSQL([]schema.Operation{{Type: schema.OpAlterColumn, Table: "legacy", OldColumn: old, NewColumn: new, OldTable: table}})
+	}
+	for _, tc := range []struct {
+		table *schema.Table
+		want  string
+	}{
+		{nil, "ALTER TABLE `legacy` MODIFY COLUMN `body` VARCHAR(100) NOT NULL;"},
+		{&schema.Table{Collation: "latin1_swedish_ci"}, "ALTER TABLE `legacy` MODIFY COLUMN `body` VARCHAR(100) COLLATE `latin1_swedish_ci` NOT NULL;"},
+		{&schema.Table{Charset: "latin1"}, "ALTER TABLE `legacy` MODIFY COLUMN `body` VARCHAR(100) CHARACTER SET `latin1` NOT NULL;"},
+	} {
+		stmts, err := modify(tc.table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireStmts(t, stmts, tc.want)
+	}
+	if _, err := modify(&schema.Table{}); err == nil || !strings.Contains(err.Error(), "doesn't know the column's own") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Diff gives the column changes of a table whose default changes the current table.
+func TestDiff_AlterColumnCarriesOldTable(t *testing.T) {
+	varchar := schema.ColumnType{Generic: "varchar", Parameters: []string{"100"}}
+	current := &schema.Table{Name: "legacy", SchemaName: "public", Collation: "latin1_swedish_ci",
+		Columns: []*schema.Column{{Name: "body", Type: varchar}}}
+	desired := &schema.Table{Name: "legacy", SchemaName: "public", Charset: "utf8mb4",
+		Columns: []*schema.Column{{Name: "body", Type: varchar, NotNull: true}}}
+	ops := schema.Diff(&schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}, Tables: []*schema.Table{desired}},
+		&schema.Schema{Tables: []*schema.Table{current}})
+	stmts, err := GenerateSQL(ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, "ALTER TABLE `legacy` DEFAULT CHARACTER SET `utf8mb4`;",
+		"ALTER TABLE `legacy` MODIFY COLUMN `body` VARCHAR(100) COLLATE `latin1_swedish_ci` NOT NULL;")
+}

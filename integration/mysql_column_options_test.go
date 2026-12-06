@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/planner"
 )
 
 func mysqlColumnOptionsHCL(onUpdate, legacyCharset string) string {
@@ -332,4 +333,89 @@ table "docs" {
 	if err := planError(t, dir).Error(); !strings.Contains(err, `table "docs": collation is supported only on MySQL`) {
 		t.Errorf("error: %s", err)
 	}
+}
+
+// With --state-file, which doesn't know a column's own character set, a plan that
+// changes a table's default and changes a column for another reason keeps the column's
+// character set, in both directions: its values are not converted, and characters the
+// new default can't hold are kept.
+func TestMySQL_StateFileTableDefaultChangeKeepsColumns(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	schemaHCL := func(legacy, modern, notNull string) string {
+		table := func(name, options string) string {
+			return `
+table "` + name + `" {
+  ` + options + `
+
+  column "id" {
+    type        = integer
+    primary_key = true
+  }
+  column "body" {
+    type = "varchar(100)"
+    ` + notNull + `
+  }
+}
+`
+		}
+		return table("legacy", legacy) + table("modern", modern)
+	}
+	p := &planner.Planner{SchemaDir: dir, StateFile: stateFile}
+	applyState := func() *planner.Plan {
+		t.Helper()
+		result, err := p.GeneratePlan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.ApplyPlan(result); err != nil {
+			t.Fatalf("apply: %v\nSQL:\n%s", err, strings.Join(result.SQL, "\n"))
+		}
+		return result
+	}
+	writeProject(t, dir, "mysql", cfg, schemaHCL(`collation = "latin1_swedish_ci"`, `charset = "utf8mb4"`, ""))
+	applyState()
+
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	for _, stmt := range []string{"INSERT INTO legacy VALUES (1, 'café')", "INSERT INTO modern VALUES (1, 'ok 🙂')"} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hexOf := func(table string) string {
+		var h string
+		if err := db.QueryRow("SELECT HEX(body) FROM " + table).Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	legacyBytes, modernBytes := hexOf("legacy"), hexOf("modern")
+
+	writeProject(t, dir, "mysql", cfg, schemaHCL(`charset = "utf8mb4"`, `charset = "latin1"`, "not_null = true"))
+	change := applyState()
+	sql := strings.Join(change.SQL, "\n")
+	for _, want := range []string{"MODIFY COLUMN `body` VARCHAR(100) COLLATE `latin1_swedish_ci` NOT NULL",
+		"MODIFY COLUMN `body` VARCHAR(100) CHARACTER SET `utf8mb4` NOT NULL"} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("SQL lacks %s:\n%s", want, sql)
+		}
+	}
+	if len(change.Destructive) != 0 {
+		t.Errorf("destructive = %v", change.Destructive)
+	}
+	if got := hexOf("legacy"); got != legacyBytes {
+		t.Errorf("legacy body was converted: %s, was %s", got, legacyBytes)
+	}
+	if got := hexOf("modern"); got != modernBytes {
+		t.Errorf("modern body changed: %s, was %s", got, modernBytes)
+	}
+	if got, want := collationsOf(t, cfg, "legacy"), "legacy=utf8mb4_0900_ai_ci body=latin1_swedish_ci"; got != want {
+		t.Errorf("collations: %s, want %s", got, want)
+	}
+	if got, want := collationsOf(t, cfg, "modern"), "modern=latin1_swedish_ci body=utf8mb4_0900_ai_ci"; got != want {
+		t.Errorf("collations: %s, want %s", got, want)
+	}
+	requireNoChanges(t, plan(t, dir))
 }
