@@ -410,12 +410,22 @@ func decodeForeignKey(hfk hclForeignKey) *schema.ForeignKey {
 		fk.RefSchema = *hfk.RefSchema
 	}
 	if hfk.OnDelete != nil {
-		fk.OnDelete = strings.ToLower(*hfk.OnDelete)
+		fk.OnDelete = normalizeAction(*hfk.OnDelete)
 	}
 	if hfk.OnUpdate != nil {
-		fk.OnUpdate = strings.ToLower(*hfk.OnUpdate)
+		fk.OnUpdate = normalizeAction(*hfk.OnUpdate)
 	}
 	return fk
+}
+
+// normalizeAction lower-cases a referential action and collapses its spacing. NO ACTION
+// is the default, which databases report as no action at all, so it becomes "".
+func normalizeAction(action string) string {
+	a := strings.Join(strings.Fields(strings.ToLower(action)), " ")
+	if a == "no action" {
+		return ""
+	}
+	return a
 }
 
 func decodeCheck(hck hclCheck) *schema.Check {

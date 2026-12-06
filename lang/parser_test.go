@@ -366,3 +366,28 @@ table "posts" {
 		t.Errorf("table sources = %q", got)
 	}
 }
+
+func TestParseBytes_ForeignKeyNoAction(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+table "posts" {
+  column "user_id" {
+    type = integer
+  }
+  foreign_key "fk" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "NO  ACTION"
+    on_update   = "Set Null"
+  }
+}
+`), "test.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fk := s.Tables[0].ForeignKeys[0]
+	// NO ACTION is the default, which databases report as no action at all.
+	if fk.OnDelete != "" || fk.OnUpdate != "set null" {
+		t.Errorf("on_delete = %q, on_update = %q", fk.OnDelete, fk.OnUpdate)
+	}
+}

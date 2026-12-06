@@ -140,3 +140,41 @@ func TestMySQL_ForeignKeyToAnotherDatabase(t *testing.T) {
 		t.Errorf("expected ref_schema only on fk_orders_user:\n%s", out)
 	}
 }
+
+// on_delete and on_update = "no action" is the default, which both databases report as
+// no action at all; it must not show up as a change.
+const noActionHCL = `
+table "users" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+}
+
+table "posts" {
+  column "user_id" {
+    type = integer
+  }
+  foreign_key "fk_posts_user" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_columns = ["id"]
+    on_delete   = "no action"
+    on_update   = "NO ACTION"
+  }
+}
+`
+
+func TestPostgres_ForeignKeyNoActionConverges(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, noActionHCL)
+	applyAndConverge(t, dir)
+}
+
+func TestMySQL_ForeignKeyNoActionConverges(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, noActionHCL)
+	applyAndConverge(t, dir)
+}
