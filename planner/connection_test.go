@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -24,5 +25,21 @@ func TestConnectionSummary(t *testing.T) {
 	}
 	if strings.Contains(got, "hunter2") {
 		t.Error("summary contains the password")
+	}
+}
+
+// The hint comes from the error, not from the names pgx repeats in it: a database name
+// with 28000 in it (an SQLSTATE) or a user named like TLS settings doesn't change it.
+func TestConnectHint_IgnoresSettingsInMessage(t *testing.T) {
+	db := schema.DatabaseConfig{Type: "postgres", Config: map[string]string{"name": "cadabra_it_1796589941028000", "user": "ssl_tls", "password": "x"}}
+	for msg, want := range map[string]string{
+		"failed to connect to `host=localhost user=ssl_tls database=cadabra_it_1796589941028000`: dial error (dial tcp 127.0.0.1:1: connect: connection refused)":   "Check that the database server is running",
+		"failed to connect to `host=localhost user=ssl_tls database=x`: server error (FATAL: password authentication failed for user \"ssl_tls\" (SQLSTATE 28P01))": "Check user and password",
+		"failed to connect to `host=localhost user=u database=x`: server error (FATAL: database \"x\" does not exist (SQLSTATE 3D000))":                             "doesn't exist on the server",
+		"failed to connect to `host=localhost user=u database=x`: tls error (x509: certificate signed by unknown authority)":                                        "Check sslmode and sslrootcert",
+	} {
+		if got := connectHint(db, errors.New(msg)); !strings.Contains(got, want) {
+			t.Errorf("%s:\n  hint %q, want %q", msg, got, want)
+		}
 	}
 }

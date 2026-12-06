@@ -27,7 +27,11 @@ func testConnectErrors(t *testing.T, providerType string, cfg map[string]string)
 	}{
 		{"wrong password", map[string]string{"password": "wrong-Pa55-xyz"}, "Check user and password"},
 		{"unknown database", map[string]string{"name": "cadabra_no_such_db"}, `The database "cadabra_no_such_db" doesn't exist`},
-		{"nothing listening", map[string]string{"port": "1"}, "Check that the database server is running"},
+		// The test databases are named after the time, cadabra_it_<nanoseconds>, which
+		// on a clock with microsecond resolution ends in 000 and so has 28000, an
+		// SQLSTATE, in it one time in a hundred. Pin such a name: pgx repeats it in its
+		// error, and it must not decide the hint.
+		{"nothing listening", map[string]string{"port": "1", "name": "cadabra_it_28000_ssl"}, "Check that the database server is running"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

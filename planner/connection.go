@@ -3,6 +3,7 @@ package planner
 import (
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 
 	"github.com/abradb/cadabra/schema"
@@ -56,10 +57,16 @@ func (e *ConnectError) Error() string {
 
 func (e *ConnectError) Unwrap() error { return e.Err }
 
+// quotedSettingsRe matches the connection settings pgx repeats in its errors, in
+// backticks: `host=localhost user=app database=app`.
+var quotedSettingsRe = regexp.MustCompile("`[^`]*`")
+
 // connectHint says what to check for a failed connection, from the error's wording:
-// the drivers report the same failures differently and in wrapped errors.
+// the drivers report the same failures differently and in wrapped errors. The settings
+// pgx repeats in the message are left out, so that a database, user or host name such
+// as app_28000 or ssl_admin can't pass for an error code or a TLS failure.
 func connectHint(db schema.DatabaseConfig, err error) string {
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(quotedSettingsRe.ReplaceAllString(err.Error(), "``"))
 	has := func(words ...string) bool {
 		for _, w := range words {
 			if strings.Contains(msg, w) {
@@ -69,13 +76,13 @@ func connectHint(db schema.DatabaseConfig, err error) string {
 		return false
 	}
 	switch {
-	case has("28p01", "28000", "error 1045", "password authentication failed", "access denied for user"):
+	case has("sqlstate 28p01", "sqlstate 28000", "error 1045", "password authentication failed", "access denied for user"):
 		hint := "Check user and password in the db block."
 		if db.Config["password"] == "" {
 			hint += " The db block sets no password: add password = env(\"DB_PASSWORD\") and set DB_PASSWORD."
 		}
 		return hint
-	case has("3d000", "error 1049", "unknown database") || (has("database") && has("does not exist")):
+	case has("sqlstate 3d000", "error 1049", "unknown database") || (has("database") && has("does not exist")):
 		return fmt.Sprintf("The database %q doesn't exist on the server. Create it first, or fix name in the db block.", db.Config["name"])
 	case has("error 1044"):
 		return fmt.Sprintf("The user may not use the database %q. Grant it access, or fix user and name in the db block.", db.Config["name"])
