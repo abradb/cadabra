@@ -9,6 +9,10 @@ Security fixes are released for the latest version of cadabra only. Upgrade to t
 | Latest release | Yes |
 | Older releases | No |
 
+## Verifying releases
+
+Release archives and `checksums.txt` have GitHub artifact attestations from the release workflow, and the npm package has npm provenance. See [Verifying a download](README.md#verifying-a-download) for how to check them.
+
 ## Reporting a vulnerability
 
 Please do not report security issues in public GitHub issues, discussions or pull requests.

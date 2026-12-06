@@ -48,6 +48,27 @@ brew install cadabra
 npm install -g @abradb/cadabra
 ```
 
+The npm package is published with [npm provenance](https://docs.npmjs.com/generating-provenance-statements).
+
+### Verifying a download
+
+Release archives and `checksums.txt` on the [releases page](https://github.com/abradb/cadabra/releases) come with [GitHub artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations), which show they were built by this repository's release workflow. To check an archive you downloaded, use the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify cadabra_<version>_linux_amd64.tar.gz --repo abradb/cadabra \
+  --signer-workflow abradb/cadabra/.github/workflows/publish.yml
+```
+
+Or verify `checksums.txt` the same way and check the archives against it:
+
+```bash
+gh attestation verify checksums.txt --repo abradb/cadabra \
+  --signer-workflow abradb/cadabra/.github/workflows/publish.yml
+sha256sum --ignore-missing --check checksums.txt   # macOS: shasum -a 256 --ignore-missing --check checksums.txt
+```
+
+Releases published before attestations were added (v0.3.0 and earlier) have none.
+
 ## Quick Start
 
 ```bash
