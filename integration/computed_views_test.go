@@ -160,3 +160,25 @@ table "old" {
 		t.Errorf("warnings:\n%s", w)
 	}
 }
+
+// A change cadabra can't make is reported as such, even when a view uses the column.
+func TestPostgres_UnsupportedChangeReportedBeforeViews(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	table := func(typ string) string {
+		return `
+table "counters" {
+  column "n" {
+    type = ` + typ + `
+  }
+}
+`
+	}
+	writeProject(t, dir, "postgres", cfg, table("integer"))
+	applyAndConverge(t, dir)
+	pgExec(t, cfg, `CREATE VIEW counter_values AS SELECT n FROM counters`)
+	writeProject(t, dir, "postgres", cfg, table("serial"))
+	if err := planError(t, dir).Error(); !strings.Contains(err, "PostgreSQL has no serial type") || strings.Contains(err, "counter_values") {
+		t.Errorf("error:\n%s", err)
+	}
+}

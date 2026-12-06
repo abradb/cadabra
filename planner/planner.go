@@ -153,13 +153,6 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		return nil, err
 	}
 	ops := schema.Diff(desired, current)
-	if r, ok := live.(provider.ViewReader); ok {
-		viewWarnings, err := checkViews(ops, r)
-		if err != nil {
-			return nil, err
-		}
-		warnings = append(warnings, viewWarnings...)
-	}
 	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.SQLMode))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 
@@ -178,6 +171,16 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		if err != nil {
 			return nil, fmt.Errorf("generating SQL: %w", err)
 		}
+	}
+
+	// Views that block the plan, once it is known the plan can be generated at all, so
+	// that a change cadabra can't make is reported as such rather than as the views.
+	if r, ok := live.(provider.ViewReader); ok {
+		viewWarnings, err := checkViews(ops, r)
+		if err != nil {
+			return nil, err
+		}
+		warnings = append(warnings, viewWarnings...)
 	}
 
 	// 5. Build summary
