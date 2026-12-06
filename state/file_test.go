@@ -56,3 +56,37 @@ func TestFileState_RejectsNewerVersion(t *testing.T) {
 		t.Errorf("expected a version error, got %v", err)
 	}
 }
+
+func TestFileState_MissingFileIsEmptyDatabase(t *testing.T) {
+	got, err := (&FileState{Path: filepath.Join(t.TempDir(), "none.json")}).ReadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Tables) != 0 || len(got.Enums) != 0 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestFileState_InvalidJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"version": 2, "tables": [`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&FileState{Path: path}).ReadState(); err == nil || !strings.Contains(err.Error(), "failed to parse state file") {
+		t.Errorf("expected a parse error, got %v", err)
+	}
+}
+
+func TestFileState_WritesVersionAndCreatesDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a", "b", "state.json")
+	if err := (&FileState{Path: path}).WriteState(&schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"version": 2`) || !strings.Contains(string(data), `"provider": "mysql"`) {
+		t.Errorf("state file:\n%s", data)
+	}
+}

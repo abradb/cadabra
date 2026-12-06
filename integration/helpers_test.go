@@ -193,22 +193,7 @@ func describeOps(ops []schema.Operation) string {
 // for the rest of the test so the generated db block can connect.
 func inspectInto(t *testing.T, providerType string, cfg map[string]string, schemaNames []string, dir string) *schema.Schema {
 	t.Helper()
-	prov, err := provider.Get(providerType)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := prov.Connect(cfg); err != nil {
-		t.Fatalf("connect: %v (%s)", err, composeHint)
-	}
-	defer prov.Close()
-
-	s, err := prov.Introspect(schemaNames)
-	if err != nil {
-		t.Fatalf("introspect: %v", err)
-	}
-	if r, ok := prov.(provider.InspectRewriter); ok {
-		r.RewriteForInspect(s)
-	}
+	s := introspect(t, providerType, cfg, schemaNames)
 	s.Database.Type = providerType
 	s.Database.Config = cfg
 
@@ -264,7 +249,56 @@ func inspectRoundTrip(t *testing.T, providerType string, cfg, fresh map[string]s
 		t.Fatalf("after applying the inspected output to a fresh database: expected no changes, got:\n%s\nSQL:\n%s\ninspected output:\n%s",
 			describeOps(again.Operations), strings.Join(again.SQL, "\n"), out)
 	}
+
+	// Inspecting the fresh database gives the same text: inspect -> parse -> apply ->
+	// inspect is stable, apart from the db block.
+	// On MySQL a schema name may be the database's own name, so use the fresh one's.
+	freshNames := make([]string, len(schemaNames))
+	for i, n := range schemaNames {
+		freshNames[i] = n
+		if n == cfg["name"] {
+			freshNames[i] = fresh["name"]
+		}
+	}
+	first := schemaText(t, inspected)
+	second := schemaText(t, introspect(t, providerType, fresh, freshNames))
+	if first != second {
+		t.Fatalf("inspecting the database built from the inspected output gives different text.\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
 	return inspected, out
+}
+
+// introspect reads a database the way inspect does.
+func introspect(t *testing.T, providerType string, cfg map[string]string, schemaNames []string) *schema.Schema {
+	t.Helper()
+	prov, err := provider.Get(providerType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prov.Connect(cfg); err != nil {
+		t.Fatalf("connect: %v (%s)", err, composeHint)
+	}
+	defer prov.Close()
+	s, err := prov.Introspect(schemaNames)
+	if err != nil {
+		t.Fatalf("introspect: %v", err)
+	}
+	if r, ok := prov.(provider.InspectRewriter); ok {
+		r.RewriteForInspect(s)
+	}
+	return s
+}
+
+// schemaText is the schema as inspect writes it, without the db block.
+func schemaText(t *testing.T, s *schema.Schema) string {
+	t.Helper()
+	copied := *s
+	copied.Database = schema.DatabaseConfig{}
+	var b strings.Builder
+	if err := lang.WriteSchema(&copied, &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // inspectExpect lists objects that introspection must keep. Without these checks an

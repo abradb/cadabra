@@ -115,3 +115,39 @@ func TestGeneratePlan_StateFileFallbackWhenAsked(t *testing.T) {
 		t.Errorf("expected only the email column to be added, got %+v", result.Operations)
 	}
 }
+
+func TestCollectSchemaNames(t *testing.T) {
+	s := &schema.Schema{Tables: []*schema.Table{{SchemaName: "public"}, {SchemaName: "billing"}, {SchemaName: "public"}, {SchemaName: "app"}}}
+	if got := strings.Join(collectSchemaNames(s), ","); got != "app,billing,public" {
+		t.Errorf("got %s, want sorted and without duplicates", got)
+	}
+	if got := collectSchemaNames(&schema.Schema{}); len(got) != 1 || got[0] != "public" {
+		t.Errorf("empty schema: got %v", got)
+	}
+}
+
+func TestSavePlanAndFormatJSON(t *testing.T) {
+	ops := []schema.Operation{{Type: schema.OpDropTable, Table: "old", SchemaName: "public"}}
+	plan := &Plan{Operations: ops, SQL: []string{`DROP TABLE IF EXISTS "old";`}, Summary: buildSummary(ops),
+		Destructive: destructiveChanges(ops), Transactional: true}
+
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if err := SavePlan(plan, path); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := FormatJSON(plan, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range []string{string(saved), out.String()} {
+		for _, want := range []string{`"tables_to_destroy": 1`, `"transactional": true`, `"destructive": [`, `drops table \"old\" and all its rows`} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("JSON lacks %s:\n%s", want, doc)
+			}
+		}
+	}
+}
