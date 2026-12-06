@@ -129,3 +129,24 @@ func TestValidate_MySQLUnsupportedFeatures(t *testing.T) {
 		`table "posts": check "chk": the name is already used by a constraint of table "users". MySQL constraint names must be unique per database`,
 	)
 }
+
+func TestValidate_ForeignKeyToAnotherSchemaNeedsRefSchema(t *testing.T) {
+	users := &Table{Name: "users", SchemaName: "public", PrimaryKey: []string{"id"},
+		Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}}}}
+	orders := func(refSchema string) *Table {
+		return &Table{Name: "orders", SchemaName: "app", Source: "s.cadabra:9",
+			Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}},
+			ForeignKeys: []*ForeignKey{{Name: "fk", Columns: []string{"user_id"}, References: "users",
+				RefSchema: refSchema, RefColumns: []string{"id"}}}}
+	}
+
+	// Before ref_schema, an unqualified reference resolved through the search_path.
+	requireProblems(t, validationErrors(t, &Schema{Tables: []*Table{users, orders("")}}),
+		`s.cadabra:9: table "app.orders": foreign key "fk" references table "users", which is not declared in schema "app". `+
+			`A foreign key references a table in its own table's schema unless ref_schema says otherwise: add ref_schema = "public"`)
+	if err := Validate(&Schema{Tables: []*Table{users, orders("public")}}); err != nil {
+		t.Errorf("unexpected problems: %v", err)
+	}
+	requireProblems(t, validationErrors(t, &Schema{Tables: []*Table{orders("")}}),
+		`foreign key "fk" references table "app.users", which is not declared. Declare it, fix references, or set ref_schema`)
+}

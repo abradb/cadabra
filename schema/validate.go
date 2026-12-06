@@ -147,8 +147,7 @@ func (v *validator) run() {
 			}
 			target := tables[refSchema+"."+fk.References]
 			if target == nil {
-				v.add(t.Source, "%s references table %q, which is not declared. Declare it, or fix references%s",
-					fw, qualified(refSchema, fk.References), map[bool]string{true: " or ref_schema", false: ""}[fk.RefSchema != ""])
+				v.missingReference(t, fw, fk, refSchema)
 				continue
 			}
 			targetCols := map[string]*Column{}
@@ -175,6 +174,26 @@ func (v *validator) run() {
 			}
 		}
 	}
+}
+
+// missingReference reports a foreign key whose table isn't declared in refSchema. A key
+// without ref_schema references a table in its own table's schema, so when a table of
+// that name is declared in another schema, say which ref_schema to add.
+func (v *validator) missingReference(t *Table, where string, fk *ForeignKey, refSchema string) {
+	var elsewhere []string
+	for _, other := range v.s.Tables {
+		if other.Name == fk.References && other.SchemaName != refSchema {
+			elsewhere = append(elsewhere, other.SchemaName)
+		}
+	}
+	if len(elsewhere) > 0 {
+		v.add(t.Source, "%s references table %q, which is not declared in schema %q. A foreign key references a table in "+
+			"its own table's schema unless ref_schema says otherwise: add ref_schema = %q",
+			where, fk.References, refSchema, elsewhere[0])
+		return
+	}
+	v.add(t.Source, "%s references table %q, which is not declared. Declare it, fix references, "+
+		"or set ref_schema if the table is in another schema", where, qualified(refSchema, fk.References))
 }
 
 func (v *validator) column(t *Table, c *Column, enums map[string]bool) {
