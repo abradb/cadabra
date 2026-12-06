@@ -53,7 +53,7 @@ jobs:
           go run ./integration/gencerts -dir integration/.certs
           docker compose up -d --wait ${{ matrix.db }}
       - name: Integration tests
-        run: go test -tags integration ./integration/... -run ${{ matrix.tests }} -v -count=1
+        run: go test -tags integration ./integration/... -run '^Test${{ matrix.tests }}_' -v -count=1
       - name: PostgreSQL expression rendering tests
         if: matrix.db == 'postgres'
         run: go test -tags integration ./provider/postgres/ -run TestRenderExpressions -v -count=1
