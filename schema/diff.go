@@ -65,9 +65,9 @@ func Diff(desired, current *Schema) []Operation {
 		ops = append(ops, diffTable(dt, ct)...)
 	}
 
-	// Foreign keys that use a primary key being replaced must be dropped first and
-	// added back afterwards.
-	ops = append(ops, rebuildForeignKeysOnPrimaryKeys(desired, current, ops)...)
+	// Foreign keys that use a primary key or unique key being dropped or replaced must
+	// be dropped first and added back afterwards.
+	ops = append(ops, rebuildForeignKeysOnDroppedKeys(desired, current, ops)...)
 
 	// Sort by priority for correct execution order
 	sort.SliceStable(ops, func(i, j int) bool {
@@ -567,15 +567,23 @@ func diffEnums(desired, current []*Enum) []Operation {
 	return ops
 }
 
-// rebuildForeignKeysOnPrimaryKeys returns the operations that drop every current foreign
-// key referencing a primary key that is being dropped, and add back the ones that are
-// still declared. Neither database lets a primary key be dropped while a foreign key
-// depends on it.
-func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) []Operation {
+// droppedKey is a primary key or unique key (a unique index or a unique column) that
+// a plan drops.
+type droppedKey struct {
+	schema, table string
+	columns       []string
+}
+
+// rebuildForeignKeysOnDroppedKeys returns the operations that drop every current foreign
+// key referencing a primary or unique key that is being dropped, and add back the ones
+// that are still declared. Neither database lets a key be dropped while a foreign key
+// depends on it, and a key that is replaced (e.g. a unique index renamed, or a unique
+// column turned into a unique index) is dropped before the new one exists.
+func rebuildForeignKeysOnDroppedKeys(desired, current *Schema, ops []Operation) []Operation {
 	type fkKey struct{ schema, table, name string }
 	dropping := map[fkKey]bool{}
 	adding := map[fkKey]bool{}
-	var droppedPKs []Operation
+	var dropped []droppedKey
 	for _, op := range ops {
 		switch op.Type {
 		case OpDropForeignKey:
@@ -583,10 +591,18 @@ func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) 
 		case OpAddForeignKey:
 			adding[fkKey{op.SchemaName, op.Table, op.ForeignKey.Name}] = true
 		case OpDropPrimaryKey:
-			droppedPKs = append(droppedPKs, op)
+			dropped = append(dropped, droppedKey{op.SchemaName, op.Table, op.PrimaryKey})
+		case OpDropIndex:
+			if op.Index.Unique && op.Index.Where == "" {
+				dropped = append(dropped, droppedKey{op.SchemaName, op.Table, op.Index.Columns})
+			}
+		case OpAlterColumn:
+			if op.OldColumn.Unique && !op.NewColumn.Unique {
+				dropped = append(dropped, droppedKey{op.SchemaName, op.Table, []string{op.OldColumn.Name}})
+			}
 		}
 	}
-	if len(droppedPKs) == 0 {
+	if len(dropped) == 0 {
 		return nil
 	}
 
@@ -595,8 +611,8 @@ func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) 
 	for _, ct := range current.Tables {
 		for _, fk := range ct.ForeignKeys {
 			uses := false
-			for _, pk := range droppedPKs {
-				if fk.References == pk.Table && RefSchema(ct, fk) == pk.SchemaName && sameStringSet(fk.RefColumns, pk.PrimaryKey) {
+			for _, key := range dropped {
+				if fk.References == key.table && RefSchema(ct, fk) == key.schema && sameStringSet(fk.RefColumns, key.columns) {
 					uses = true
 				}
 			}

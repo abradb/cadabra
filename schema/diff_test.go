@@ -573,3 +573,48 @@ func TestCheckSkippedIndexes(t *testing.T) {
 		t.Errorf("expected an error naming the reason, got %v", err)
 	}
 }
+
+// A unique index another table's foreign key references can't be dropped under it, so
+// renaming the index drops the foreign key first and adds it back afterwards.
+func TestDiff_RenamedReferencedUniqueIndexRebuildsForeignKey(t *testing.T) {
+	parent := func(index string) *Table {
+		return &Table{Name: "parents", SchemaName: "public",
+			Columns: []*Column{{Name: "code", Type: ColumnType{Generic: "text"}}},
+			Indexes: []*Index{{Name: index, Columns: []string{"code"}, Unique: true}}}
+	}
+	child := &Table{Name: "children", SchemaName: "public",
+		Columns: []*Column{{Name: "parent_code", Type: ColumnType{Generic: "text"}}},
+		ForeignKeys: []*ForeignKey{{Name: "fk", Columns: []string{"parent_code"}, References: "parents",
+			RefColumns: []string{"code"}}}}
+
+	ops := Diff(&Schema{Tables: []*Table{parent("uq_new"), child}}, &Schema{Tables: []*Table{parent("uq_old"), child}})
+	var order []string
+	for _, op := range ops {
+		name := ""
+		switch {
+		case op.Index != nil:
+			name = op.Index.Name
+		case op.ForeignKey != nil:
+			name = op.ForeignKey.Name
+		}
+		order = append(order, op.Type.String()+" "+name)
+	}
+	want := "DropForeignKey fk,DropIndex uq_old,AddIndex uq_new,AddForeignKey fk"
+	if strings.Join(order, ",") != want {
+		t.Errorf("operations = %s, want %s", strings.Join(order, ","), want)
+	}
+
+	// A unique column that stops being unique (here, replaced by a unique index).
+	before := &Table{Name: "parents", SchemaName: "public",
+		Columns: []*Column{{Name: "code", Type: ColumnType{Generic: "text"}, Unique: true}}}
+	ops = Diff(&Schema{Tables: []*Table{parent("uq_code"), child}}, &Schema{Tables: []*Table{before, child}})
+	rebuilt := 0
+	for _, op := range ops {
+		if op.ForeignKey != nil && op.ForeignKey.Name == "fk" {
+			rebuilt++
+		}
+	}
+	if rebuilt != 2 {
+		t.Errorf("expected the foreign key to be dropped and added back, got %d operations on it", rebuilt)
+	}
+}
