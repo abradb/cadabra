@@ -3,8 +3,10 @@ package planner
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/abradb/cadabra/lang"
 	"github.com/abradb/cadabra/provider"
@@ -24,6 +26,16 @@ type Planner struct {
 	// StateFileFallback plans against .dbstate/state.json in SchemaDir when the database
 	// can't be reached. Without it, an unreachable database is an error.
 	StateFileFallback bool
+
+	// Log, if set, receives progress messages (--verbose): the database connected to,
+	// the schemas read, and each statement as apply runs it. Passwords are never logged.
+	Log io.Writer
+}
+
+func (p *Planner) logf(format string, args ...any) {
+	if p.Log != nil {
+		fmt.Fprintf(p.Log, format+"\n", args...)
+	}
 }
 
 // Plan represents the result of comparing desired vs current state.
@@ -80,6 +92,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		current = &schema.Schema{}
 	} else if p.StateFile != "" {
 		// File-based state
+		p.logf("Reading the current schema from the state file %s", p.StateFile)
 		fs := &state.FileState{Path: p.StateFile}
 		current, err = fs.ReadState()
 		if err != nil {
@@ -92,6 +105,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			return nil, err
 		}
 
+		p.logf("Connecting to %s", ConnectionSummary(desired.Database))
 		if err := prov.Connect(desired.Database.Config); err != nil {
 			defaultStateFile := filepath.Join(p.SchemaDir, ".dbstate", "state.json")
 			_, statErr := os.Stat(defaultStateFile)
@@ -113,6 +127,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 
 			// Determine which schemas to introspect
 			schemaNames := collectSchemaNames(desired)
+			p.logf("Reading schemas: %s", strings.Join(schemaNames, ", "))
 			ls := &state.LiveState{Provider: prov, Schemas: schemaNames}
 			current, err = ls.ReadState()
 			if err != nil {
@@ -173,12 +188,16 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 		return err
 	}
 
+	p.logf("Connecting to %s", ConnectionSummary(plan.Desired.Database))
 	if err := prov.Connect(plan.Desired.Database.Config); err != nil {
 		return fmt.Errorf("connecting to database: %w", err)
 	}
 	defer prov.Close()
 
-	if err := prov.Execute(plan.SQL); err != nil {
+	progress := func(i int) {
+		p.logf("Running statement %d of %d:\n  %s", i+1, len(plan.SQL), indent(plan.SQL[i]))
+	}
+	if err := prov.Execute(plan.SQL, progress); err != nil {
 		ae := newApplyError(plan.SQL, provider.TransactionalDDL(prov), err)
 		ae.StateFile = p.StateFile
 		return ae

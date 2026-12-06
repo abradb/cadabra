@@ -40,6 +40,7 @@ func runPlan(cmd *cobra.Command, args []string) error {
 	p := &planner.Planner{
 		SchemaDir: schemaDir,
 		StateFile: stateFile,
+		Log:       verboseLog(cmd),
 		SQLOnly:   sqlOnly,
 
 		StateFileFallback: stateFileFallback,

@@ -123,3 +123,27 @@ func TestPostgres_FailedApplyRollsBack(t *testing.T) {
 		t.Fatalf("expected both statements to be left, got:\n%s", strings.Join(again.SQL, "\n"))
 	}
 }
+
+// --verbose logs the database and each statement as it runs. TestConnectionSummary
+// checks that the password is left out.
+func TestPostgres_VerboseLogsStatements(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, partialV1)
+
+	var log strings.Builder
+	p := &planner.Planner{SchemaDir: dir, Log: &log}
+	result, err := p.GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ApplyPlan(result); err != nil {
+		t.Fatal(err)
+	}
+	out := log.String()
+	for _, want := range []string{"Connecting to postgres database", "Reading schemas: public", "Running statement 1 of 1:\n  CREATE TABLE"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
+	}
+}

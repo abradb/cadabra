@@ -440,7 +440,7 @@ cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(
 
 - `--schema-dir <dir>` sets the directory containing `.cadabra` files (default: `.`)
 - `--state-file <path>` uses a JSON state file instead of live DB introspection
-- `--verbose` enables verbose output
+- `--verbose` prints progress to stderr: the database `plan` and `apply` connect to (never the password), the schemas they read, and each SQL statement as `apply` runs it
 
 ## State Management
 

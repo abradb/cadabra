@@ -78,7 +78,8 @@ func init() {
 
 	rootCmd.PersistentFlags().StringVar(&schemaDir, "schema-dir", ".", "directory containing .cadabra files")
 	rootCmd.PersistentFlags().StringVar(&stateFile, "state-file", "", "path to state file (enables offline mode)")
-	rootCmd.PersistentFlags().BoolVar(&verbose, "verbose", false, "enable verbose output")
+	rootCmd.PersistentFlags().BoolVar(&verbose, "verbose", false,
+		"print progress to stderr: the database connected to and each SQL statement as apply runs it")
 }
 
 // checkInit warns if the project hasn't been initialized.
@@ -88,4 +89,13 @@ func checkInit(dir string) {
 		fmt.Fprintln(os.Stderr, "Warning: project not initialized. Run `cadabra init` first.")
 		fmt.Fprintln(os.Stderr, "")
 	}
+}
+
+// verboseLog returns where --verbose output goes (stderr, so it never mixes with a JSON
+// plan on stdout), or nil without --verbose.
+func verboseLog(cmd *cobra.Command) io.Writer {
+	if !verbose {
+		return nil
+	}
+	return cmd.ErrOrStderr()
 }

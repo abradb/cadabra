@@ -184,7 +184,7 @@ func TestPostgres_ExecuteRejectsMultipleStatements(t *testing.T) {
 	}
 	defer prov.Close()
 
-	if err := prov.Execute([]string{`CREATE TABLE "a" (id int); DROP TABLE victim;`}); err == nil {
+	if err := prov.Execute([]string{`CREATE TABLE "a" (id int); DROP TABLE victim;`}, nil); err == nil {
 		t.Fatal("expected a multi-statement string to be rejected")
 	}
 	var n int

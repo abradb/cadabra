@@ -58,7 +58,7 @@ docker-compose.yml  Test databases for the integration tests
 ## Adding a New Database Provider
 
 1. Create `provider/yourdb/` with these files:
-   - `provider.go` to implement the `Provider` interface and register via `init()`. Set the `transactional_ddl` capability in `Metadata()` only if the database can roll back schema changes, and have `Execute` return a `*provider.ExecError` for the statement that failed, so `apply` can report which statements ran
+   - `provider.go` to implement the `Provider` interface and register via `init()`. Set the `transactional_ddl` capability in `Metadata()` only if the database can roll back schema changes, and have `Execute` call its progress function before each statement and return a `*provider.ExecError` for the statement that failed, so `apply --verbose` can show each statement and `apply` can report which statements ran
    - `types.go` for generic to provider type mappings
    - `introspect.go` to query `information_schema` or equivalent
    - `sqlgen.go` to generate DDL for each operation type

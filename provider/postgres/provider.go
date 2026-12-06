@@ -90,7 +90,7 @@ func (p *PostgresProvider) GenerateSQL(ops []schema.Operation) ([]string, error)
 	return GenerateSQL(ops)
 }
 
-func (p *PostgresProvider) Execute(statements []string) error {
+func (p *PostgresProvider) Execute(statements []string, progress func(i int)) error {
 	ctx := context.Background()
 
 	tx, err := p.conn.Begin(ctx)
@@ -104,6 +104,9 @@ func (p *PostgresProvider) Execute(statements []string) error {
 	// so every generated statement runs as exactly one statement.
 	pgConn := tx.Conn().PgConn()
 	for i, stmt := range statements {
+		if progress != nil {
+			progress(i)
+		}
 		if err := pgConn.ExecParams(ctx, stmt, nil, nil, nil, nil).Read().Err; err != nil {
 			return &provider.ExecError{Index: i, Statement: stmt, Err: err}
 		}

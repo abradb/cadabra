@@ -31,6 +31,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	p := &planner.Planner{
 		SchemaDir: schemaDir,
 		StateFile: stateFile,
+		Log:       verboseLog(cmd),
 	}
 
 	plan, err := p.GeneratePlan()

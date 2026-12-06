@@ -31,9 +31,10 @@ type Provider interface {
 
 	// Execute runs SQL statements in order. A provider whose DDL is transactional (see
 	// TransactionalDDL) runs them in one transaction, so a failure leaves the database
-	// unchanged; any other runs them one at a time. A statement that fails is reported
-	// as an *ExecError.
-	Execute(statements []string) error
+	// unchanged; any other runs them one at a time. progress, if not nil, is called with
+	// each statement's index just before it runs. A statement that fails is reported as
+	// an *ExecError.
+	Execute(statements []string, progress func(i int)) error
 
 	// MapDefault converts a generic default value to provider-specific SQL.
 	MapDefault(defaultVal string, colType schema.ColumnType) string

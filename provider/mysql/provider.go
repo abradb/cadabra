@@ -196,7 +196,7 @@ func (p *MySQLProvider) GenerateSQL(ops []schema.Operation) ([]string, error) {
 // Execute runs the statements one at a time. MySQL commits every DDL statement as it
 // runs, so a transaction could not roll back the earlier ones when a later one fails;
 // the caller reports which statements ran instead (see provider.ExecError).
-func (p *MySQLProvider) Execute(statements []string) error {
+func (p *MySQLProvider) Execute(statements []string, progress func(i int)) error {
 	ctx := context.Background()
 	conn, err := p.db.Conn(ctx)
 	if err != nil {
@@ -205,6 +205,9 @@ func (p *MySQLProvider) Execute(statements []string) error {
 	defer conn.Close()
 
 	for i, stmt := range statements {
+		if progress != nil {
+			progress(i)
+		}
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
 			return &provider.ExecError{Index: i, Statement: stmt, Err: err}
 		}
