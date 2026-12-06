@@ -158,3 +158,28 @@ func TestSavePlanAndFormatJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestConstraintNameWarnings(t *testing.T) {
+	tbl := &schema.Table{Name: "users"}
+	unique := &schema.Column{Name: "email", Unique: true}
+	ops := []schema.Operation{
+		{Type: schema.OpDropPrimaryKey, Table: "users", TableDef: tbl},
+		{Type: schema.OpAlterColumn, Table: "users", OldColumn: unique, NewColumn: &schema.Column{Name: "email"}},
+	}
+	got := strings.Join(constraintNameWarnings(ops, "postgres"), "\n")
+	for _, want := range []string{`primary key of table "users" is not known`, `assumes the default name "users_pkey"`,
+		`unique constraint on column "email" of table "users" is not known`, `"users_email_key"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("warnings lack %q:\n%s", want, got)
+		}
+	}
+	// MySQL drops a primary key without its name.
+	if got := constraintNameWarnings(ops, "mysql"); len(got) != 1 || !strings.Contains(got[0], `default name "email"`) {
+		t.Errorf("mysql: %q", got)
+	}
+	// Known names need no warning.
+	tbl.PrimaryKeyName, unique.UniqueName = "users_pk", "users_email_uq"
+	if got := constraintNameWarnings(ops, "postgres"); len(got) != 0 {
+		t.Errorf("unexpected warnings %q", got)
+	}
+}

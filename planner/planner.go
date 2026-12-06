@@ -152,6 +152,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	}
 	ops := schema.Diff(desired, current)
 	warnings = append(warnings, computedWarnings(ops)...)
+	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 
 	// 4. Generate SQL
 	var sqlStmts []string
@@ -213,6 +214,13 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 
 	// Update state file if configured
 	if p.StateFile != "" {
+		// Record the names the database gave the primary keys and unique constraints,
+		// which a later plan needs to drop them.
+		if current, err := prov.Introspect(collectSchemaNames(plan.Desired)); err == nil {
+			schema.CopyConstraintNames(plan.Desired, current)
+		} else {
+			p.logf("Could not read the constraint names to record in the state file: %v", err)
+		}
 		fs := &state.FileState{Path: p.StateFile}
 		if err := fs.WriteState(plan.Desired); err != nil {
 			return fmt.Errorf("updating state file: %w", err)
@@ -318,6 +326,32 @@ func computedWarnings(ops []schema.Operation) []string {
 		out = append(out, fmt.Sprintf("the computed expression of column %q of table %q differs from the database's (%s). "+
 			"If it is the same expression written differently, write it as stored, which is how cadabra inspect prints it, "+
 			"or every plan will change the column", new.Name, op.Table, *old.Computed))
+	}
+	return out
+}
+
+// constraintNameWarnings says when the plan drops a primary key or unique constraint
+// whose name it doesn't know, which happens with a state file written before cadabra
+// recorded the names. The generated SQL then assumes the database's default name.
+func constraintNameWarnings(ops []schema.Operation, dbType string) []string {
+	var out []string
+	unknown := func(what, table, assumed string) {
+		out = append(out, fmt.Sprintf("the name of the %s of table %q is not known, as the state file doesn't record it, "+
+			"so cadabra assumes the default name %q. If it has another name, apply fails at that statement. "+
+			"Plan against the database, without --state-file, to read the real name", what, table, assumed))
+	}
+	for _, op := range ops {
+		switch {
+		case op.Type == schema.OpDropPrimaryKey && dbType != "mysql" && op.TableDef != nil && op.TableDef.PrimaryKeyName == "":
+			// MySQL drops the primary key without a name.
+			unknown("primary key", op.Table, op.Table+"_pkey")
+		case op.Type == schema.OpAlterColumn && op.OldColumn.Unique && !op.NewColumn.Unique && op.OldColumn.UniqueName == "":
+			assumed := op.Table + "_" + op.OldColumn.Name + "_key"
+			if dbType == "mysql" {
+				assumed = op.OldColumn.Name
+			}
+			unknown(fmt.Sprintf("unique constraint on column %q", op.OldColumn.Name), op.Table, assumed)
+		}
 	}
 	return out
 }

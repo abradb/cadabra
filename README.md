@@ -502,7 +502,7 @@ By default, `cadabra plan` connects to the database and introspects the current 
 cadabra plan --state-file .dbstate/state.json
 ```
 
-The state file is automatically updated after `apply` when `--state-file` is set.
+The state file is automatically updated after `apply` when `--state-file` is set. It also records the names the database gave primary keys and unique constraints, which a later plan needs to drop them: PostgreSQL shortens the default name of a long table's key, for example. State files written by earlier versions of cadabra don't have these names. A plan from one that drops such a key warns that it assumes the default name, and if the key has another name, apply fails at that statement (on PostgreSQL, changing nothing). The next `apply` with `--state-file` that changes something records them.
 
 If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 

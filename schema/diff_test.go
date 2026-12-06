@@ -658,3 +658,17 @@ func TestDiff_CreatesMissingSchemas(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyConstraintNames(t *testing.T) {
+	declared := &Schema{Tables: []*Table{{Name: "t", SchemaName: "public", PrimaryKey: []string{"id"},
+		Columns: []*Column{{Name: "id"}, {Name: "email", Unique: true}, {Name: "name"}},
+		Indexes: []*Index{{Name: "uq"}}}}}
+	read := &Schema{Tables: []*Table{{Name: "t", SchemaName: "public", PrimaryKey: []string{"id"}, PrimaryKeyName: "t_pk",
+		Columns: []*Column{{Name: "id"}, {Name: "email", Unique: true, UniqueName: "t_email_uq"}, {Name: "name", Unique: true, UniqueName: "x"}},
+		Indexes: []*Index{{Name: "uq", Constraint: true}}}}}
+	CopyConstraintNames(declared, read)
+	tbl := declared.Tables[0]
+	if tbl.PrimaryKeyName != "t_pk" || tbl.Columns[1].UniqueName != "t_email_uq" || tbl.Columns[2].UniqueName != "" || !tbl.Indexes[0].Constraint {
+		t.Errorf("got %+v %+v %+v %+v", tbl, tbl.Columns[1], tbl.Columns[2], tbl.Indexes[0])
+	}
+}

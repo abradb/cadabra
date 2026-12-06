@@ -39,8 +39,9 @@ type Table struct {
 	PrimaryKey  []string // column names composing the primary key
 
 	// PrimaryKeyName is the primary key constraint's name when it was read from a
-	// database. It is used to drop the constraint and is not compared.
-	PrimaryKeyName string `json:"-"`
+	// database, or recorded in the state file after an apply. It is used to drop the
+	// constraint and is not compared.
+	PrimaryKeyName string `json:",omitempty"`
 
 	// Source is where the table is declared, e.g. "schema.cadabra:12", for messages.
 	Source string `json:"-"`
@@ -85,9 +86,9 @@ type Column struct {
 	TableCollation        string `json:"-"`
 
 	// UniqueName is the name of the constraint (PostgreSQL) or index (MySQL) behind
-	// Unique, when it was read from a database. It is used to drop that constraint and
-	// is not compared or stored in the state file.
-	UniqueName string `json:"-"`
+	// Unique, when it was read from a database, or recorded in the state file after an
+	// apply. It is used to drop that constraint and is not compared.
+	UniqueName string `json:",omitempty"`
 }
 
 // ColumnType represents a column's data type, either generic (portable) or native (provider-specific).
@@ -405,8 +406,9 @@ type Index struct {
 	Where   string // predicate of a partial index (PostgreSQL); "" for none
 
 	// Constraint is set when introspection found the index backs a UNIQUE constraint,
-	// which must be dropped as a constraint rather than as an index.
-	Constraint bool `json:"-"`
+	// which must be dropped as a constraint rather than as an index. The state file
+	// records it after an apply.
+	Constraint bool `json:",omitempty"`
 }
 
 // ForeignKey represents a foreign key constraint.
@@ -504,4 +506,34 @@ func charsetsEqual(a, b *Column) bool {
 		return strings.EqualFold(b.Charset, CollationCharset(actual))
 	}
 	return a.TableCollation == "" || strings.EqualFold(actual, a.TableCollation)
+}
+
+// CopyConstraintNames copies the names of primary keys and unique constraints, and
+// which indexes back a constraint, from schema from (read from a database) to the same
+// tables, columns and indexes of s, for the state file.
+func CopyConstraintNames(s, from *Schema) {
+	tables := tableMap(from.Tables)
+	for _, t := range s.Tables {
+		ft := tables[tableKey(t)]
+		if ft == nil {
+			continue
+		}
+		if len(t.PrimaryKey) > 0 && stringsEqual(t.PrimaryKey, ft.PrimaryKey) {
+			t.PrimaryKeyName = ft.PrimaryKeyName
+		}
+		for _, c := range t.Columns {
+			for _, fc := range ft.Columns {
+				if fc.Name == c.Name && c.Unique && fc.Unique {
+					c.UniqueName = fc.UniqueName
+				}
+			}
+		}
+		for _, idx := range t.Indexes {
+			for _, fi := range ft.Indexes {
+				if fi.Name == idx.Name {
+					idx.Constraint = fi.Constraint
+				}
+			}
+		}
+	}
 }

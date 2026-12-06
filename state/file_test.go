@@ -86,7 +86,46 @@ func TestFileState_WritesVersionAndCreatesDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"version": 2`) || !strings.Contains(string(data), `"provider": "mysql"`) {
+	if !strings.Contains(string(data), `"version": 3`) || !strings.Contains(string(data), `"provider": "mysql"`) {
 		t.Errorf("state file:\n%s", data)
+	}
+}
+
+// Version 3 records the names of primary keys and unique constraints, which a later plan
+// needs to drop them. Version 2 files, without them, are still read.
+func TestFileState_RecordsConstraintNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	fs := &FileState{Path: path}
+	want := &schema.Schema{Tables: []*schema.Table{{
+		Name: "users", SchemaName: "public", PrimaryKey: []string{"id"}, PrimaryKeyName: "users_pk_custom",
+		Columns: []*schema.Column{
+			{Name: "id", Type: schema.ColumnType{Generic: "integer"}, PrimaryKey: true},
+			{Name: "email", Type: schema.ColumnType{Generic: "text"}, Unique: true, UniqueName: "users_email_uq"},
+		},
+		Indexes: []*schema.Index{{Name: "uq_name", Columns: []string{"email"}, Unique: true, Constraint: true}},
+	}}}
+	if err := fs.WriteState(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fs.ReadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl := got.Tables[0]
+	if tbl.PrimaryKeyName != "users_pk_custom" || tbl.Columns[1].UniqueName != "users_email_uq" || !tbl.Indexes[0].Constraint {
+		t.Errorf("names not kept: %+v %+v %+v", tbl, tbl.Columns[1], tbl.Indexes[0])
+	}
+
+	v2 := `{"version": 2, "provider": "postgres", "tables": [{"Name": "users", "SchemaName": "public", "PrimaryKey": ["id"],
+	  "Columns": [{"Name": "id", "Type": {"Generic": "integer"}, "PrimaryKey": true}]}]}`
+	if err := os.WriteFile(path, []byte(v2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = fs.ReadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Tables) != 1 || got.Tables[0].PrimaryKeyName != "" {
+		t.Errorf("got %+v", got.Tables)
 	}
 }

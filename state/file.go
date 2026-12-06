@@ -10,8 +10,8 @@ import (
 )
 
 // stateVersion is the version of the state file format written. Version 1 had no
-// enums; it is still read.
-const stateVersion = 2
+// enums, and versions 1 and 2 no constraint names; they are still read.
+const stateVersion = 3
 
 // stateFile is the JSON structure for the state file.
 type stateFile struct {
