@@ -95,6 +95,8 @@ func TestMySQL_InspectTypes(t *testing.T) {
 
 	_, out := inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
 	for _, want := range []string{
+		`type = native("int unsigned")`,
+		`generated = "by_default"`,
 		`type = native("tinyint")`,
 		`type = native("bigint unsigned")`,
 		`type = native("datetime")`,

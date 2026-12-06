@@ -215,6 +215,10 @@ table "posts" {
 
 Column `default` values, check `expr` values and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
 
+#### Identity columns
+
+`generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected.
+
 #### Primary keys
 
 Mark the key's columns with `primary_key = true`; a composite key uses the columns in the order they appear in the table. When the key's column order should differ from the table's, list the columns on the table instead (`cadabra inspect` writes this form when it finds such a key):

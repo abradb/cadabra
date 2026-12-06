@@ -171,7 +171,7 @@ table "users" {
   }
 }
 `)
-	if err := planError(t, dir); !strings.Contains(err.Error(), "serial") {
+	if err := planError(t, dir); !strings.Contains(err.Error(), "by_default") {
 		t.Errorf("identity: unexpected error: %v", err)
 	}
 
@@ -292,4 +292,32 @@ table "things" {
 }
 `)
 	applyAndConverge(t, dir)
+}
+
+func TestMySQL_GeneratedByDefaultIsAutoIncrement(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "a" {
+  column "id" {
+    type = bigint
+    primary_key = true
+    generated = "by_default"
+  }
+}
+
+table "b" {
+  column "id" {
+    type = native("bigint unsigned")
+    primary_key = true
+    generated = "by_default"
+  }
+}
+`)
+	applyAndConverge(t, dir)
+
+	_, out := inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
+	if !strings.Contains(out, `type = native("bigint unsigned")`) || !strings.Contains(out, `generated = "by_default"`) {
+		t.Errorf("unsigned AUTO_INCREMENT column was not inspected as generated:\n%s", out)
+	}
 }

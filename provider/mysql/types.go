@@ -115,12 +115,22 @@ var storedAs = map[string]schema.ColumnType{
 
 // NormalizeSchema rewrites declared types that MySQL stores as another type (uuid as
 // CHAR(36), jsonb as JSON, timestamptz as TIMESTAMP, bytea as BLOB) into the type it
-// reports, so they compare equal after introspection. The generated SQL is the same.
+// reports, so they compare equal after introspection. An integer or bigint column with
+// generated = "by_default" is AUTO_INCREMENT, which is read back as serial or
+// bigserial. The generated SQL is the same.
 func NormalizeSchema(s *schema.Schema) {
 	for _, t := range s.Tables {
 		for _, c := range t.Columns {
 			if c.Type.Native != nil || len(c.Type.Parameters) > 0 {
 				continue
+			}
+			if c.Generated != nil && strings.EqualFold(*c.Generated, "by_default") {
+				switch strings.ToLower(c.Type.Generic) {
+				case "integer", "int":
+					c.Type, c.Generated = schema.ColumnType{Generic: "serial"}, nil
+				case "bigint":
+					c.Type, c.Generated = schema.ColumnType{Generic: "bigserial"}, nil
+				}
 			}
 			if stored, ok := storedAs[strings.ToLower(c.Type.Generic)]; ok {
 				c.Type = stored

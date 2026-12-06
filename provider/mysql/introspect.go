@@ -89,12 +89,18 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			col.Comment = &comment
 		}
 
-		// Detect auto_increment -> serial
+		// AUTO_INCREMENT on int and bigint is serial and bigserial. On any other type
+		// (e.g. bigint unsigned) it is written as generated = "by_default".
 		if strings.Contains(extra, "auto_increment") {
-			if dataType == "bigint" {
-				col.Type = schema.ColumnType{Generic: "bigserial"}
-			} else {
+			switch strings.ToLower(columnType) {
+			case "int":
 				col.Type = schema.ColumnType{Generic: "serial"}
+			case "bigint":
+				col.Type = schema.ColumnType{Generic: "bigserial"}
+			default:
+				col.Type = ReverseMapType(columnType)
+				byDefault := "by_default"
+				col.Generated = &byDefault
 			}
 			col.Default = nil
 		} else {

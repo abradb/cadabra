@@ -221,10 +221,18 @@ func generateDropCheck(op schema.Operation) ([]string, error) {
 // Helper functions
 
 func columnDef(col *schema.Column) (string, error) {
+	// MySQL's identity is AUTO_INCREMENT, which, like generated = "by_default",
+	// accepts explicit values. Nothing in MySQL matches "always".
+	autoIncrement := IsAutoIncrement(col.Type.Generic)
 	if col.Generated != nil {
-		return "", fmt.Errorf("column %q: identity columns (generated) are not supported on MySQL; "+
-			"use type = serial or bigserial for an AUTO_INCREMENT column", col.Name)
+		if !strings.EqualFold(*col.Generated, "by_default") {
+			return "", fmt.Errorf("column %q: generated = %q is not supported on MySQL, whose AUTO_INCREMENT "+
+				"columns accept explicit values; use generated = \"by_default\" or type = serial / bigserial",
+				col.Name, *col.Generated)
+		}
+		autoIncrement = true
 	}
+
 	myType, err := MapType(col.Type)
 	if err != nil {
 		return "", err
@@ -232,8 +240,8 @@ func columnDef(col *schema.Column) (string, error) {
 
 	parts := []string{backtick(col.Name), myType}
 
-	// AUTO_INCREMENT for serial types
-	if IsAutoIncrement(col.Type.Generic) {
+	// AUTO_INCREMENT for serial types and generated = "by_default"
+	if autoIncrement {
 		parts = append(parts, "NOT NULL", "AUTO_INCREMENT")
 	} else {
 		if col.NotNull {

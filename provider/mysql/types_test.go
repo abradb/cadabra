@@ -69,3 +69,19 @@ func TestNormalizeSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeSchema_GeneratedByDefault(t *testing.T) {
+	byDefault := "by_default"
+	unsigned := "bigint unsigned"
+	s := &schema.Schema{Tables: []*schema.Table{{Name: "t", Columns: []*schema.Column{
+		{Name: "a", Type: schema.ColumnType{Generic: "bigint"}, Generated: &byDefault},
+		{Name: "b", Type: schema.ColumnType{Native: &unsigned}, Generated: &byDefault},
+	}}}}
+	NormalizeSchema(s)
+	if c := s.Tables[0].Columns[0]; c.Type.Generic != "bigserial" || c.Generated != nil {
+		t.Errorf("bigint by_default should compare as bigserial, got %s generated=%v", c.Type, c.Generated)
+	}
+	if c := s.Tables[0].Columns[1]; c.Type.Native == nil || c.Generated == nil {
+		t.Errorf("native AUTO_INCREMENT columns keep generated, got %s generated=%v", c.Type, c.Generated)
+	}
+}

@@ -208,14 +208,22 @@ func TestGenerateSQL_AlterColumnUnique(t *testing.T) {
 		"ALTER TABLE `users` MODIFY COLUMN `email` VARCHAR(200);")
 }
 
-func TestGenerateSQL_IdentityRejected(t *testing.T) {
-	always := "always"
-	_, err := GenerateSQL([]schema.Operation{{
-		Type: schema.OpAddColumn, Table: "users",
-		Column: &schema.Column{Name: "id", Type: schema.ColumnType{Generic: "bigint"}, Generated: &always},
-	}})
-	if err == nil || !strings.Contains(err.Error(), "serial") {
-		t.Errorf("expected identity to be rejected with a hint to use serial, got %v", err)
+func TestGenerateSQL_Identity(t *testing.T) {
+	addColumn := func(generated string) ([]string, error) {
+		return GenerateSQL([]schema.Operation{{
+			Type: schema.OpAddColumn, Table: "users",
+			Column: &schema.Column{Name: "id", Type: schema.ColumnType{Generic: "bigint"}, NotNull: true, Generated: &generated},
+		}})
+	}
+
+	stmts, err := addColumn("by_default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts, "ALTER TABLE `users` ADD COLUMN `id` BIGINT NOT NULL AUTO_INCREMENT;")
+
+	if _, err := addColumn("always"); err == nil || !strings.Contains(err.Error(), "by_default") {
+		t.Errorf("expected generated = always to be rejected with a hint, got %v", err)
 	}
 }
 
