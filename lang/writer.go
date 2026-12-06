@@ -208,6 +208,9 @@ func writeForeignKey(fk *schema.ForeignKey, w io.Writer) {
 	fmt.Fprintf(w, "  foreign_key %s {\n", hclString(fk.Name))
 	fmt.Fprintf(w, "    columns     = [%s]\n", quoteList(fk.Columns))
 	fmt.Fprintf(w, "    references  = %s\n", hclString(fk.References))
+	if fk.RefSchema != "" {
+		fmt.Fprintf(w, "    ref_schema  = %s\n", hclString(fk.RefSchema))
+	}
 	fmt.Fprintf(w, "    ref_columns = [%s]\n", quoteList(fk.RefColumns))
 	if fk.OnDelete != "" {
 		fmt.Fprintf(w, "    on_delete   = %s\n", hclString(fk.OnDelete))

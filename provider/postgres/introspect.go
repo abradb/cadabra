@@ -435,10 +435,14 @@ func (p *PostgresProvider) introspectForeignKeys(ctx context.Context, table *sch
 		if err := rows.Scan(&name, &refSchema, &refTable, &columns, &refColumns, &onDelete, &onUpdate); err != nil {
 			return err
 		}
+		if refSchema == table.SchemaName {
+			refSchema = "" // the default
+		}
 		table.ForeignKeys = append(table.ForeignKeys, &schema.ForeignKey{
 			Name:       name,
 			Columns:    columns,
 			References: refTable,
+			RefSchema:  refSchema,
 			RefColumns: refColumns,
 			OnDelete:   fkActionName(onDelete),
 			OnUpdate:   fkActionName(onUpdate),

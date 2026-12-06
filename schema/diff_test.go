@@ -521,3 +521,20 @@ func TestDiff_BooleanDefaultSpellings(t *testing.T) {
 		t.Errorf("default true should differ from 0")
 	}
 }
+
+func TestDiff_ForeignKeyRefSchema(t *testing.T) {
+	build := func(refSchema string) *Schema {
+		return &Schema{Tables: []*Table{{
+			Name: "orders", SchemaName: "public",
+			Columns: []*Column{{Name: "user_id", Type: ColumnType{Generic: "integer"}}},
+			ForeignKeys: []*ForeignKey{{Name: "fk", Columns: []string{"user_id"}, References: "users",
+				RefSchema: refSchema, RefColumns: []string{"id"}}},
+		}}}
+	}
+	if got, want := opTypes(Diff(build("auth"), build(""))), "DropForeignKey orders.fk, AddForeignKey orders.fk"; got != want {
+		t.Errorf("ops = %s, want %s", got, want)
+	}
+	if ops := Diff(build("auth"), build("auth")); len(ops) != 0 {
+		t.Errorf("same ref_schema should have no changes, got %s", opTypes(ops))
+	}
+}

@@ -283,9 +283,13 @@ func describeIndex(idx *schema.Index) string {
 }
 
 func describeForeignKey(fk *schema.ForeignKey) string {
+	ref := fk.References
+	if fk.RefSchema != "" {
+		ref = fk.RefSchema + "." + ref
+	}
 	s := fmt.Sprintf("(%s) -> %s(%s)",
 		strings.Join(fk.Columns, ", "),
-		fk.References,
+		ref,
 		strings.Join(fk.RefColumns, ", "))
 	if fk.OnDelete != "" {
 		s += " on delete " + fk.OnDelete

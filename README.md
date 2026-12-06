@@ -219,6 +219,20 @@ Column `default` values, check `expr` values and `native("...")` types are raw S
 
 `generated = "always"` or `generated = "by_default"` makes an identity column on PostgreSQL. On MySQL, `generated = "by_default"` makes an `AUTO_INCREMENT` column, which is how `cadabra inspect` writes auto-increment columns of types other than `int` and `bigint`, e.g. `type = native("bigint unsigned")`. MySQL has nothing that matches `"always"`, so it is rejected.
 
+#### Foreign keys
+
+`references` names a table in the same schema as the table that declares the key. To reference a table in another schema (on MySQL, another database on the same server), add `ref_schema`:
+
+```hcl
+foreign_key "fk_orders_user" {
+  columns     = ["user_id"]
+  references  = "users"
+  ref_schema  = "auth"
+  ref_columns = ["id"]
+  on_delete   = "cascade"   # also: set null, set default, restrict, no action
+}
+```
+
 #### Primary keys
 
 Mark the key's columns with `primary_key = true`; a composite key uses the columns in the order they appear in the table. When the key's column order should differ from the table's, list the columns on the table instead (`cadabra inspect` writes this form when it finds such a key):

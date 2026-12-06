@@ -398,3 +398,20 @@ func TestGenerateSQL_AlterColumnToEnumCasts(t *testing.T) {
 		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "enum.status"}}),
 		`ALTER TABLE "users" ALTER COLUMN "status" TYPE "status" USING "status"::"status";`)
 }
+
+func TestGenerateSQL_ForeignKeyRefSchema(t *testing.T) {
+	fk := func(refSchema string) schema.Operation {
+		return schema.Operation{Type: schema.OpAddForeignKey, Table: "orders", SchemaName: "app",
+			ForeignKey: &schema.ForeignKey{Name: "fk", Columns: []string{"user_id"}, References: "users",
+				RefSchema: refSchema, RefColumns: []string{"id"}}}
+	}
+	stmts, err := GenerateSQL([]schema.Operation{fk(""), fk("auth"), fk("public")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts,
+		// Without ref_schema the referenced table is in the table's own schema.
+		`ALTER TABLE "app"."orders" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "app"."users" ("id");`,
+		`ALTER TABLE "app"."orders" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "auth"."users" ("id");`,
+		`ALTER TABLE "app"."orders" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "users" ("id");`)
+}

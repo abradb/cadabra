@@ -63,6 +63,7 @@ type hclForeignKey struct {
 	Name       string   `hcl:"name,label"`
 	Columns    []string `hcl:"columns"`
 	References string   `hcl:"references"`
+	RefSchema  *string  `hcl:"ref_schema,optional"`
 	RefColumns []string `hcl:"ref_columns"`
 	OnDelete   *string  `hcl:"on_delete,optional"`
 	OnUpdate   *string  `hcl:"on_update,optional"`
@@ -284,6 +285,10 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 	// Parse foreign keys
 	for _, hfk := range ht.ForeignKeys {
 		fk := decodeForeignKey(hfk)
+		// ref_schema defaults to the table's own schema.
+		if fk.RefSchema == table.SchemaName {
+			fk.RefSchema = ""
+		}
 		table.ForeignKeys = append(table.ForeignKeys, fk)
 	}
 
@@ -349,6 +354,9 @@ func decodeForeignKey(hfk hclForeignKey) *schema.ForeignKey {
 		Columns:    hfk.Columns,
 		References: hfk.References,
 		RefColumns: hfk.RefColumns,
+	}
+	if hfk.RefSchema != nil {
+		fk.RefSchema = *hfk.RefSchema
 	}
 	if hfk.OnDelete != nil {
 		fk.OnDelete = strings.ToLower(*hfk.OnDelete)

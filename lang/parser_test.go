@@ -283,3 +283,37 @@ func TestParseBytes_TablePrimaryKeyErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBytes_ForeignKeyRefSchema(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+table "orders" {
+  schema = "app"
+  column "user_id" {
+    type = integer
+  }
+  foreign_key "fk_auth" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_schema  = "auth"
+    ref_columns = ["id"]
+  }
+  foreign_key "fk_same" {
+    columns     = ["user_id"]
+    references  = "users"
+    ref_schema  = "app"
+    ref_columns = ["id"]
+  }
+}
+`), "test.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fks := s.Tables[0].ForeignKeys
+	if fks[0].RefSchema != "auth" {
+		t.Errorf("ref_schema = %q, want auth", fks[0].RefSchema)
+	}
+	// The table's own schema is the default, so it is stored as "".
+	if fks[1].RefSchema != "" {
+		t.Errorf("ref_schema = %q, want empty", fks[1].RefSchema)
+	}
+}

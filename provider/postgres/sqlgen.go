@@ -32,7 +32,7 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 			continue
 		}
 		for _, fk := range op.TableDef.ForeignKeys {
-			stmt, err := addFKStmt(qualifyTable(op.SchemaName, op.Table), fk)
+			stmt, err := addFKStmt(op.SchemaName, op.Table, fk)
 			if err != nil {
 				return nil, fmt.Errorf("generating SQL for %s on %s: %w", op.Type, op.Table, err)
 			}
@@ -296,7 +296,7 @@ func generateDropIndex(op schema.Operation) ([]string, error) {
 }
 
 func generateAddFK(op schema.Operation) ([]string, error) {
-	stmt, err := addFKStmt(qualifyTable(op.SchemaName, op.Table), op.ForeignKey)
+	stmt, err := addFKStmt(op.SchemaName, op.Table, op.ForeignKey)
 	if err != nil {
 		return nil, err
 	}
@@ -347,10 +347,16 @@ func indexStmt(tableName string, idx *schema.Index) string {
 		unique, quoteIdent(idx.Name), tableName, quoteCols(idx.Columns))
 }
 
-func addFKStmt(tableName string, fk *schema.ForeignKey) (string, error) {
+// addFKStmt adds fk to table schemaName.table. The referenced table is in fk.RefSchema,
+// or in the same schema as the table when that is empty.
+func addFKStmt(schemaName, table string, fk *schema.ForeignKey) (string, error) {
+	refSchema := fk.RefSchema
+	if refSchema == "" {
+		refSchema = schemaName
+	}
 	stmt := fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
-		tableName, quoteIdent(fk.Name), quoteCols(fk.Columns),
-		quoteIdent(fk.References), quoteCols(fk.RefColumns))
+		qualifyTable(schemaName, table), quoteIdent(fk.Name), quoteCols(fk.Columns),
+		qualifyTable(refSchema, fk.References), quoteCols(fk.RefColumns))
 
 	if fk.OnDelete != "" {
 		action, err := fkAction(fk.OnDelete)

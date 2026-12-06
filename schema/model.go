@@ -169,6 +169,7 @@ type ForeignKey struct {
 	Name       string
 	Columns    []string
 	References string // target table name
+	RefSchema  string // target table's schema; "" means the same schema as the table
 	RefColumns []string
 	OnDelete   string // "cascade", "set null", "restrict", "no action"
 	OnUpdate   string

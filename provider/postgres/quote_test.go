@@ -82,7 +82,7 @@ func TestGenerateSQL_QuotesAllIdentifiers(t *testing.T) {
 		`CREATE INDEX "i""1" ON "s""1"."t""1" ("c""1");`,
 		`ALTER TABLE "s""1"."t""1" ADD CONSTRAINT "ck""1" CHECK (1 = 1);`,
 		`COMMENT ON COLUMN "s""1"."t""1"."c""1" IS 'it''s a \ comment';`,
-		`ADD CONSTRAINT "fk""1" FOREIGN KEY ("c""1") REFERENCES "r""1" ("rc""1") ON DELETE SET NULL;`,
+		`ADD CONSTRAINT "fk""1" FOREIGN KEY ("c""1") REFERENCES "s""1"."r""1" ("rc""1") ON DELETE SET NULL;`,
 		`DROP INDEX IF EXISTS "s""1"."i""2";`,
 		`ALTER TABLE "t""1" DROP CONSTRAINT IF EXISTS "fk""2";`,
 		`ALTER TABLE "t""1" DROP CONSTRAINT IF EXISTS "ck""2";`,

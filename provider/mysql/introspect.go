@@ -193,7 +193,7 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 func (p *MySQLProvider) introspectForeignKeys(db *sql.DB, database string, table *schema.Table) error {
 	rows, err := db.Query(
 		`SELECT kcu.CONSTRAINT_NAME, kcu.COLUMN_NAME,
-		        kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME,
+		        kcu.REFERENCED_TABLE_SCHEMA, kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME,
 		        rc.DELETE_RULE, rc.UPDATE_RULE
 		 FROM information_schema.KEY_COLUMN_USAGE kcu
 		 JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
@@ -213,8 +213,8 @@ func (p *MySQLProvider) introspectForeignKeys(db *sql.DB, database string, table
 	var fkOrder []string
 
 	for rows.Next() {
-		var name, colName, refTable, refColumn, deleteRule, updateRule string
-		if err := rows.Scan(&name, &colName, &refTable, &refColumn, &deleteRule, &updateRule); err != nil {
+		var name, colName, refSchema, refTable, refColumn, deleteRule, updateRule string
+		if err := rows.Scan(&name, &colName, &refSchema, &refTable, &refColumn, &deleteRule, &updateRule); err != nil {
 			return err
 		}
 
@@ -223,8 +223,12 @@ func (p *MySQLProvider) introspectForeignKeys(db *sql.DB, database string, table
 			fk = &schema.ForeignKey{
 				Name:       name,
 				References: refTable,
+				RefSchema:  refSchema,
 				OnDelete:   normalizeAction(deleteRule),
 				OnUpdate:   normalizeAction(updateRule),
+			}
+			if refSchema == database {
+				fk.RefSchema = "" // the same database
 			}
 			fkMap[name] = fk
 			fkOrder = append(fkOrder, name)

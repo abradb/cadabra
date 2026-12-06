@@ -272,9 +272,14 @@ func indexStmt(tableName string, idx *schema.Index) string {
 }
 
 func addFKStmt(tableName string, fk *schema.ForeignKey) (string, error) {
+	// ref_schema is another database on the same server.
+	refTable := backtick(fk.References)
+	if fk.RefSchema != "" {
+		refTable = backtick(fk.RefSchema) + "." + refTable
+	}
 	stmt := fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
 		backtick(tableName), backtick(fk.Name), backtickCols(fk.Columns),
-		backtick(fk.References), backtickCols(fk.RefColumns))
+		refTable, backtickCols(fk.RefColumns))
 
 	if fk.OnDelete != "" {
 		action, err := fkAction(fk.OnDelete)

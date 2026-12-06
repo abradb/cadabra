@@ -249,3 +249,14 @@ func TestGenerateSQL_PrimaryKey(t *testing.T) {
 		"ALTER TABLE `t` DROP PRIMARY KEY;",
 		"ALTER TABLE `t` ADD PRIMARY KEY (`b`, `a`);")
 }
+
+func TestGenerateSQL_ForeignKeyRefSchema(t *testing.T) {
+	stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddForeignKey, Table: "orders",
+		ForeignKey: &schema.ForeignKey{Name: "fk", Columns: []string{"user_id"}, References: "users",
+			RefSchema: "auth", RefColumns: []string{"id"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts,
+		"ALTER TABLE `orders` ADD CONSTRAINT `fk` FOREIGN KEY (`user_id`) REFERENCES `auth`.`users` (`id`);")
+}

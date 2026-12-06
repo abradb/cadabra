@@ -36,7 +36,7 @@ func Diff(desired, current *Schema) []Operation {
 			// Drop all FKs referencing this table first
 			for _, otherTable := range current.Tables {
 				for _, fk := range otherTable.ForeignKeys {
-					if fk.References == ct.Name {
+					if fk.References == ct.Name && RefSchema(otherTable, fk) == ct.SchemaName {
 						ops = append(ops, Operation{
 							Type:       OpDropForeignKey,
 							Table:      otherTable.Name,
@@ -363,7 +363,7 @@ func indexesEqual(a, b *Index) bool {
 }
 
 func foreignKeysEqual(a, b *ForeignKey) bool {
-	if a.References != b.References {
+	if a.References != b.References || a.RefSchema != b.RefSchema {
 		return false
 	}
 	if !stringsEqual(a.Columns, b.Columns) {
@@ -589,7 +589,7 @@ func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) 
 		for _, fk := range ct.ForeignKeys {
 			uses := false
 			for _, pk := range droppedPKs {
-				if fk.References == pk.Table && sameStringSet(fk.RefColumns, pk.PrimaryKey) {
+				if fk.References == pk.Table && RefSchema(ct, fk) == pk.SchemaName && sameStringSet(fk.RefColumns, pk.PrimaryKey) {
 					uses = true
 				}
 			}
@@ -624,6 +624,14 @@ func rebuildForeignKeysOnPrimaryKeys(desired, current *Schema, ops []Operation) 
 		}
 	}
 	return out
+}
+
+// RefSchema returns the schema of the table a foreign key of table t references.
+func RefSchema(t *Table, fk *ForeignKey) string {
+	if fk.RefSchema != "" {
+		return fk.RefSchema
+	}
+	return t.SchemaName
 }
 
 func sameStringSet(a, b []string) bool {
