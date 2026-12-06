@@ -43,3 +43,17 @@ func TestConnectHint_IgnoresSettingsInMessage(t *testing.T) {
 		}
 	}
 }
+
+// MySQL's error 1044 also says access denied for user, but the password was accepted:
+// the hint is about the database, not the password.
+func TestConnectHint_MySQLDatabaseAccess(t *testing.T) {
+	db := schema.DatabaseConfig{Type: "mysql", Config: map[string]string{"name": "app", "user": "app", "password": "x"}}
+	for msg, want := range map[string]string{
+		"Error 1044 (42000): Access denied for user 'app'@'%' to database 'app'":              `The user may not use the database "app"`,
+		"Error 1045 (28000): Access denied for user 'app'@'172.17.0.1' (using password: YES)": "Check user and password",
+	} {
+		if got := connectHint(db, errors.New(msg)); !strings.Contains(got, want) {
+			t.Errorf("%s:\n  hint %q, want %q", msg, got, want)
+		}
+	}
+}

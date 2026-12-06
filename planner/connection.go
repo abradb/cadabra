@@ -76,6 +76,9 @@ func connectHint(db schema.DatabaseConfig, err error) string {
 		return false
 	}
 	switch {
+	// MySQL's 1044 also says access denied for user, but the password was accepted.
+	case has("error 1044"):
+		return fmt.Sprintf("The user may not use the database %q. Grant it access, or fix user and name in the db block.", db.Config["name"])
 	case has("sqlstate 28p01", "sqlstate 28000", "error 1045", "password authentication failed", "access denied for user"):
 		hint := "Check user and password in the db block."
 		if db.Config["password"] == "" {
@@ -84,8 +87,6 @@ func connectHint(db schema.DatabaseConfig, err error) string {
 		return hint
 	case has("sqlstate 3d000", "error 1049", "unknown database") || (has("database") && has("does not exist")):
 		return fmt.Sprintf("The database %q doesn't exist on the server. Create it first, or fix name in the db block.", db.Config["name"])
-	case has("error 1044"):
-		return fmt.Sprintf("The user may not use the database %q. Grant it access, or fix user and name in the db block.", db.Config["name"])
 	case has("x509", "certificate", "tls", "ssl"):
 		return "Check sslmode and sslrootcert in the db block: the server's certificate must be signed by the CA in " +
 			"sslrootcert (or a system CA), and verify-full also checks that it names host."
