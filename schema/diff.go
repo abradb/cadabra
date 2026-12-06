@@ -289,6 +289,12 @@ func tableMap(tables []*Table) map[string]*Table {
 	return m
 }
 
+// ColumnsEqual reports whether two columns have the same definition, ignoring the
+// primary key, which is compared at table level.
+func ColumnsEqual(a, b *Column) bool {
+	return columnsEqual(a, b)
+}
+
 func columnsEqual(a, b *Column) bool {
 	if !a.Type.Equal(b.Type) {
 		return false
@@ -302,7 +308,8 @@ func columnsEqual(a, b *Column) bool {
 	if !defaultsEqual(a.Default, b.Default) {
 		return false
 	}
-	if !stringPtrEqual(a.Comment, b.Comment) {
+	// An empty comment is no comment: both databases store '' as no comment.
+	if derefString(a.Comment) != derefString(b.Comment) {
 		return false
 	}
 	if !stringPtrEqual(a.Generated, b.Generated) {
@@ -357,11 +364,23 @@ func stringsEqual(a, b []string) bool {
 	return true
 }
 
+// DefaultsEqual reports whether two column defaults are the same after normalization.
+func DefaultsEqual(a, b *string) bool {
+	return defaultsEqual(a, b)
+}
+
 func defaultsEqual(a, b *string) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
 	return NormalizeDefault(*a) == NormalizeDefault(*b)
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func stringPtrEqual(a, b *string) bool {

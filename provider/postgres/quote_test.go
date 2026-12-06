@@ -87,7 +87,7 @@ func TestGenerateSQL_QuotesAllIdentifiers(t *testing.T) {
 		`ALTER TABLE "t""1" DROP CONSTRAINT IF EXISTS "fk""2";`,
 		`ALTER TABLE "t""1" DROP CONSTRAINT IF EXISTS "ck""2";`,
 		`ALTER TABLE "t""1" DROP COLUMN "c""2";`,
-		`ALTER TYPE "e""1" ADD VALUE 'c''d';`,
+		`ALTER TYPE "e""1" ADD VALUE 'c''d' AFTER 'a''b';`,
 		`DROP TYPE IF EXISTS "e""1";`,
 		`DROP TABLE IF EXISTS "t""1";`,
 	} {

@@ -119,20 +119,17 @@ func TestGenerateSQL_ColumnComment(t *testing.T) {
 	}
 }
 
-func TestGenerateSQL_EnumOpsNoop(t *testing.T) {
-	// MySQL handles enums inline, enum ops should return nil
+func TestGenerateSQL_EnumBlockRejected(t *testing.T) {
+	// MySQL has no enum types. Silently skipping the operation would plan it forever.
 	ops := []schema.Operation{{
 		Type:       schema.OpCreateEnum,
 		SchemaName: "public",
 		Enum:       &schema.Enum{Name: "status", Values: []string{"a", "b"}},
 	}}
 
-	stmts, err := GenerateSQL(ops)
-	if err != nil {
-		t.Fatalf("error: %v", err)
-	}
-	if len(stmts) != 0 {
-		t.Errorf("expected 0 statements for MySQL enum ops, got %d", len(stmts))
+	_, err := GenerateSQL(ops)
+	if err == nil || !strings.Contains(err.Error(), "native(") {
+		t.Fatalf("expected an error suggesting native(...), got %v", err)
 	}
 }
 
@@ -174,5 +171,60 @@ func TestGenerateSQL_NewTableForeignKeysComeLast(t *testing.T) {
 	}
 	if !strings.Contains(stmts[len(stmts)-1], "FOREIGN KEY") || strings.Count(strings.Join(stmts, "\n"), "FOREIGN KEY") != 1 {
 		t.Errorf("expected the foreign key once, last:\n%s", strings.Join(stmts, "\n"))
+	}
+}
+
+func alterColumnSQL(t *testing.T, old, new *schema.Column) []string {
+	t.Helper()
+	stmts, err := GenerateSQL([]schema.Operation{{
+		Type: schema.OpAlterColumn, Table: "users", OldColumn: old, NewColumn: new,
+	}})
+	if err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	return stmts
+}
+
+func requireStmts(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("statements:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestGenerateSQL_AlterColumnUnique(t *testing.T) {
+	plain := &schema.Column{Name: "email", Type: schema.ColumnType{Generic: "varchar", Parameters: []string{"100"}}}
+	unique := &schema.Column{Name: "email", Type: schema.ColumnType{Generic: "varchar", Parameters: []string{"100"}}, Unique: true}
+
+	requireStmts(t, alterColumnSQL(t, plain, unique),
+		"ALTER TABLE `users` ADD UNIQUE INDEX `email` (`email`);")
+	requireStmts(t, alterColumnSQL(t, unique, plain),
+		"DROP INDEX `email` ON `users`;")
+
+	// Changing another attribute of a unique column must not add a second unique index.
+	wider := *unique
+	wider.Type = schema.ColumnType{Generic: "varchar", Parameters: []string{"200"}}
+	requireStmts(t, alterColumnSQL(t, unique, &wider),
+		"ALTER TABLE `users` MODIFY COLUMN `email` VARCHAR(200);")
+}
+
+func TestGenerateSQL_IdentityRejected(t *testing.T) {
+	always := "always"
+	_, err := GenerateSQL([]schema.Operation{{
+		Type: schema.OpAddColumn, Table: "users",
+		Column: &schema.Column{Name: "id", Type: schema.ColumnType{Generic: "bigint"}, Generated: &always},
+	}})
+	if err == nil || !strings.Contains(err.Error(), "serial") {
+		t.Errorf("expected identity to be rejected with a hint to use serial, got %v", err)
+	}
+}
+
+func TestGenerateSQL_RejectsOperationWithoutSQL(t *testing.T) {
+	col := &schema.Column{Name: "email", Type: schema.ColumnType{Generic: "text"}}
+	_, err := GenerateSQL([]schema.Operation{{
+		Type: schema.OpAlterColumn, Table: "users", OldColumn: col, NewColumn: col,
+	}})
+	if err == nil || !strings.Contains(err.Error(), `AlterColumn on column "email" of table "users"`) {
+		t.Errorf("expected an error naming the operation, got %v", err)
 	}
 }

@@ -1,5 +1,7 @@
 package schema
 
+import "fmt"
+
 // OperationType represents the kind of migration operation.
 type OperationType int
 
@@ -66,10 +68,10 @@ type Operation struct {
 	NewColumn  *Column // for AlterColumn (the "after" state)
 	Index      *Index
 	ForeignKey *ForeignKey
-	Check      *Check  // for AddCheck, DropCheck
-	Enum       *Enum   // for CreateEnum, DropEnum, AlterEnum
-	OldEnum    *Enum   // for AlterEnum (the "before" state)
-	TableDef   *Table  // for CreateTable (full table definition)
+	Check      *Check // for AddCheck, DropCheck
+	Enum       *Enum  // for CreateEnum, DropEnum, AlterEnum
+	OldEnum    *Enum  // for AlterEnum (the "before" state)
+	TableDef   *Table // for CreateTable (full table definition)
 }
 
 // Priority returns the execution priority for dependency ordering.
@@ -106,5 +108,30 @@ func (o Operation) Priority() int {
 		return 0 // drop constraints early
 	default:
 		return 10
+	}
+}
+
+// Describe names the operation and the object it applies to, for error messages,
+// e.g. `AlterColumn on column "email" of table "users"`.
+func (o Operation) Describe() string {
+	table := fmt.Sprintf("%q", o.Table)
+	if o.SchemaName != "" && o.SchemaName != "public" {
+		table = fmt.Sprintf("%q.%q", o.SchemaName, o.Table)
+	}
+	switch {
+	case o.Enum != nil:
+		return fmt.Sprintf("%s on enum %q", o.Type, o.Enum.Name)
+	case o.NewColumn != nil:
+		return fmt.Sprintf("%s on column %q of table %s", o.Type, o.NewColumn.Name, table)
+	case o.Column != nil:
+		return fmt.Sprintf("%s on column %q of table %s", o.Type, o.Column.Name, table)
+	case o.Index != nil:
+		return fmt.Sprintf("%s on index %q of table %s", o.Type, o.Index.Name, table)
+	case o.ForeignKey != nil:
+		return fmt.Sprintf("%s on foreign key %q of table %s", o.Type, o.ForeignKey.Name, table)
+	case o.Check != nil:
+		return fmt.Sprintf("%s on check %q of table %s", o.Type, o.Check.Name, table)
+	default:
+		return fmt.Sprintf("%s on table %s", o.Type, table)
 	}
 }

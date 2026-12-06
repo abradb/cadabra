@@ -254,6 +254,7 @@ func (p *PostgresProvider) introspectUniqueColumns(ctx context.Context, table *s
 		for _, col := range table.Columns {
 			if col.Name == colName {
 				col.Unique = true
+				col.UniqueName = conName
 			}
 		}
 	}

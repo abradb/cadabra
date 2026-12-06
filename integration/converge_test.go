@@ -1,0 +1,193 @@
+//go:build integration
+
+package integration
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+// These tests change one column attribute at a time and require that applying the
+// change and planning again shows no changes.
+
+func pgColumnSchema(email, id, extra string) string {
+	return `
+table "users" {
+  column "id" {
+    type = bigint
+    primary_key = true
+` + id + `
+  }
+  column "email" {
+    type = text
+` + email + `
+  }
+` + extra + `
+}
+`
+}
+
+func TestPostgres_ColumnChangesConverge(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+
+	steps := []struct {
+		name, email, id, extra string
+	}{
+		{"initial", "", "", ""},
+		{"add unique, identity and a column with a comment", "unique = true", `generated = "always"`,
+			`column "bio" {
+    type = text
+    comment = "About the user"
+  }`},
+		{"change identity mode", "unique = true", `generated = "by_default"`, ""},
+		{"drop unique and identity, add a default", "", `default = "0"`, ""},
+		{"replace the default with an identity", "", `generated = "always"`, ""},
+	}
+	for _, step := range steps {
+		writeProject(t, dir, "postgres", cfg, pgColumnSchema(step.email, step.id, step.extra))
+		result := applyAndConverge(t, dir)
+		if step.name != "initial" && len(result.Operations) == 0 {
+			t.Fatalf("%s: expected changes", step.name)
+		}
+	}
+
+	inspected := inspectInto(t, "postgres", cfg, []string{"public"}, t.TempDir())
+	requireInspected(t, inspected, inspectExpect{
+		identities: map[string]string{"users.id": "always"},
+	})
+}
+
+func TestPostgres_AddColumnWithComment(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, pgColumnSchema("", "", ""))
+	applyAndConverge(t, dir)
+
+	writeProject(t, dir, "postgres", cfg, pgColumnSchema("", "", `column "bio" {
+    type = text
+    comment = "About the user"
+  }`))
+	applyAndConverge(t, dir)
+
+	inspected := inspectInto(t, "postgres", cfg, []string{"public"}, t.TempDir())
+	requireInspected(t, inspected, inspectExpect{
+		comments: map[string]string{"users.bio": "About the user"},
+	})
+}
+
+func pgEnumSchema(values string) string {
+	return `
+enum "status" {
+  values = [` + values + `]
+}
+
+table "items" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "status" {
+    type = "enum.status"
+  }
+}
+`
+}
+
+func TestPostgres_EnumChanges(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, pgEnumSchema(`"b", "d"`))
+	applyAndConverge(t, dir)
+
+	// New values before, between and after the existing ones keep the declared order.
+	writeProject(t, dir, "postgres", cfg, pgEnumSchema(`"a", "b", "c", "d", "e"`))
+	result := applyAndConverge(t, dir)
+	requireOps(t, result, schema.OpAlterEnum)
+
+	// Removing or reordering values can't be done in place, so plan must say so.
+	for _, values := range []string{`"a", "b", "d", "e"`, `"b", "a", "c", "d", "e"`} {
+		writeProject(t, dir, "postgres", cfg, pgEnumSchema(values))
+		err := planError(t, dir)
+		if !strings.Contains(err.Error(), `enum "status"`) || !strings.Contains(err.Error(), "can only add values") {
+			t.Errorf("unexpected error for values %s: %v", values, err)
+		}
+	}
+}
+
+func mysqlColumnSchema(emailType, email string) string {
+	return `
+table "users" {
+  column "id" {
+    type = serial
+    primary_key = true
+  }
+  column "email" {
+    type = "` + emailType + `"
+` + email + `
+  }
+}
+`
+}
+
+func TestMySQL_ColumnChangesConverge(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+
+	steps := []struct{ emailType, email string }{
+		{"varchar(100)", ""},
+		{"varchar(100)", "unique = true"},
+		// A type change on a unique column must not add a second unique index.
+		{"varchar(200)", "unique = true"},
+		{"varchar(200)", `unique = true
+    comment = "Login"`},
+		{"varchar(200)", ""},
+	}
+	for _, step := range steps {
+		writeProject(t, dir, "mysql", cfg, mysqlColumnSchema(step.emailType, step.email))
+		applyAndConverge(t, dir)
+	}
+
+	inspected := inspectInto(t, "mysql", cfg, []string{cfg["name"]}, t.TempDir())
+	for _, tbl := range inspected.Tables {
+		if len(tbl.Indexes) != 0 {
+			t.Errorf("table %s has leftover indexes: %+v", tbl.Name, tbl.Indexes[0])
+		}
+	}
+}
+
+func TestMySQL_UnsupportedFeaturesFailPlan(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+
+	writeProject(t, dir, "mysql", cfg, `
+table "users" {
+  column "id" {
+    type = bigint
+    primary_key = true
+    generated = "always"
+  }
+}
+`)
+	if err := planError(t, dir); !strings.Contains(err.Error(), "serial") {
+		t.Errorf("identity: unexpected error: %v", err)
+	}
+
+	writeProject(t, dir, "mysql", cfg, `
+enum "status" {
+  values = ["a", "b"]
+}
+
+table "users" {
+  column "id" {
+    type = serial
+    primary_key = true
+  }
+}
+`)
+	if err := planError(t, dir); !strings.Contains(err.Error(), "native(") {
+		t.Errorf("enum block: unexpected error: %v", err)
+	}
+}

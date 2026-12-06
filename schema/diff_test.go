@@ -375,3 +375,16 @@ func TestColumnType_Equal(t *testing.T) {
 		}
 	}
 }
+
+func TestDiff_EmptyCommentIsNoComment(t *testing.T) {
+	empty := ""
+	table := func(comment *string) *Schema {
+		return &Schema{Tables: []*Table{{
+			Name: "users", SchemaName: "public",
+			Columns: []*Column{{Name: "bio", Type: ColumnType{Generic: "text"}, Comment: comment}},
+		}}}
+	}
+	if ops := Diff(table(&empty), table(nil)); len(ops) != 0 {
+		t.Errorf("an empty comment should match no comment, got %d operations", len(ops))
+	}
+}

@@ -14,7 +14,12 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 	for _, op := range ops {
 		sql, err := generateOp(op)
 		if err != nil {
-			return nil, fmt.Errorf("generating SQL for %s on %s: %w", op.Type, op.Table, err)
+			return nil, fmt.Errorf("%s: %w", op.Describe(), err)
+		}
+		// An operation without SQL would stay in every later plan, so refuse it rather
+		// than plan a change that can never be applied.
+		if len(sql) == 0 {
+			return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on MySQL", op.Describe())
 		}
 		stmts = append(stmts, sql...)
 	}
@@ -37,6 +42,10 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 
 	return stmts, nil
 }
+
+// errEnumBlock explains that MySQL has no standalone enum types.
+var errEnumBlock = fmt.Errorf("MySQL has no enum types, so enum blocks are not supported. " +
+	"Declare the column with a native type instead, e.g. type = native(\"enum('a','b')\")")
 
 func generateOp(op schema.Operation) ([]string, error) {
 	switch op.Type {
@@ -63,8 +72,7 @@ func generateOp(op schema.Operation) ([]string, error) {
 	case schema.OpDropCheck:
 		return generateDropCheck(op)
 	case schema.OpCreateEnum, schema.OpDropEnum, schema.OpAlterEnum:
-		// MySQL handles enums inline on column definitions, not as separate types
-		return nil, nil
+		return nil, errEnumBlock
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}
@@ -127,14 +135,41 @@ func generateDropColumn(op schema.Operation) ([]string, error) {
 }
 
 func generateAlterColumn(op schema.Operation) ([]string, error) {
-	// MySQL uses MODIFY COLUMN with the full new column definition
-	def, err := columnDef(op.NewColumn)
-	if err != nil {
-		return nil, err
+	oldCol, newCol := op.OldColumn, op.NewColumn
+	var stmts []string
+
+	// MODIFY COLUMN takes the full new definition. UNIQUE is left out of it: in a
+	// MODIFY it adds another unique index every time, and leaving it out doesn't drop
+	// the existing one. The unique index is changed separately below.
+	without := func(c *schema.Column) schema.Column {
+		cp := *c
+		cp.Unique = false
+		return cp
 	}
-	return []string{
-		fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", backtick(op.Table), def),
-	}, nil
+	o, n := without(oldCol), without(newCol)
+	if !schema.ColumnsEqual(&o, &n) {
+		def, err := columnDef(&n)
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", backtick(op.Table), def))
+	}
+
+	if oldCol.Unique != newCol.Unique {
+		if newCol.Unique {
+			// Named after the column, like the index a column's UNIQUE creates.
+			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD UNIQUE INDEX %s (%s);",
+				backtick(op.Table), backtick(newCol.Name), backtick(newCol.Name)))
+		} else {
+			name := oldCol.UniqueName
+			if name == "" {
+				name = oldCol.Name
+			}
+			stmts = append(stmts, fmt.Sprintf("DROP INDEX %s ON %s;", backtick(name), backtick(op.Table)))
+		}
+	}
+
+	return stmts, nil
 }
 
 func generateAddIndex(op schema.Operation) ([]string, error) {
@@ -181,6 +216,10 @@ func generateDropCheck(op schema.Operation) ([]string, error) {
 // Helper functions
 
 func columnDef(col *schema.Column) (string, error) {
+	if col.Generated != nil {
+		return "", fmt.Errorf("column %q: identity columns (generated) are not supported on MySQL; "+
+			"use type = serial or bigserial for an AUTO_INCREMENT column", col.Name)
+	}
 	myType, err := MapType(col.Type)
 	if err != nil {
 		return "", err

@@ -39,6 +39,11 @@ type Column struct {
 	Default    *string // nil means no default
 	Comment    *string // nil means no comment
 	Generated  *string // nil = not identity, "always" or "by_default"
+
+	// UniqueName is the name of the constraint (PostgreSQL) or index (MySQL) behind
+	// Unique, when it was read from a database. It is used to drop that constraint and
+	// is not compared or stored in the state file.
+	UniqueName string `json:"-"`
 }
 
 // ColumnType represents a column's data type, either generic (portable) or native (provider-specific).

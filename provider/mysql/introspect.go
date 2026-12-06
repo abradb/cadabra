@@ -161,6 +161,7 @@ func (p *MySQLProvider) introspectIndexes(db *sql.DB, database string, table *sc
 		// column. Report that as the column's `unique`, not as a separate index.
 		if col := findColumn(table, name); col != nil && idx.Unique && len(idx.Columns) == 1 && idx.Columns[0] == name {
 			col.Unique = true
+			col.UniqueName = idx.Name
 			continue
 		}
 		// MySQL requires an index on foreign key columns and, when none exists, creates

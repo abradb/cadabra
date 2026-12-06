@@ -107,6 +107,27 @@ func plan(t *testing.T, dir string) *planner.Plan {
 	return result
 }
 
+// planError plans dir and returns the error, failing the test if planning succeeds.
+func planError(t *testing.T, dir string) error {
+	t.Helper()
+	p := &planner.Planner{SchemaDir: dir}
+	result, err := p.GeneratePlan()
+	if err == nil {
+		t.Fatalf("expected plan to fail, got %d operations:\n%s", len(result.Operations), describeOps(result.Operations))
+	}
+	return err
+}
+
+// applyAndConverge plans and applies the schema in dir, then requires that planning
+// again shows no changes.
+func applyAndConverge(t *testing.T, dir string) *planner.Plan {
+	t.Helper()
+	result := plan(t, dir)
+	apply(t, dir, result)
+	requireNoChanges(t, plan(t, dir))
+	return result
+}
+
 func apply(t *testing.T, dir string, result *planner.Plan) {
 	t.Helper()
 	p := &planner.Planner{SchemaDir: dir}

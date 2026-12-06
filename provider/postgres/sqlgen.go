@@ -14,7 +14,12 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 	for _, op := range ops {
 		sql, err := generateOp(op)
 		if err != nil {
-			return nil, fmt.Errorf("generating SQL for %s on %s: %w", op.Type, op.Table, err)
+			return nil, fmt.Errorf("%s: %w", op.Describe(), err)
+		}
+		// An operation without SQL would stay in every later plan, so refuse it rather
+		// than plan a change that can never be applied.
+		if len(sql) == 0 {
+			return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on PostgreSQL", op.Describe())
 		}
 		stmts = append(stmts, sql...)
 	}
@@ -131,10 +136,13 @@ func generateAddColumn(op schema.Operation) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []string{
-		fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;",
-			qualifyTable(op.SchemaName, op.Table), def),
-	}, nil
+	tableName := qualifyTable(op.SchemaName, op.Table)
+	stmts := []string{fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", tableName, def)}
+	if op.Column.Comment != nil && *op.Column.Comment != "" {
+		stmts = append(stmts, fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s;",
+			tableName, quoteIdent(op.Column.Name), quoteLiteral(*op.Column.Comment)))
+	}
+	return stmts, nil
 }
 
 func generateDropColumn(op schema.Operation) ([]string, error) {
@@ -146,54 +154,85 @@ func generateDropColumn(op schema.Operation) ([]string, error) {
 
 func generateAlterColumn(op schema.Operation) ([]string, error) {
 	var stmts []string
+	oldCol, newCol := op.OldColumn, op.NewColumn
 	tableName := qualifyTable(op.SchemaName, op.Table)
-	colName := quoteIdent(op.NewColumn.Name)
+	colName := quoteIdent(newCol.Name)
+	alter := func(action string) {
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s;", tableName, colName, action))
+	}
+
+	oldIdentity, newIdentity := identityMode(oldCol), identityMode(newCol)
+
+	// Identity is dropped first: an identity column can't get a default or lose NOT NULL.
+	if oldIdentity != "" && newIdentity == "" {
+		alter("DROP IDENTITY")
+	}
 
 	// Type change
-	if !op.OldColumn.Type.Equal(op.NewColumn.Type) {
-		newType, err := MapType(op.NewColumn.Type)
+	if !oldCol.Type.Equal(newCol.Type) {
+		if isSerial(newCol.Type) {
+			return nil, fmt.Errorf("cannot change column %q to %s: PostgreSQL has no serial type to convert to. "+
+				"Use an integer type with generated = \"by_default\" (or \"always\") instead", newCol.Name, newCol.Type.Generic)
+		}
+		newType, err := MapType(newCol.Type)
 		if err != nil {
 			return nil, err
 		}
-		stmts = append(stmts,
-			fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s;",
-				tableName, colName, newType))
-	}
-
-	// Nullability change
-	if op.OldColumn.NotNull != op.NewColumn.NotNull {
-		if op.NewColumn.NotNull {
-			stmts = append(stmts,
-				fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET NOT NULL;",
-					tableName, colName))
-		} else {
-			stmts = append(stmts,
-				fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL;",
-					tableName, colName))
+		alter("TYPE " + newType)
+		// A serial column's default reads from its sequence. Without the serial type
+		// the default is no longer declared, so remove it.
+		if isSerial(oldCol.Type) && newCol.Default == nil {
+			alter("DROP DEFAULT")
 		}
 	}
 
 	// Default change
-	oldDefault := ptrStr(op.OldColumn.Default)
-	newDefault := ptrStr(op.NewColumn.Default)
-	if oldDefault != newDefault {
-		if op.NewColumn.Default != nil {
-			stmts = append(stmts,
-				fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s;",
-					tableName, colName, *op.NewColumn.Default))
+	if !schema.DefaultsEqual(oldCol.Default, newCol.Default) {
+		if newCol.Default != nil {
+			alter("SET DEFAULT " + *newCol.Default)
 		} else {
-			stmts = append(stmts,
-				fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;",
-					tableName, colName))
+			alter("DROP DEFAULT")
 		}
 	}
 
-	// Comment change
-	if ptrStr(op.OldColumn.Comment) != ptrStr(op.NewColumn.Comment) {
-		if op.NewColumn.Comment != nil {
+	// Nullability change
+	if oldCol.NotNull != newCol.NotNull {
+		if newCol.NotNull {
+			alter("SET NOT NULL")
+		} else {
+			alter("DROP NOT NULL")
+		}
+	}
+
+	// Identity added or changed. Needs NOT NULL and no default, both handled above.
+	switch {
+	case newIdentity != "" && oldIdentity == "":
+		alter("ADD GENERATED " + newIdentity + " AS IDENTITY")
+	case newIdentity != "" && newIdentity != oldIdentity:
+		alter("SET GENERATED " + newIdentity)
+	}
+
+	// Unique change
+	if oldCol.Unique != newCol.Unique {
+		if newCol.Unique {
+			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD UNIQUE (%s);", tableName, colName))
+		} else {
+			name := oldCol.UniqueName
+			if name == "" {
+				// Not read from the database (e.g. a state file): use the name
+				// PostgreSQL gives a column's UNIQUE constraint.
+				name = op.Table + "_" + oldCol.Name + "_key"
+			}
+			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", tableName, quoteIdent(name)))
+		}
+	}
+
+	// Comment change. An empty comment removes it.
+	if ptrStr(oldCol.Comment) != ptrStr(newCol.Comment) {
+		if ptrStr(newCol.Comment) != "" {
 			stmts = append(stmts,
 				fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s;",
-					tableName, colName, quoteLiteral(*op.NewColumn.Comment)))
+					tableName, colName, quoteLiteral(*newCol.Comment)))
 		} else {
 			stmts = append(stmts,
 				fmt.Sprintf("COMMENT ON COLUMN %s.%s IS NULL;",
@@ -202,6 +241,29 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 	}
 
 	return stmts, nil
+}
+
+// identityMode returns the SQL keywords for a column's identity mode ("ALWAYS" or
+// "BY DEFAULT"), or "" when it isn't an identity column.
+func identityMode(col *schema.Column) string {
+	if col.Generated == nil {
+		return ""
+	}
+	switch strings.ToLower(*col.Generated) {
+	case "always":
+		return "ALWAYS"
+	case "by_default":
+		return "BY DEFAULT"
+	}
+	return ""
+}
+
+func isSerial(ct schema.ColumnType) bool {
+	if ct.Native != nil {
+		return false
+	}
+	g := strings.ToLower(ct.Generic)
+	return g == "serial" || g == "bigserial"
 }
 
 func generateAddIndex(op schema.Operation) ([]string, error) {
@@ -243,13 +305,8 @@ func columnDef(col *schema.Column) (string, error) {
 	parts := []string{quoteIdent(col.Name), pgType}
 
 	// Identity column
-	if col.Generated != nil {
-		switch strings.ToLower(*col.Generated) {
-		case "always":
-			parts = append(parts, "GENERATED ALWAYS AS IDENTITY")
-		case "by_default":
-			parts = append(parts, "GENERATED BY DEFAULT AS IDENTITY")
-		}
+	if mode := identityMode(col); mode != "" {
+		parts = append(parts, "GENERATED "+mode+" AS IDENTITY")
 	}
 
 	if col.NotNull {
@@ -372,25 +429,79 @@ func generateDropEnum(op schema.Operation) ([]string, error) {
 }
 
 func generateAlterEnum(op schema.Operation) ([]string, error) {
-	var stmts []string
 	typeName := quoteIdent(op.Enum.Name)
 	if op.SchemaName != "" && op.SchemaName != "public" {
 		typeName = quoteIdent(op.SchemaName) + "." + typeName
 	}
 
-	// Find new values to add (PostgreSQL can only ADD values, not remove)
-	oldSet := make(map[string]bool)
-	for _, v := range op.OldEnum.Values {
-		oldSet[v] = true
+	if err := checkEnumChange(op.OldEnum.Values, op.Enum.Values); err != nil {
+		return nil, fmt.Errorf("enum %q: %w", op.Enum.Name, err)
 	}
-	for _, v := range op.Enum.Values {
-		if !oldSet[v] {
-			stmts = append(stmts,
-				fmt.Sprintf("ALTER TYPE %s ADD VALUE %s;", typeName, quoteLiteral(v)))
+
+	// PostgreSQL can only add values. Each new value goes after the value declared
+	// before it (or before the first existing value), so the order matches the schema.
+	existing := make(map[string]bool, len(op.OldEnum.Values))
+	for _, v := range op.OldEnum.Values {
+		existing[v] = true
+	}
+	var stmts []string
+	for i, v := range op.Enum.Values {
+		if existing[v] {
+			continue
 		}
+		stmt := fmt.Sprintf("ALTER TYPE %s ADD VALUE %s", typeName, quoteLiteral(v))
+		switch {
+		case i > 0:
+			stmt += " AFTER " + quoteLiteral(op.Enum.Values[i-1])
+		case len(op.OldEnum.Values) > 0:
+			stmt += " BEFORE " + quoteLiteral(op.OldEnum.Values[0])
+		}
+		stmts = append(stmts, stmt+";")
+		existing[v] = true
 	}
 
 	return stmts, nil
+}
+
+// checkEnumChange returns an error unless desired keeps every current value in the same
+// order, which is the only kind of change PostgreSQL can make to an enum in place.
+func checkEnumChange(current, desired []string) error {
+	pos := make(map[string]int, len(desired))
+	for i, v := range desired {
+		pos[v] = i
+	}
+	var removed []string
+	last := -1
+	reordered := false
+	for _, v := range current {
+		i, ok := pos[v]
+		if !ok {
+			removed = append(removed, v)
+			continue
+		}
+		if i < last {
+			reordered = true
+		}
+		last = i
+	}
+	const howTo = "PostgreSQL can only add values to an enum. To make this change, add a new enum " +
+		"with the values you want, change the columns to use it, then remove the old enum " +
+		"(or put the values back as they are in the database)"
+	switch {
+	case len(removed) > 0:
+		return fmt.Errorf("removing values (%s) is not supported. %s", strings.Join(quoteAll(removed), ", "), howTo)
+	case reordered:
+		return fmt.Errorf("reordering existing values is not supported. %s", howTo)
+	}
+	return nil
+}
+
+func quoteAll(values []string) []string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = quoteLiteral(v)
+	}
+	return out
 }
 
 func ptrStr(p *string) string {
