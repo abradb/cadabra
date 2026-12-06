@@ -248,3 +248,24 @@ func TestMySQL_SerialNotFirstInAnyKeyIsRejected(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
+
+// Dropping the key a foreign key references must fail at plan time. On MySQL, apply
+// used to get as far as dropping the foreign key and primary key before failing.
+func testDropReferencedKeyIsRejected(t *testing.T, providerType string, cfg map[string]string) {
+	dir := t.TempDir()
+	writeProject(t, dir, providerType, cfg, pkSchema("primary_key = true", "", true))
+	applyAndConverge(t, dir)
+
+	writeProject(t, dir, providerType, cfg, pkSchema("", "", true))
+	if err := planError(t, dir); !strings.Contains(err.Error(), "are not the primary key or a unique column or index") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestPostgres_DropReferencedKeyIsRejected(t *testing.T) {
+	testDropReferencedKeyIsRejected(t, "postgres", newPostgresDB(t))
+}
+
+func TestMySQL_DropReferencedKeyIsRejected(t *testing.T) {
+	testDropReferencedKeyIsRejected(t, "mysql", newMySQLDB(t))
+}

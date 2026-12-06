@@ -157,11 +157,19 @@ func (v *validator) run() {
 			for _, c := range target.Columns {
 				targetCols[c.Name] = c
 			}
+			missing := false
 			for _, rc := range fk.RefColumns {
 				if targetCols[rc] == nil {
+					missing = true
 					v.add(t.Source, "%s: ref_columns has %q, which is not a column of table %q",
 						fw, rc, qualified(refSchema, fk.References))
 				}
+			}
+			if !missing && len(fk.RefColumns) > 0 && !v.isUniqueKey(target, fk.RefColumns) {
+				v.add(t.Source, "%s: ref_columns (%s) are not the primary key or a unique column or index of table %q, "+
+					"so the database can't create the foreign key. Make them the primary key, set unique = true, "+
+					"or add a unique index on them",
+					fw, strings.Join(fk.RefColumns, ", "), qualified(refSchema, fk.References))
 			}
 		}
 
@@ -177,6 +185,32 @@ func (v *validator) run() {
 			}
 		}
 	}
+}
+
+// isUniqueKey reports whether cols are the primary key, a unique column or a unique
+// index (not partial) of t. PostgreSQL matches a foreign key to a key with the same
+// columns in any order; MySQL needs the same order.
+func (v *validator) isUniqueKey(t *Table, cols []string) bool {
+	same := func(key []string) bool {
+		if v.mysql {
+			return strings.Join(key, "\x00") == strings.Join(cols, "\x00")
+		}
+		return sameStringSet(key, cols)
+	}
+	if len(t.PrimaryKey) > 0 && same(t.PrimaryKey) {
+		return true
+	}
+	for _, c := range t.Columns {
+		if c.Unique && same([]string{c.Name}) {
+			return true
+		}
+	}
+	for _, idx := range t.Indexes {
+		if idx.Unique && idx.Where == "" && same(idx.Columns) {
+			return true
+		}
+	}
+	return false
 }
 
 // autoIncrementKeys checks MySQL's rules for AUTO_INCREMENT columns (serial, bigserial

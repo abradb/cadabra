@@ -191,3 +191,57 @@ func TestValidate_MySQLAutoIncrementMustStartAKey(t *testing.T) {
 		t.Errorf("unexpected problems on PostgreSQL: %v", err)
 	}
 }
+
+func TestValidate_ForeignKeyMustReferenceAUniqueKey(t *testing.T) {
+	// users(id, tenant, email) keyed by users; posts(cid, ctenant, cemail) references refCols.
+	build := func(dbType string, refCols []string, users *Table) *Schema {
+		users.Name, users.SchemaName = "users", "public"
+		users.Columns = []*Column{
+			{Name: "id", Type: ColumnType{Generic: "integer"}},
+			{Name: "tenant", Type: ColumnType{Generic: "integer"}},
+			{Name: "email", Type: ColumnType{Generic: "text"}},
+		}
+		cols := make([]string, len(refCols))
+		for i := range refCols {
+			cols[i] = "c" + refCols[i]
+		}
+		posts := &Table{Name: "posts", SchemaName: "public", Source: "s.cadabra:20",
+			Columns: []*Column{
+				{Name: "cid", Type: ColumnType{Generic: "integer"}},
+				{Name: "ctenant", Type: ColumnType{Generic: "integer"}},
+				{Name: "cemail", Type: ColumnType{Generic: "text"}},
+			},
+			ForeignKeys: []*ForeignKey{{Name: "fk", Columns: cols, References: "users", RefColumns: refCols}}}
+		return &Schema{Database: DatabaseConfig{Type: dbType}, Tables: []*Table{users, posts}}
+	}
+	uniqueEmail := build("postgres", []string{"email"}, &Table{})
+	uniqueEmail.Tables[0].Columns[2].Unique = true
+
+	valid := map[string]*Schema{
+		"primary key":                build("postgres", []string{"id"}, &Table{PrimaryKey: []string{"id"}}),
+		"composite key in any order": build("postgres", []string{"id", "tenant"}, &Table{PrimaryKey: []string{"tenant", "id"}}),
+		"unique column":              uniqueEmail,
+		"unique index": build("mysql", []string{"tenant", "id"}, &Table{
+			Indexes: []*Index{{Name: "u", Columns: []string{"tenant", "id"}, Unique: true}}}),
+	}
+	for name, s := range valid {
+		if err := Validate(s); err != nil {
+			t.Errorf("%s: unexpected problems: %v", name, err)
+		}
+	}
+
+	invalid := map[string]*Schema{
+		"no key":                       build("postgres", []string{"id"}, &Table{}),
+		"plain index":                  build("postgres", []string{"id"}, &Table{Indexes: []*Index{{Name: "i", Columns: []string{"id"}}}}),
+		"partial unique index":         build("postgres", []string{"id"}, &Table{Indexes: []*Index{{Name: "i", Columns: []string{"id"}, Unique: true, Where: "id > 0"}}}),
+		"part of the primary key":      build("postgres", []string{"id"}, &Table{PrimaryKey: []string{"id", "tenant"}}),
+		"key in another order (MySQL)": build("mysql", []string{"id", "tenant"}, &Table{PrimaryKey: []string{"tenant", "id"}}),
+	}
+	for name, s := range invalid {
+		got := validationErrors(t, s)
+		if !strings.Contains(got, `s.cadabra:20: table "posts": foreign key "fk": ref_columns (`) ||
+			!strings.Contains(got, `are not the primary key or a unique column or index of table "users"`) {
+			t.Errorf("%s: got %q", name, got)
+		}
+	}
+}
