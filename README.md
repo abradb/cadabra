@@ -466,6 +466,8 @@ The state file is automatically updated after `apply` when `--state-file` is set
 
 If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 
+Don't use `--state-file-fallback` in CI: the warning goes to stderr and `plan` still exits 0, so an unreachable database would give a passing plan against a state file that may be out of date.
+
 ## Build & Test
 
 ```bash
