@@ -20,6 +20,13 @@ type hclRoot struct {
 	Databases []hclDatabase `hcl:"db,block"`
 	Tables    []hclTable    `hcl:"table,block"`
 	Enums     []hclEnum     `hcl:"enum,block"`
+	Views     []hclView     `hcl:"view,block"`
+}
+
+type hclView struct {
+	Name       string  `hcl:"name,label"`
+	SchemaName *string `hcl:"schema,optional"`
+	As         string  `hcl:"as"`
 }
 
 type hclDatabase struct {
@@ -149,13 +156,14 @@ func ParseDir(dir string) (*schema.Schema, error) {
 var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "table", LabelNames: []string{"name"}},
 	{Type: "enum", LabelNames: []string{"name"}},
+	{Type: "view", LabelNames: []string{"name"}},
 }}
 
-// setSources records the file and line each table and enum is declared at, for
+// setSources records the file and line each table, enum and view is declared at, for
 // validation messages. The merged body decodes blocks file by file in order, so the
 // n-th table block found here is the n-th table decoded.
 func setSources(s *schema.Schema, bodies []hcl.Body) {
-	var tables, enums []string
+	sources := map[string][]string{}
 	for _, body := range bodies {
 		content, _, _ := body.PartialContent(sourceSchema)
 		if content == nil {
@@ -163,11 +171,13 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 		for _, b := range content.Blocks {
 			src := fmt.Sprintf("%s:%d", filepath.Base(b.DefRange.Filename), b.DefRange.Start.Line)
-			if b.Type == "table" {
-				tables = append(tables, src)
-			} else {
-				enums = append(enums, src)
-			}
+			sources[b.Type] = append(sources[b.Type], src)
+		}
+	}
+	tables, enums := sources["table"], sources["enum"]
+	if views := sources["view"]; len(views) == len(s.Views) {
+		for i, v := range s.Views {
+			v.Source = views[i]
 		}
 	}
 	if len(tables) == len(s.Tables) {
@@ -226,6 +236,11 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 	// Parse enums
 	for _, he := range root.Enums {
 		result.Enums = append(result.Enums, decodeEnum(he))
+	}
+
+	// Parse views
+	for _, hv := range root.Views {
+		result.Views = append(result.Views, decodeView(hv.Name, hv.SchemaName, hv.As))
 	}
 
 	// Parse tables
@@ -294,6 +309,20 @@ func decodeEnum(he hclEnum) *schema.Enum {
 		e.SchemaName = *he.SchemaName
 	}
 	return e
+}
+
+// decodeView returns a view. A trailing semicolon after its query is left out, as
+// cadabra adds the statement's own.
+func decodeView(name string, schemaName *string, as string) *schema.View {
+	v := &schema.View{
+		Name:       name,
+		SchemaName: "public",
+		Definition: strings.TrimRight(strings.TrimSpace(as), "; \t\r\n"),
+	}
+	if schemaName != nil {
+		v.SchemaName = *schemaName
+	}
+	return v
 }
 
 func decodeTable(ht hclTable) (*schema.Table, error) {

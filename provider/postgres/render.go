@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abradb/cadabra/provider"
 	"github.com/abradb/cadabra/schema"
@@ -219,4 +220,154 @@ func isIdentByte(c byte) bool {
 // Exec without arguments, rejects a string holding more than one statement.
 func execOne(ctx context.Context, tx pgx.Tx, sql string) error {
 	return tx.Conn().PgConn().ExecParams(ctx, sql, nil, nil, nil, nil).Read().Err
+}
+
+// renderView is the name of the temporary views queries are rendered as.
+const renderView = "cadabra_render_view"
+
+// RenderViews asks PostgreSQL how it would store each view query: it creates each as a
+// temporary view, reads back its definition and columns the way introspection does,
+// and rolls everything back. Creating a view checks its query but doesn't run it, and
+// PostgreSQL rejects a view whose WITH has a data-modifying statement.
+//
+// Declared queries are raw SQL pasted into CREATE TEMP VIEW ... AS, and plan is expected
+// not to change anything. So each one passes the same checks as an expression first
+// (see checkExpression: no ;, comment or $, and balanced parentheses), runs alone with
+// the extended protocol in a transaction with statement and lock timeouts, and must
+// have added exactly one temporary relation, the view. A query failing any of this
+// isn't rendered.
+func (p *PostgresProvider) RenderViews(queries []string) ([]provider.ViewRendering, error) {
+	ctx := context.Background()
+	tx, err := p.conn.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	for _, setting := range []string{
+		"SET LOCAL statement_timeout = '" + renderStatementTimeout + "'",
+		"SET LOCAL lock_timeout = '" + renderLockTimeout + "'",
+		// checkExpression reads string literals this way, so the server must too.
+		"SET LOCAL standard_conforming_strings = on",
+	} {
+		if err := execOne(ctx, tx, setting); err != nil {
+			return nil, err
+		}
+	}
+
+	out := make([]provider.ViewRendering, len(queries))
+	for i, q := range queries {
+		if err := expressionCheck(q); err != nil {
+			out[i].Err = fmt.Errorf("not sent to the database because %w", err)
+			continue
+		}
+		if err := execOne(ctx, tx, "SAVEPOINT cadabra_render_view"); err != nil {
+			return nil, err
+		}
+		rendered, err := renderOneView(ctx, tx, i, q)
+		if err != nil {
+			out[i].Err = err
+			out[i].Missing = missingObject(err)
+			if err := execOne(ctx, tx, "ROLLBACK TO SAVEPOINT cadabra_render_view"); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		out[i] = rendered
+	}
+	return out, nil
+}
+
+func renderOneView(ctx context.Context, tx pgx.Tx, i int, query string) (provider.ViewRendering, error) {
+	const countTemp = "SELECT count(*) FROM pg_class WHERE relnamespace = pg_my_temp_schema()"
+	var before, after int
+	if err := tx.QueryRow(ctx, countTemp).Scan(&before); err != nil {
+		return provider.ViewRendering{}, err
+	}
+	name := fmt.Sprintf("%s_%d", renderView, i)
+	if err := execOne(ctx, tx, fmt.Sprintf("CREATE TEMP VIEW %s AS %s", quoteIdent(name), query)); err != nil {
+		return provider.ViewRendering{}, err
+	}
+	if err := tx.QueryRow(ctx, countTemp).Scan(&after); err != nil {
+		return provider.ViewRendering{}, err
+	}
+	var oid uint32
+	var kind string
+	err := tx.QueryRow(ctx, `SELECT oid, relkind::text FROM pg_class
+		WHERE relnamespace = pg_my_temp_schema() AND relname = $1`, name).Scan(&oid, &kind)
+	if err != nil {
+		return provider.ViewRendering{}, err
+	}
+	if after != before+1 || kind != "v" {
+		return provider.ViewRendering{}, errors.New("creating it changed more than the one temporary view")
+	}
+
+	var def string
+	if err := tx.QueryRow(ctx, "SELECT pg_get_viewdef($1::oid, true)", oid).Scan(&def); err != nil {
+		return provider.ViewRendering{}, err
+	}
+	rows, err := tx.Query(ctx, `SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+		WHERE attrelid = $1 AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, oid)
+	if err != nil {
+		return provider.ViewRendering{}, err
+	}
+	columns, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (schema.ViewColumn, error) {
+		var c schema.ViewColumn
+		err := row.Scan(&c.Name, &c.Type)
+		return c, err
+	})
+	if err != nil {
+		return provider.ViewRendering{}, err
+	}
+	return provider.ViewRendering{Definition: schema.CleanViewDefinition(schema.DialectStandard, def), Columns: columns}, nil
+}
+
+// missingObject reports whether err says a table, column, function, type or schema
+// doesn't exist.
+func missingObject(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	switch pgErr.Code {
+	case "42P01", "42703", "42883", "42704", "3F000":
+		return true
+	}
+	return false
+}
+
+// RewriteForInspect writes each view's query in a form that PostgreSQL stores as it is.
+// pg_get_viewdef's rendering of a query isn't always stored unchanged when it is created
+// again: an implicit cast it leaves out can come back explicit, e.g. IN ('a', 'b') on a
+// varchar column. So the rendering is rendered again (see RenderViews), up to a few
+// times, until it stays the same, and inspect writes that. A query that can't be
+// rendered is written as read.
+func (p *PostgresProvider) RewriteForInspect(s *schema.Schema) {
+	for round := 0; round < 3; round++ {
+		var views []*schema.View
+		var queries []string
+		for _, v := range s.Views {
+			views = append(views, v)
+			queries = append(queries, v.Definition)
+		}
+		if len(queries) == 0 {
+			return
+		}
+		renderings, err := p.RenderViews(queries)
+		if err != nil {
+			return
+		}
+		changed := false
+		for i, v := range views {
+			r := renderings[i]
+			if r.Err != nil || schema.ViewDefinitionsEqual(schema.DialectStandard, "", r.Definition, v.Definition) {
+				continue
+			}
+			v.Definition = r.Definition
+			changed = true
+		}
+		if !changed {
+			return
+		}
+	}
 }

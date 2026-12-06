@@ -10,7 +10,7 @@ import (
 
 // ParseSQL converts SQL DDL, such as the output of pg_dump --schema-only or mysqldump
 // --no-data, into a Schema. It reads CREATE TABLE, CREATE INDEX, CREATE TYPE ... AS ENUM,
-// COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
+// CREATE VIEW, COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
 // key, unique, foreign key, check), ADD COLUMN, and ALTER COLUMN ... SET DEFAULT,
 // SET NOT NULL and ADD GENERATED ... AS IDENTITY. A column whose default is nextval of
 // its sequence becomes serial or bigserial. Types without a generic equivalent are kept
@@ -68,8 +68,9 @@ var skippedObjects = []struct {
 	what  string
 }{
 	{[]string{"CREATE", "MATERIALIZED", "VIEW"}, "materialized view"},
-	{[]string{"CREATE", "VIEW"}, "view"},
-	{[]string{"CREATE", "OR", "REPLACE", "VIEW"}, "view"},
+	{[]string{"CREATE", "RECURSIVE", "VIEW"}, "recursive view"},
+	{[]string{"CREATE", "TEMP", "VIEW"}, "temporary view"},
+	{[]string{"CREATE", "TEMPORARY", "VIEW"}, "temporary view"},
 	{[]string{"CREATE", "FUNCTION"}, "function"},
 	{[]string{"CREATE", "OR", "REPLACE", "FUNCTION"}, "function"},
 	{[]string{"CREATE", "PROCEDURE"}, "procedure"},
@@ -95,6 +96,8 @@ func (c *sqlConverter) statement(p *sqlParser) error {
 		return c.alterTable(p)
 	case p.accept("COMMENT", "ON", "COLUMN"):
 		return c.commentOnColumn(p)
+	case acceptCreateView(p):
+		return c.createView(p)
 	case p.peek("CREATE", "FULLTEXT", "INDEX"), p.peek("CREATE", "SPATIAL", "INDEX"):
 		c.warn("skipped %s: cadabra can only manage B-tree indexes", p.summary())
 		return nil
@@ -133,6 +136,95 @@ func (c *sqlConverter) createType(p *sqlParser) error {
 		c.enums[name] = e
 	}
 	c.enums[e.SchemaName+"."+name] = e
+	return nil
+}
+
+// acceptCreateView consumes the start of a CREATE VIEW statement, up to and including
+// VIEW: CREATE [OR REPLACE] and MySQL's ALGORITHM, DEFINER and SQL SECURITY options,
+// which cadabra doesn't declare.
+func acceptCreateView(p *sqlParser) bool {
+	start := p.pos
+	if !p.accept("CREATE") {
+		return false
+	}
+	p.accept("OR", "REPLACE")
+	for !p.done() {
+		switch {
+		case p.accept("VIEW"):
+			return true
+		case p.accept("ALGORITHM"):
+			p.acceptPunct("=")
+			p.next()
+		case p.accept("DEFINER"):
+			p.acceptPunct("=")
+			p.next()
+			if p.acceptPunct("@") {
+				p.next()
+			} else if p.acceptPunct("(") {
+				p.acceptPunct(")") // CURRENT_USER()
+			}
+		case p.accept("SQL", "SECURITY"):
+			p.next()
+		default:
+			p.pos = start
+			return false
+		}
+	}
+	p.pos = start
+	return false
+}
+
+// createView reads a view: its name and query. A view with a column list, options or
+// a check option is left out, as cadabra can't declare those. A view created again
+// replaces the first, as mysqldump creates a placeholder view before the real one.
+func (c *sqlConverter) createView(p *sqlParser) error {
+	p.accept("IF", "NOT", "EXISTS")
+	schemaName, name, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("expected a view name")
+	}
+	if p.peekPunct("(") || p.peek("WITH") {
+		c.warn("skipped %s: cadabra can't declare a view's column list or options. Name the columns in the query instead", p.summary())
+		return nil
+	}
+	if !p.accept("AS") {
+		return p.errorf("view %q: expected AS and a query", name)
+	}
+	// The query runs to the end, or to a WITH ... CHECK OPTION.
+	end := len(p.st.toks)
+	depth := 0
+	for i := p.pos; i < len(p.st.toks); i++ {
+		t := p.st.toks[i]
+		switch {
+		case t.kind == tokPunct && t.text == "(":
+			depth++
+		case t.kind == tokPunct && t.text == ")":
+			depth--
+		case depth == 0 && t.kind == tokWord && strings.EqualFold(t.text, "WITH") && i+1 < len(p.st.toks) &&
+			(strings.EqualFold(p.st.toks[i+1].text, "CHECK") || strings.EqualFold(p.st.toks[i+1].text, "CASCADED") ||
+				strings.EqualFold(p.st.toks[i+1].text, "LOCAL")):
+			end = i
+		}
+		if end != len(p.st.toks) {
+			break
+		}
+	}
+	if end != len(p.st.toks) {
+		c.warn("skipped %s: cadabra can't declare a view's check option", p.summary())
+		return nil
+	}
+	query := strings.TrimSpace(p.text(p.st.toks[p.pos:end]))
+	if query == "" {
+		return p.errorf("view %q: expected a query after AS", name)
+	}
+	v := &schema.View{Name: name, SchemaName: orPublic(schemaName), Definition: query}
+	for i, other := range c.s.Views {
+		if other.SchemaName == v.SchemaName && other.Name == v.Name {
+			c.s.Views[i] = v
+			return nil
+		}
+	}
+	c.s.Views = append(c.s.Views, v)
 	return nil
 }
 

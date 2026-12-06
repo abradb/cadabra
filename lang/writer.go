@@ -42,6 +42,11 @@ func WriteSchema(s *schema.Schema, w io.Writer) error {
 		}
 		blocks = append(blocks, b.String())
 	}
+	for _, v := range s.Views {
+		var b bytes.Buffer
+		writeView(v, &b)
+		blocks = append(blocks, b.String())
+	}
 
 	// Align the = signs of each block, as terraform fmt does. Formatting only changes
 	// spacing, never the tokens, so the escaping of every value stays as written.
@@ -104,6 +109,15 @@ func writeEnum(e *schema.Enum, w io.Writer) {
 		fmt.Fprintf(w, "  schema = %s\n", hclString(e.SchemaName))
 	}
 	fmt.Fprintf(w, "  values = [%s]\n", quoteList(e.Values))
+	fmt.Fprintln(w, "}")
+}
+
+func writeView(v *schema.View, w io.Writer) {
+	fmt.Fprintf(w, "view %s {\n", hclString(v.Name))
+	if v.SchemaName != "" && v.SchemaName != "public" {
+		fmt.Fprintf(w, "  schema = %s\n", hclString(v.SchemaName))
+	}
+	fmt.Fprintf(w, "  as = %s\n", hclString(v.Definition))
 	fmt.Fprintln(w, "}")
 }
 

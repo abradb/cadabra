@@ -67,6 +67,8 @@ func (v *validator) run() {
 		managedSchemas[t.SchemaName] = true
 	}
 
+	v.views(tables)
+
 	// PostgreSQL index names are unique per schema; MySQL foreign key and check
 	// constraint names are unique per database.
 	indexNames := map[string]string{}
@@ -197,6 +199,39 @@ func (v *validator) run() {
 			v.mysqlConstraintName(t, cw, ck.Name, mysqlConstraints)
 			if strings.TrimSpace(ck.Expr) == "" {
 				v.add(t.Source, "%s has an empty expr", cw)
+			}
+		}
+	}
+}
+
+// views checks the declared views: a name no other view or table of the schema has, and
+// a query that is one statement.
+func (v *validator) views(tables map[string]*Table) {
+	seen := map[string]*View{}
+	for _, view := range v.s.Views {
+		where := fmt.Sprintf("%s %q", view.Kind(), view.Label())
+		key := orPublic(view.SchemaName) + "." + view.Name
+		if other := seen[key]; other != nil {
+			v.add(view.Source, "%s is declared more than once (also at %s)", where, other.Source)
+			continue
+		}
+		seen[key] = view
+		if t := tables[view.SchemaName+"."+view.Name]; t != nil {
+			v.add(view.Source, "%s has the name of table %q (at %s). A view and a table of the same schema can't "+
+				"have the same name", where, tableLabel(t), t.Source)
+		}
+		if strings.TrimSpace(view.Definition) == "" {
+			v.add(view.Source, "%s has an empty query (as)", where)
+			continue
+		}
+		d := DialectStandard
+		if v.mysql {
+			d = DialectMySQL
+		}
+		for _, t := range sqlTokens(d, view.Definition) {
+			if t.kind == sqlPunct && t.text == ";" {
+				v.add(view.Source, "%s: as must be a single query, but it has a ; that ends a statement", where)
+				break
 			}
 		}
 	}

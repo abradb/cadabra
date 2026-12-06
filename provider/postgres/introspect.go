@@ -48,7 +48,128 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 		result.Tables = append(result.Tables, tables...)
 	}
 
+	for _, schemaName := range schemaNames {
+		views, err := p.introspectViews(ctx, schemaName, &result.Warnings)
+		if err != nil {
+			return nil, fmt.Errorf("introspect views in %q: %w", schemaName, err)
+		}
+		result.Views = append(result.Views, views...)
+	}
+
 	return result, nil
+}
+
+// introspectViews reads the views of a schema: their queries as pg_get_viewdef renders
+// them, their columns, and the tables and views each uses. Views that belong to an
+// extension are left out, as the extension manages them.
+func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName string, warnings *[]string) ([]*schema.View, error) {
+	rows, err := p.conn.Query(ctx,
+		`SELECT c.oid, c.relname, c.relkind = 'm', pg_get_viewdef(c.oid, true),
+		        COALESCE(array_to_string(c.reloptions, ', '), '')
+		 FROM pg_class c
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND c.relkind IN ('v', 'm')
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+		                   AND d.objid = c.oid AND d.deptype = 'e')
+		 ORDER BY c.relname`, schemaName)
+	if err != nil {
+		return nil, err
+	}
+	type found struct {
+		oid  uint32
+		view *schema.View
+	}
+	var views []found
+	for rows.Next() {
+		var (
+			oid          uint32
+			name, def    string
+			materialized bool
+			options      string
+		)
+		if err := rows.Scan(&oid, &name, &materialized, &def, &options); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		v := &schema.View{Name: name, SchemaName: schemaName, Materialized: materialized,
+			Definition: schema.CleanViewDefinition(schema.DialectStandard, def)}
+		if options != "" {
+			*warnings = append(*warnings, fmt.Sprintf("%s %q has options (%s) that cadabra can't declare, so they are "+
+				"left out. A plan that replaces or rebuilds the view drops them", v.Kind(), v.Label(), options))
+		}
+		views = append(views, found{oid, v})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	var out []*schema.View
+	for _, f := range views {
+		if err := p.introspectViewColumns(ctx, f.oid, f.view); err != nil {
+			return nil, fmt.Errorf("columns of %s: %w", f.view.Label(), err)
+		}
+		if err := p.introspectViewUses(ctx, f.oid, f.view); err != nil {
+			return nil, fmt.Errorf("dependencies of %s: %w", f.view.Label(), err)
+		}
+		out = append(out, f.view)
+	}
+	return out, nil
+}
+
+func (p *PostgresProvider) introspectViewColumns(ctx context.Context, oid uint32, v *schema.View) error {
+	rows, err := p.conn.Query(ctx, `SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+		WHERE attrelid = $1 AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, oid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	v.Columns = []schema.ViewColumn{}
+	for rows.Next() {
+		var c schema.ViewColumn
+		if err := rows.Scan(&c.Name, &c.Type); err != nil {
+			return err
+		}
+		v.Columns = append(v.Columns, c)
+	}
+	return rows.Err()
+}
+
+// introspectViewUses reads the tables and views a view uses, and which of their
+// columns, from pg_depend: a view's rewrite rule depends on each relation it uses, and
+// on each column of it that it uses.
+func (p *PostgresProvider) introspectViewUses(ctx context.Context, oid uint32, v *schema.View) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT rn.nspname, rc.relname,
+		        ARRAY(SELECT a.attname FROM pg_depend d2
+		              JOIN pg_attribute a ON a.attrelid = d2.refobjid AND a.attnum = d2.refobjsubid
+		              WHERE d2.classid = 'pg_rewrite'::regclass AND d2.objid = r.oid
+		                AND d2.refclassid = 'pg_class'::regclass AND d2.refobjid = rc.oid AND d2.refobjsubid > 0
+		              ORDER BY a.attnum)
+		 FROM pg_rewrite r
+		 JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+		                 AND d.refclassid = 'pg_class'::regclass
+		 JOIN pg_class rc ON rc.oid = d.refobjid
+		 JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+		 WHERE r.ev_class = $1 AND rc.oid <> $1
+		 GROUP BY r.oid, rn.nspname, rc.oid, rc.relname
+		 ORDER BY 1, 2`, oid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	v.Uses = []schema.ViewDependency{}
+	for rows.Next() {
+		var dep schema.ViewDependency
+		if err := rows.Scan(&dep.SchemaName, &dep.Name, &dep.Columns); err != nil {
+			return err
+		}
+		if dep.Columns == nil {
+			dep.Columns = []string{}
+		}
+		v.Uses = append(v.Uses, dep)
+	}
+	return rows.Err()
 }
 
 func (p *PostgresProvider) introspectEnums(ctx context.Context, schemaName string) ([]*schema.Enum, error) {

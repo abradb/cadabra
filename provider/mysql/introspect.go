@@ -701,3 +701,175 @@ func (p *MySQLProvider) dependentViews(schemaName, table, column string) ([]stri
 // ViewsBlockColumnChanges is false: MySQL drops a table or column a view uses, and the
 // view fails when it is read until a table or column of that name exists again.
 func (p *MySQLProvider) ViewsBlockColumnChanges() bool { return false }
+
+// introspectViews reads the views of database, labelling them with schemaLabel. A
+// view's query is written as cleanViewDefinition makes it.
+func (p *MySQLProvider) introspectViews(db *sql.DB, database, schemaLabel string, warnings *[]string) ([]*schema.View, error) {
+	rows, err := db.Query(
+		`SELECT TABLE_NAME, COALESCE(VIEW_DEFINITION, ''), CHECK_OPTION, SECURITY_TYPE
+		 FROM information_schema.VIEWS
+		 WHERE TABLE_SCHEMA = ?
+		 ORDER BY TABLE_NAME`, database)
+	if err != nil {
+		return nil, err
+	}
+	var views []*schema.View
+	raw := map[*schema.View]string{} // each view's query as MySQL reports it
+	for rows.Next() {
+		var name, def, checkOption, security string
+		if err := rows.Scan(&name, &def, &checkOption, &security); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		v := &schema.View{Name: name, SchemaName: schemaLabel}
+		switch {
+		case def == "":
+			*warnings = append(*warnings, fmt.Sprintf("the query of view %q can't be read (it needs the SHOW VIEW "+
+				"privilege), so it is written empty", v.Label()))
+		default:
+			v.Definition = p.viewDefinition(def)
+		}
+		raw[v] = def
+		if checkOption != "NONE" || security != "DEFINER" {
+			*warnings = append(*warnings, fmt.Sprintf("view %q has WITH %s CHECK OPTION or SQL SECURITY %s, which cadabra "+
+				"can't declare, so they are left out. A plan that replaces the view drops them", v.Label(), checkOption, security))
+		}
+		views = append(views, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// MySQL writes every column of a view's query with an alias (AS `x`). A view created
+	// with a column list, CREATE VIEW v (a, b) AS ..., keeps the query's aliases, so a
+	// column without one was renamed by a list, which cadabra can't declare.
+	for _, v := range views {
+		cols, err := db.Query(`SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+			ORDER BY ORDINAL_POSITION`, database, v.Name)
+		if err != nil {
+			return nil, err
+		}
+		renamed := false
+		for cols.Next() {
+			var name string
+			if err := cols.Scan(&name); err != nil {
+				cols.Close()
+				return nil, err
+			}
+			if raw[v] != "" && !strings.Contains(raw[v], " AS "+backtick(name)) {
+				renamed = true
+			}
+		}
+		cols.Close()
+		if err := cols.Err(); err != nil {
+			return nil, err
+		}
+		if renamed {
+			*warnings = append(*warnings, fmt.Sprintf("view %q names its columns with a column list, which cadabra can't "+
+				"declare, so it is written without it and its columns get the names its query gives them. "+
+				"Name them in the query instead (AS name)", v.Label()))
+		}
+	}
+
+	// The tables and views each view uses. MySQL records no columns.
+	for _, v := range views {
+		uses, err := db.Query(`SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.VIEW_TABLE_USAGE
+			WHERE VIEW_SCHEMA = ? AND VIEW_NAME = ? ORDER BY TABLE_SCHEMA, TABLE_NAME`, database, v.Name)
+		if err != nil {
+			return nil, err
+		}
+		v.Uses = []schema.ViewDependency{}
+		for uses.Next() {
+			var dep schema.ViewDependency
+			if err := uses.Scan(&dep.SchemaName, &dep.Name); err != nil {
+				uses.Close()
+				return nil, err
+			}
+			if dep.SchemaName == p.database {
+				dep.SchemaName = "public"
+			}
+			v.Uses = append(v.Uses, dep)
+		}
+		uses.Close()
+		if err := uses.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return views, nil
+}
+
+// viewDefinition returns a view's query (information_schema's VIEW_DEFINITION) as
+// introspection reports it (see cleanViewDefinition). With NO_BACKSLASH_ESCAPES its
+// string literals are written as the connection reads them (see rawLiterals).
+func (p *MySQLProvider) viewDefinition(def string) string {
+	def = cleanViewDefinition(def, p.database, p.reserved)
+	if p.noBackslashEscapes {
+		def = rawLiterals(def)
+	}
+	return schema.CleanViewDefinition(schema.DialectMySQL, def)
+}
+
+// cleanViewDefinition turns MySQL's rendering of a view's query back into SQL that
+// reads like what was declared, and that is the same on another database:
+//
+//   - MySQL qualifies every table and column with its database. The qualifier naming
+//     the database of the db block (database) is removed: an unqualified name in a
+//     view's query is read in that database, so the query means the same, and applying
+//     it to a database of another name gives the same query.
+//   - Backticks are removed from a name that doesn't need them, as in cleanCheckClause.
+//   - Charset introducers before string literals, such as _utf8mb4'x', are dropped.
+//   - A quote inside a literal, which MySQL writes as \', is written as two quotes.
+func cleanViewDefinition(def, database string, reserved map[string]bool) string {
+	var b strings.Builder
+	for i := 0; i < len(def); {
+		c := def[i]
+		switch {
+		case c == '\'':
+			end := literalEnd(def, i)
+			b.WriteString(standardQuotes(def[i:end]))
+			i = end
+		case c == '`':
+			end := i + 1
+			for end < len(def) {
+				if def[end] == '`' {
+					if end+1 < len(def) && def[end+1] == '`' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			raw := def[i+1 : min(end, len(def))]
+			name := strings.ReplaceAll(raw, "``", "`")
+			next := min(end+1, len(def))
+			qualifier := next < len(def) && def[next] == '.' && (i == 0 || def[i-1] != '.')
+			switch {
+			case qualifier && database != "" && name == database:
+				i = next + 1 // the name and its dot
+				continue
+			case reserved != nil && plainNameRe.MatchString(name) && !reserved[strings.ToUpper(name)]:
+				b.WriteString(name)
+			default:
+				b.WriteString(def[i:next])
+			}
+			i = next
+		case c == '_' && (i == 0 || !isNameChar(def[i-1])):
+			j := i + 1
+			for j < len(def) && isNameChar(def[j]) {
+				j++
+			}
+			if j > i+1 && j < len(def) && def[j] == '\'' {
+				i = j
+				continue
+			}
+			b.WriteString(def[i:j])
+			i = j
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}

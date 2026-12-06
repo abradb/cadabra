@@ -11,6 +11,7 @@ type Schema struct {
 	Database DatabaseConfig
 	Tables   []*Table
 	Enums    []*Enum
+	Views    []*View `json:",omitempty"`
 
 	// Schemas lists the database schemas (on MySQL, databases) that introspection found
 	// to exist, of those it was asked to read. Diff creates a schema that declared

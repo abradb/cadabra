@@ -19,6 +19,9 @@ type stateFile struct {
 	Provider string          `json:"provider"`
 	Tables   []*schema.Table `json:"tables"`
 	Enums    []*schema.Enum  `json:"enums,omitempty"`
+	// Views were added without a new version: an older cadabra, which doesn't manage
+	// views, ignores them.
+	Views []*schema.View `json:"views,omitempty"`
 }
 
 // FileState reads/writes state from a JSON file on disk.
@@ -50,6 +53,7 @@ func (f *FileState) ReadState() (*schema.Schema, error) {
 		Database: schema.DatabaseConfig{Type: sf.Provider},
 		Tables:   sf.Tables,
 		Enums:    sf.Enums,
+		Views:    sf.Views,
 	}
 	// Files written before enum references recorded their enum's schema.
 	schema.ResolveEnumTypes(s)
@@ -81,6 +85,7 @@ func (f *FileState) WriteState(s *schema.Schema) error {
 		Provider: s.Database.Type,
 		Tables:   s.Tables,
 		Enums:    s.Enums,
+		Views:    s.Views,
 	}
 
 	data, err := json.MarshalIndent(sf, "", "  ")

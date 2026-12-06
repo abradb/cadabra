@@ -102,9 +102,45 @@ func generateOp(op schema.Operation) ([]string, error) {
 			qualifyTable(op.SchemaName, op.Table), quoteIdent(name))}, nil
 	case schema.OpAlterTable:
 		return nil, errTableCharset
+	case schema.OpCreateView:
+		return generateCreateView(op.View)
+	case schema.OpReplaceView:
+		if op.View.Materialized {
+			return nil, fmt.Errorf("a materialized view can't be replaced in place")
+		}
+		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s AS\n%s;", qualifyTable(op.SchemaName, op.View.Name), op.View.Definition)}, nil
+	case schema.OpDropView:
+		// Never CASCADE: a view that uses this one, and that the plan doesn't drop
+		// first, makes the apply fail and roll back instead of being dropped with it.
+		return []string{fmt.Sprintf("DROP %s IF EXISTS %s;", viewKeyword(op.View), qualifyTable(op.SchemaName, op.View.Name))}, nil
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}
+}
+
+// generateCreateView creates a view, or a materialized view with its indexes. The
+// query goes on lines of its own, so a comment at its end can't swallow what follows.
+func generateCreateView(v *schema.View) ([]string, error) {
+	name := qualifyTable(v.SchemaName, v.Name)
+	if !v.Materialized {
+		return []string{fmt.Sprintf("CREATE VIEW %s AS\n%s;", name, v.Definition)}, nil
+	}
+	data := "WITH DATA"
+	if v.WithNoData {
+		data = "WITH NO DATA"
+	}
+	stmts := []string{fmt.Sprintf("CREATE MATERIALIZED VIEW %s AS\n%s\n%s;", name, v.Definition, data)}
+	for _, idx := range v.Indexes {
+		stmts = append(stmts, indexStmt(name, idx))
+	}
+	return stmts, nil
+}
+
+func viewKeyword(v *schema.View) string {
+	if v.Materialized {
+		return "MATERIALIZED VIEW"
+	}
+	return "VIEW"
 }
 
 // errTableCharset is returned for a table that declares a charset or collation, which

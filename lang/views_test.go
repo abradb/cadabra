@@ -1,0 +1,103 @@
+package lang
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+func TestParseBytes_Views(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+view "active_users" {
+  as = <<-EOT
+    SELECT id FROM users WHERE active;
+  EOT
+}
+
+view "report" {
+  schema = "reports"
+  as     = "SELECT 1"
+}
+`), "views.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Views) != 2 {
+		t.Fatalf("views = %+v", s.Views)
+	}
+	v := s.Views[0]
+	if v.Name != "active_users" || v.SchemaName != "public" || v.Definition != "SELECT id FROM users WHERE active" || v.Source != "views.cadabra:2" {
+		t.Errorf("view = %+v (the trailing semicolon and spacing go)", v)
+	}
+	if s.Views[1].SchemaName != "reports" || s.Views[1].Source != "views.cadabra:8" {
+		t.Errorf("view = %+v", s.Views[1])
+	}
+	if _, err := ParseBytes([]byte(`view "v" {}`), "x.cadabra"); err == nil || !strings.Contains(err.Error(), `"as" is required`) {
+		t.Errorf("a view without as: %v", err)
+	}
+}
+
+// A view's name, schema and query are written so they parse back exactly, whatever
+// characters they hold.
+func TestWriteSchema_Views(t *testing.T) {
+	s := &schema.Schema{Views: []*schema.View{{
+		Name:       `odd "name" ${x}`,
+		SchemaName: "re%{ports}",
+		Definition: "SELECT '${not a template}' AS \"a\\b\", 'line\nbreak' FROM t",
+	}}}
+	var b bytes.Buffer
+	if err := WriteSchema(s, &b); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseBytes(b.Bytes(), "out.cadabra")
+	if err != nil {
+		t.Fatalf("output does not parse: %v\n%s", err, b.String())
+	}
+	got, want := back.Views[0], s.Views[0]
+	if got.Name != want.Name || got.SchemaName != want.SchemaName || got.Definition != want.Definition {
+		t.Errorf("round trip:\n got %+v\nwant %+v\n%s", got, want, b.String())
+	}
+}
+
+// mysqldump writes a placeholder view, then the real one inside versioned comments
+// (/*!50001 ... */), with options cadabra doesn't declare. pg_dump writes plain CREATE
+// VIEW statements. Views with a check option or a column list are left out, with a
+// warning.
+func TestParseSQL_Views(t *testing.T) {
+	s, err := ParseSQL("/*!50001 DROP VIEW IF EXISTS `v`*/;\n" +
+		"/*!50001 CREATE VIEW `v` AS SELECT \n 1 AS `id`*/;\n" +
+		"CREATE TABLE `t` (`id` int, `a` int) ENGINE=InnoDB;\n" +
+		"/*!40101 SET character_set_client = @saved_cs_client */;\n" +
+		"/*!50001 CREATE ALGORITHM=UNDEFINED */\n" +
+		"/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\n" +
+		"/*!50001 VIEW `v` AS select `t`.`id` AS `id` from `t` where (`t`.`a` = 'x;y') */;\n" +
+		"/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `trg` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.a = 1 */;\n" +
+		"CREATE VIEW `checked` AS select 1 AS `x` WITH CASCADED CHECK OPTION;\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Views) != 1 || s.Views[0].Name != "v" || s.Views[0].Definition != "select `t`.`id` AS `id` from `t` where (`t`.`a` = 'x;y')" {
+		t.Errorf("views = %+v", s.Views)
+	}
+	if len(s.Tables) != 1 {
+		t.Errorf("tables = %+v", s.Tables)
+	}
+	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "check option") {
+		t.Errorf("warnings = %q", s.Warnings)
+	}
+
+	s, err = ParseSQL(`CREATE OR REPLACE VIEW app.v (a, b) AS SELECT 1, 2;
+CREATE VIEW app.w AS SELECT 1 AS a;
+CREATE TEMP VIEW scratch AS SELECT 1;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Views) != 1 || s.Views[0].SchemaName != "app" || s.Views[0].Name != "w" {
+		t.Errorf("views = %+v", s.Views)
+	}
+	if w := strings.Join(s.Warnings, "\n"); !strings.Contains(w, "column list") || !strings.Contains(w, "temporary view") {
+		t.Errorf("warnings = %q", s.Warnings)
+	}
+}

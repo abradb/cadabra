@@ -65,11 +65,12 @@ func FormatPlan(plan *Plan, w io.Writer) {
 		fmt.Fprintln(w, "")
 	}
 
+	printViews(w, plan)
+
 	// Summary
 	// Schemas, tables and enums all count as objects, as in "Plan: 2 to create".
 	sum := plan.Summary
-	fmt.Fprintf(w, "Plan: %d to create, %d to modify, %d to destroy.\n",
-		sum.SchemasToCreate+sum.TablesToCreate+sum.EnumsToCreate, sum.TablesToModify+sum.EnumsToModify, sum.TablesToDestroy+sum.EnumsToDestroy)
+	fmt.Fprintf(w, "Plan: %d to create, %d to modify, %d to destroy.\n", sum.Created(), sum.Modified(), sum.Destroyed())
 
 	if len(plan.Destructive) > 0 {
 		fmt.Fprintln(w, "")
@@ -114,8 +115,9 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	var order []key
 
 	for _, op := range ops {
-		// Skip schema and enum operations. they're printed separately
-		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum || op.Type == schema.OpAlterEnum {
+		// Skip schema, enum and view operations. they're printed separately
+		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum ||
+			op.Type == schema.OpAlterEnum || op.View != nil {
 			continue
 		}
 		k := key{op.SchemaName, op.Table}
@@ -414,4 +416,92 @@ func describeCollation(c *schema.Column) string {
 		return "charset " + c.Charset
 	}
 	return "the table's default"
+}
+
+// printViews prints the plan's view and materialized view operations, after the
+// tables they use.
+func printViews(w io.Writer, plan *Plan) {
+	d := planDialect(plan)
+	dbName := ""
+	if plan.Desired != nil {
+		dbName = plan.Desired.Database.Config["name"]
+	}
+	type indexGroup struct {
+		view *schema.View
+		ops  []schema.Operation
+	}
+	var indexGroups []*indexGroup
+	groups := map[string]*indexGroup{}
+	for _, op := range plan.Operations {
+		if op.View == nil {
+			continue
+		}
+		v := op.View
+		label := fmt.Sprintf("%s %q", v.Kind(), v.Label())
+		switch op.Type {
+		case schema.OpCreateView:
+			if op.Rebuild {
+				red.Fprintf(w, "  -/+ %s will be dropped and created again, because %s\n", label, rebuildReason(op, d, dbName))
+				red.Fprintf(w, "      privileges granted on it are dropped with it: grant them again after applying\n")
+			} else {
+				green.Fprintf(w, "  + %s will be created\n", label)
+			}
+			printViewQuery(w, v)
+			if v.Materialized {
+				if v.WithNoData {
+					green.Fprintf(w, "      with no data: empty until REFRESH MATERIALIZED VIEW\n")
+				}
+				for _, idx := range v.Indexes {
+					green.Fprintf(w, "    + index %q %s\n", idx.Name, describeIndex(idx))
+				}
+			}
+			fmt.Fprintln(w, "")
+		case schema.OpReplaceView:
+			yellow.Fprintf(w, "  ~ %s will be replaced, with CREATE OR REPLACE VIEW\n", label)
+			printViewQuery(w, v)
+			fmt.Fprintln(w, "")
+		case schema.OpDropView:
+			if !op.Rebuild {
+				red.Fprintf(w, "  - %s will be dropped\n", label)
+				fmt.Fprintln(w, "")
+			}
+		default:
+			key := v.Label()
+			if groups[key] == nil {
+				groups[key] = &indexGroup{view: v}
+				indexGroups = append(indexGroups, groups[key])
+			}
+			groups[key].ops = append(groups[key].ops, op)
+		}
+	}
+	for _, g := range indexGroups {
+		yellow.Fprintf(w, "  ~ %s %q will be modified\n", g.view.Kind(), g.view.Label())
+		for _, op := range g.ops {
+			printModifyOp(w, op, dbTypeOf(plan), d)
+		}
+		fmt.Fprintln(w, "")
+	}
+}
+
+func printViewQuery(w io.Writer, v *schema.View) {
+	fmt.Fprintf(w, "      as: %s\n", v.Definition)
+}
+
+// rebuildReason says why a view is dropped and created again rather than changed in
+// place.
+func rebuildReason(op schema.Operation, d schema.Dialect, dbName string) string {
+	old, v := op.OldView, op.View
+	switch {
+	case old == nil:
+		return "it changes"
+	case old.Materialized != v.Materialized:
+		return fmt.Sprintf("it was a %s", old.Kind())
+	case !v.SameDefinition(d, dbName, old) && v.Materialized:
+		return "its query changes, and a materialized view can't be changed in place"
+	case !v.SameDefinition(d, dbName, old) && v.Columns == nil:
+		return "its query changes in a way cadabra can't check, and PostgreSQL replaces a view in place only when it keeps its columns"
+	case !v.SameDefinition(d, dbName, old):
+		return "its columns change, and PostgreSQL replaces a view in place only when it keeps its columns and adds new ones last"
+	}
+	return "it uses a table, column or view this plan drops or changes, which PostgreSQL refuses while the view exists"
 }

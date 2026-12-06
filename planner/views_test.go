@@ -42,7 +42,7 @@ func TestCheckViews(t *testing.T) {
 	views := map[string][]string{"t.a": {"v1", "other.v2"}, "t.b": {"v3"}, "t.c": {"v4"}, "t.d": {"v5"}}
 
 	r := &fakeViews{blocks: true, views: views}
-	_, err := checkViews(ops, r)
+	_, err := checkViews(ops, r, nil)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -57,7 +57,7 @@ func TestCheckViews(t *testing.T) {
 	}
 
 	r = &fakeViews{views: views}
-	warnings, err := checkViews(ops, r)
+	warnings, err := checkViews(ops, r, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +71,11 @@ func TestCheckViews(t *testing.T) {
 func TestCheckViews_DropTable(t *testing.T) {
 	ops := []schema.Operation{{Type: schema.OpDropTable, Table: "old"}, {Type: schema.OpDropTable, Table: "unused"}}
 	views := map[string][]string{"old": {"v1"}}
-	if _, err := checkViews(ops, &fakeViews{blocks: true, views: views}); err == nil ||
+	if _, err := checkViews(ops, &fakeViews{blocks: true, views: views}, nil); err == nil ||
 		!strings.Contains(err.Error(), `table "old" is dropped, and view "v1" uses it`) {
 		t.Errorf("err = %v", err)
 	}
-	warnings, err := checkViews(ops, &fakeViews{views: views})
+	warnings, err := checkViews(ops, &fakeViews{views: views}, nil)
 	if err != nil || len(warnings) != 1 || !strings.Contains(warnings[0], "reading it fails afterwards") {
 		t.Errorf("warnings = %q, %v", warnings, err)
 	}

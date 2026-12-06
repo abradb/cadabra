@@ -68,6 +68,9 @@ func Diff(desired, current *Schema) []Operation {
 	// be dropped first and added back afterwards.
 	ops = append(ops, rebuildForeignKeysOnDroppedKeys(desired, current, ops)...)
 
+	// Views, around the table changes on PostgreSQL (see diffViews).
+	ops = append(ops, diffViews(desired, current, ops, DialectOf(desired.Database.Type, current.SQLMode))...)
+
 	// Sort by priority for correct execution order
 	sort.SliceStable(ops, func(i, j int) bool {
 		return ops[i].Priority() < ops[j].Priority()
@@ -77,8 +80,8 @@ func Diff(desired, current *Schema) []Operation {
 }
 
 // createSchemas returns an operation creating each schema (on MySQL, database) that a
-// declared table or enum is in and that doesn't exist: introspection didn't find it and
-// no current table or enum is in it. "public" always exists. Schemas are never dropped,
+// declared table, enum or view is in and that doesn't exist: introspection didn't find
+// it and no current table, enum or view is in it. "public" always exists. Schemas are never dropped,
 // so a schema left empty by a plan stays.
 func createSchemas(desired, current *Schema) []Operation {
 	exists := map[string]bool{"": true, "public": true}
@@ -90,6 +93,9 @@ func createSchemas(desired, current *Schema) []Operation {
 	}
 	for _, e := range current.Enums {
 		exists[e.SchemaName] = true
+	}
+	for _, v := range current.Views {
+		exists[v.SchemaName] = true
 	}
 	var names []string
 	need := func(name string) {
@@ -103,6 +109,9 @@ func createSchemas(desired, current *Schema) []Operation {
 	}
 	for _, t := range desired.Tables {
 		need(t.SchemaName)
+	}
+	for _, v := range desired.Views {
+		need(v.SchemaName)
 	}
 	sort.Strings(names)
 	var ops []Operation

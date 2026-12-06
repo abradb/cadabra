@@ -55,7 +55,8 @@ type Plan struct {
 	Current       *schema.Schema `json:"-"`
 }
 
-// PlanSummary counts the schemas the plan creates, and the tables and enums the plan creates, modifies and destroys.
+// PlanSummary counts the schemas the plan creates, and the tables, enums and views
+// (materialized views included) the plan creates, modifies and destroys.
 type PlanSummary struct {
 	SchemasToCreate int `json:"schemas_to_create"`
 	TablesToCreate  int `json:"tables_to_create"`
@@ -64,7 +65,20 @@ type PlanSummary struct {
 	EnumsToCreate   int `json:"enums_to_create"`
 	EnumsToModify   int `json:"enums_to_modify"`
 	EnumsToDestroy  int `json:"enums_to_destroy"`
+	ViewsToCreate   int `json:"views_to_create"`
+	ViewsToModify   int `json:"views_to_modify"`
+	ViewsToDestroy  int `json:"views_to_destroy"`
 }
+
+// Created, Modified and Destroyed count all the objects the plan creates, modifies and
+// destroys.
+func (s PlanSummary) Created() int {
+	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate
+}
+
+func (s PlanSummary) Modified() int { return s.TablesToModify + s.EnumsToModify + s.ViewsToModify }
+
+func (s PlanSummary) Destroyed() int { return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy }
 
 // GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
 func (p *Planner) GeneratePlan() (*Plan, error) {
@@ -142,9 +156,12 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			if err != nil {
 				return nil, fmt.Errorf("introspecting database: %w", err)
 			}
+			keepManagedTables(current, tableSchemaNames(desired))
 			if r, ok := prov.(provider.ExprRenderer); ok {
 				warnings = reconcileExpressions(desired, current, r)
 			}
+			r, _ := prov.(provider.ViewRenderer)
+			warnings = append(warnings, reconcileViews(desired, current, r)...)
 		}
 	}
 
@@ -176,7 +193,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	// Views that block the plan, once it is known the plan can be generated at all, so
 	// that a change cadabra can't make is reported as such rather than as the views.
 	if r, ok := live.(provider.ViewReader); ok {
-		viewWarnings, err := checkViews(ops, r)
+		viewWarnings, err := checkViews(ops, r, desired)
 		if err != nil {
 			return nil, err
 		}
@@ -268,18 +285,13 @@ func SavePlan(plan *Plan, path string) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-// collectSchemaNames returns the schemas the declared tables and enums are in, which
-// are the ones plan reads.
+// collectSchemaNames returns the schemas the declared tables, enums and views are in,
+// which are the ones plan reads.
 func collectSchemaNames(s *schema.Schema) []string {
-	seen := make(map[string]bool)
-	for _, t := range s.Tables {
-		if t.SchemaName != "" {
-			seen[t.SchemaName] = true
-		}
-	}
-	for _, e := range s.Enums {
-		if e.SchemaName != "" {
-			seen[e.SchemaName] = true
+	seen := tableSchemaNames(s)
+	for _, v := range s.Views {
+		if v.SchemaName != "" {
+			seen[v.SchemaName] = true
 		}
 	}
 
@@ -295,11 +307,77 @@ func collectSchemaNames(s *schema.Schema) []string {
 	return names
 }
 
+// tableSchemaNames returns the schemas whose tables and enums the declared schema
+// manages, so that the ones it doesn't declare there are dropped: the schemas its
+// tables and enums are in. Schema files that declare nothing at all manage public, as
+// they did before cadabra managed views; files that declare only views manage no
+// tables.
+func tableSchemaNames(s *schema.Schema) map[string]bool {
+	seen := make(map[string]bool)
+	for _, t := range s.Tables {
+		if t.SchemaName != "" {
+			seen[t.SchemaName] = true
+		}
+	}
+	for _, e := range s.Enums {
+		if e.SchemaName != "" {
+			seen[e.SchemaName] = true
+		}
+	}
+	if len(seen) == 0 && len(s.Views) == 0 {
+		seen["public"] = true
+	}
+	return seen
+}
+
+// keepManagedTables removes from a schema read from the database the tables and enums
+// of schemas the declared schema doesn't manage (see tableSchemaNames). plan reads the
+// schemas of declared views too, and must not drop the tables it finds there.
+func keepManagedTables(current *schema.Schema, managed map[string]bool) {
+	var tables []*schema.Table
+	for _, t := range current.Tables {
+		if managed[t.SchemaName] {
+			tables = append(tables, t)
+		}
+	}
+	var enums []*schema.Enum
+	for _, e := range current.Enums {
+		if managed[e.SchemaName] {
+			enums = append(enums, e)
+		}
+	}
+	current.Tables, current.Enums = tables, enums
+}
+
 func buildSummary(ops []schema.Operation) PlanSummary {
 	var s PlanSummary
 	modifiedTables := make(map[string]bool)
+	modifiedViews := make(map[string]bool)
+	modifyView := func(v *schema.View) {
+		key := orPublic(v.SchemaName) + "." + v.Name
+		if !modifiedViews[key] {
+			modifiedViews[key] = true
+			s.ViewsToModify++
+		}
+	}
 
 	for _, op := range ops {
+		switch {
+		case op.Type == schema.OpCreateView && op.Rebuild, op.Type == schema.OpReplaceView:
+			modifyView(op.View)
+			continue
+		case op.Type == schema.OpCreateView:
+			s.ViewsToCreate++
+			continue
+		case op.Type == schema.OpDropView && !op.Rebuild:
+			s.ViewsToDestroy++
+			continue
+		case op.Type == schema.OpDropView:
+			continue // counted with its CreateView
+		case op.View != nil:
+			modifyView(op.View) // an index of a materialized view
+			continue
+		}
 		switch op.Type {
 		case schema.OpCreateSchema:
 			s.SchemasToCreate++
@@ -369,29 +447,71 @@ func computedWarnings(ops []schema.Operation, d schema.Dialect) []string {
 
 // checkViews finds the views that use a table the plan drops, or a column it drops,
 // drops and adds back, or (where the database refuses it with views) changes the type
-// of. cadabra doesn't manage
-// views, so where the database refuses the change (PostgreSQL), it returns an error
-// asking to drop the views around the change, rather than plan an apply that fails.
-// Elsewhere (MySQL) it returns warnings, as the views fail when read until the column
-// exists again. It runs catalog queries only.
-func checkViews(ops []schema.Operation, r provider.ViewReader) ([]string, error) {
+// of, and the views that use a view the plan drops. Views the plan drops itself, which
+// diffViews does on PostgreSQL for the views the files declare, are left out. Where
+// the database refuses the change (PostgreSQL), it returns an error asking to drop the
+// other views around the change, rather than plan an apply that fails. Elsewhere
+// (MySQL) it returns warnings, as the views fail when read until the column exists
+// again. It runs catalog queries only.
+func checkViews(ops []schema.Operation, r provider.ViewReader, desired *schema.Schema) ([]string, error) {
 	blocks := r.ViewsBlockColumnChanges()
+	dropped := map[string]bool{}
+	for _, op := range ops {
+		if op.Type == schema.OpDropView {
+			dropped[orPublic(op.View.SchemaName)+"."+op.View.Name] = true
+		}
+	}
+	// The views a catalog lookup returns, apart from those the plan drops. They are
+	// named qualified with their schema when it isn't schemaName.
+	others := func(schemaName string, views []string) []string {
+		var out []string
+		for _, v := range views {
+			if dropped[orPublic(schemaName)+"."+v] || (strings.Contains(v, ".") && dropped[v]) {
+				continue
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	declared := map[string]bool{}
+	if desired != nil {
+		for _, v := range desired.Views {
+			declared[orPublic(v.SchemaName)+"."+v.Name] = true
+		}
+	}
+	// mysqlAdvice says what to do about views MySQL leaves failing: change the declared
+	// ones, and change or drop the others.
+	mysqlAdvice := func(schemaName string, views []string) string {
+		for _, v := range views {
+			if !declared[orPublic(schemaName)+"."+v] && !(strings.Contains(v, ".") && declared[v]) {
+				return fmt.Sprintf("cadabra doesn't manage views your files don't declare: change or drop %s",
+					plural(len(views), "it", "them"))
+			}
+		}
+		return fmt.Sprintf("Change %s query in your files", plural(len(views), "its", "their"))
+	}
+
 	var warnings, problems []string
 	for _, op := range ops {
-		if op.Type == schema.OpDropTable {
-			views, err := r.TableViews(orPublic(op.SchemaName), op.Table)
+		if op.Type == schema.OpDropTable || op.Type == schema.OpDropView {
+			name, what := op.Table, "table "+tableLabel(op)
+			if op.Type == schema.OpDropView {
+				name, what = op.View.Name, fmt.Sprintf("%s %q", op.View.Kind(), op.View.Label())
+			}
+			views, err := r.TableViews(orPublic(op.SchemaName), name)
+			views = others(op.SchemaName, views)
 			switch {
 			case err != nil:
-				warnings = append(warnings, fmt.Sprintf("could not check which views use table %s: %v", tableLabel(op), err))
+				warnings = append(warnings, fmt.Sprintf("could not check which views use %s: %v", what, err))
 			case len(views) == 0:
 			case blocks:
-				problems = append(problems, fmt.Sprintf("table %s is dropped, and %s %s %s it", tableLabel(op),
+				problems = append(problems, fmt.Sprintf("%s is dropped, and %s %s %s it", what,
 					plural(len(views), "view", "views"), strings.Join(quoteAll(views), ", "), plural(len(views), "uses", "use")))
 			default:
-				warnings = append(warnings, fmt.Sprintf("table %s is dropped, and %s %s %s it. MySQL allows this, but reading %s "+
-					"fails afterwards. cadabra doesn't manage views: change or drop %s", tableLabel(op),
+				warnings = append(warnings, fmt.Sprintf("%s is dropped, and %s %s %s it. MySQL allows this, but reading %s "+
+					"fails afterwards. %s", what,
 					plural(len(views), "view", "views"), strings.Join(quoteAll(views), ", "), plural(len(views), "uses", "use"),
-					plural(len(views), "it", "them"), plural(len(views), "it", "them")))
+					plural(len(views), "it", "them"), mysqlAdvice(op.SchemaName, views)))
 			}
 			continue
 		}
@@ -412,6 +532,7 @@ func checkViews(ops []schema.Operation, r provider.ViewReader) ([]string, error)
 				column, tableLabel(op), err))
 			continue
 		}
+		views = others(op.SchemaName, views)
 		if len(views) == 0 {
 			continue
 		}
@@ -425,14 +546,15 @@ func checkViews(ops []schema.Operation, r provider.ViewReader) ([]string, error)
 			warnings = append(warnings, fmt.Sprintf("%s. MySQL allows this, and reading %s works again once the column is "+
 				"added back, but fails in between, and keeps failing if apply stops before the column is added back", used, them))
 		default:
-			warnings = append(warnings, fmt.Sprintf("%s. MySQL allows this, but reading %s fails afterwards. "+
-				"cadabra doesn't manage views: change or drop %s", used, them, them))
+			warnings = append(warnings, fmt.Sprintf("%s. MySQL allows this, but reading %s fails afterwards. %s",
+				used, them, mysqlAdvice(op.SchemaName, views)))
 		}
 	}
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("%s.\nThe database refuses to drop a table or column a view uses, or to change a column's type, and cadabra "+
-			"doesn't manage views. Drop the views (and any views that use them) before applying this plan, and create them "+
-			"again afterwards", strings.Join(problems, ".\n"))
+		return nil, fmt.Errorf("%s.\nThe database refuses to drop a table, column or view another view uses, or to change "+
+			"the type of a column a view uses, and cadabra drops and creates again around such a change only the views your "+
+			"files declare. Drop the views (and any views that use them) before applying this plan, and create them "+
+			"again afterwards, or declare them in view blocks", strings.Join(problems, ".\n"))
 	}
 	return warnings, nil
 }

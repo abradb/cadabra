@@ -138,6 +138,11 @@ func NormalizeSchema(s *schema.Schema) {
 			t.SchemaName = "public"
 		}
 	}
+	for _, v := range s.Views {
+		if dbName != "" && v.SchemaName == dbName {
+			v.SchemaName = "public"
+		}
+	}
 	// A foreign key's ref_schema names the database it references, as introspection
 	// reports it: empty for the table's own database, and otherwise the database's real
 	// name, since MySQL looks up an unqualified referenced table in the table's database.

@@ -170,6 +170,13 @@ func describeOps(ops []schema.Operation) string {
 	for _, op := range ops {
 		fmt.Fprintf(&b, "  %s %s.%s", op.Type, op.SchemaName, op.Table)
 		switch {
+		case op.View != nil && op.Index != nil:
+			fmt.Fprintf(&b, " view=%s index=%s", op.View.Name, op.Index.Name)
+		case op.View != nil:
+			fmt.Fprintf(&b, " view=%s rebuild=%v as=%q", op.View.Name, op.Rebuild, op.View.Definition)
+			if op.OldView != nil {
+				fmt.Fprintf(&b, " old=%q", op.OldView.Definition)
+			}
 		case op.Column != nil:
 			fmt.Fprintf(&b, " column=%s", op.Column.Name)
 		case op.NewColumn != nil:

@@ -139,10 +139,33 @@ func generateOp(op schema.Operation) ([]string, error) {
 			qualified(op.SchemaName, op.Table), backtickCols(op.PrimaryKey))}, nil
 	case schema.OpDropPrimaryKey:
 		return []string{fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY;", qualified(op.SchemaName, op.Table))}, nil
+	case schema.OpCreateView, schema.OpReplaceView, schema.OpDropView:
+		return generateViewOp(op)
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}
 }
+
+// generateViewOp creates, replaces or drops a view. The query goes on a line of its
+// own, so a comment at its end can't swallow what follows.
+func generateViewOp(op schema.Operation) ([]string, error) {
+	v := op.View
+	if v.Materialized {
+		return nil, errMaterializedView
+	}
+	name := qualified(op.SchemaName, v.Name)
+	switch op.Type {
+	case schema.OpCreateView:
+		return []string{fmt.Sprintf("CREATE VIEW %s AS\n%s;", name, v.Definition)}, nil
+	case schema.OpReplaceView:
+		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s AS\n%s;", name, v.Definition)}, nil
+	}
+	return []string{fmt.Sprintf("DROP VIEW IF EXISTS %s;", name)}, nil
+}
+
+// errMaterializedView is returned for a materialized view, which validation rejects on
+// MySQL.
+var errMaterializedView = fmt.Errorf("MySQL has no materialized views")
 
 func generateCreateTable(op schema.Operation) ([]string, error) {
 	t := op.TableDef

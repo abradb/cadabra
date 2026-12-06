@@ -204,6 +204,11 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 			return nil, err
 		}
 		result.Tables = append(result.Tables, tables...)
+		views, err := p.introspectViews(p.db, database, label, &result.Warnings)
+		if err != nil {
+			return nil, fmt.Errorf("views of %s: %w", database, err)
+		}
+		result.Views = append(result.Views, views...)
 	}
 
 	return result, nil
@@ -273,7 +278,7 @@ func (p *MySQLProvider) Metadata() provider.DBMetadata {
 			"check_constraints":  true,
 			"identity_columns":   false,
 			"column_comments":    true,
-			"views":              false,
+			"views":              true,
 			"materialized_views": false,
 			"functions":          false,
 			"procedures":         false,

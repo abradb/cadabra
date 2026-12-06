@@ -193,6 +193,31 @@ ALTER TABLE public.orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 
 
 --
+-- Name: active_customers; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.active_customers AS
+ SELECT id,
+    email,
+    username
+   FROM public.customers
+  WHERE is_active;
+
+
+--
+-- Name: customer_orders; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.customer_orders AS
+ SELECT c.id AS customer_id,
+    o.id AS order_id,
+    o.status
+   FROM (public.active_customers c
+     JOIN public.orders o ON ((o.customer_id = c.id)))
+  WHERE (o.status <> 'it''s; odd'::public.order_status);
+
+
+--
 -- Name: invoices id; Type: DEFAULT; Schema: billing; Owner: -
 --
 

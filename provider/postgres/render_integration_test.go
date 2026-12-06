@@ -100,3 +100,55 @@ func TestRenderExpressions_Timeout(t *testing.T) {
 		t.Errorf("expected a statement timeout, got %+v", got[0])
 	}
 }
+
+// A view query is created as a temporary view and never run: a query that would change
+// data is refused by PostgreSQL or by the checks, and leaves the data alone. The others
+// render as introspection reads them, with their columns.
+func TestRenderExpressions_ViewQueries(t *testing.T) {
+	p := testProvider(t)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		"CREATE TEMP TABLE render_rows (id integer, status varchar(10))",
+		"INSERT INTO render_rows VALUES (1, 'a')",
+		`CREATE FUNCTION pg_temp.cadabra_wipe() RETURNS integer VOLATILE LANGUAGE sql AS 'DELETE FROM pg_temp.render_rows RETURNING 1'`,
+	} {
+		if _, err := p.conn.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := p.RenderViews([]string{
+		"WITH gone AS (DELETE FROM render_rows RETURNING id) SELECT id FROM gone",
+		"SELECT pg_temp.cadabra_wipe() AS n",
+		"SELECT id FROM render_rows; DELETE FROM render_rows",
+		"SELECT 1) AS x, (SELECT 1",
+		"SELECT id, status FROM render_rows WHERE status IN ('a', 'b')",
+		"SELECT id, nope FROM render_rows",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Err == nil || !strings.Contains(got[0].Err.Error(), "data-modifying") {
+		t.Errorf("data-modifying WITH: %+v", got[0])
+	}
+	if got[1].Err != nil {
+		t.Errorf("a function is only referenced, not called: %+v", got[1])
+	}
+	if got[2].Err == nil || !strings.Contains(got[2].Err.Error(), "not sent") || got[3].Err == nil {
+		t.Errorf("second statement / unbalanced: %+v, %+v", got[2], got[3])
+	}
+	want := "SELECT id, status FROM render_rows WHERE status::text = ANY (ARRAY['a'::character varying, 'b'::character varying]::text[])"
+	if got[4].Err != nil || got[4].Definition != want || len(got[4].Columns) != 2 || got[4].Columns[1].Type != "character varying(10)" {
+		t.Errorf("rendering: %+v", got[4])
+	}
+	if got[5].Err == nil || !got[5].Missing {
+		t.Errorf("missing column: %+v", got[5])
+	}
+	var n int
+	if err := p.conn.QueryRow(ctx, "SELECT count(*) FROM render_rows").Scan(&n); err != nil || n != 1 {
+		t.Errorf("render_rows has %d rows, %v", n, err)
+	}
+	var views int
+	if err := p.conn.QueryRow(ctx, "SELECT count(*) FROM pg_class WHERE relname LIKE 'cadabra_render_view%'").Scan(&views); err != nil || views != 0 {
+		t.Errorf("%d rendering views were left, %v", views, err)
+	}
+}

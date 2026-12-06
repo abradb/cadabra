@@ -52,7 +52,13 @@ func lexStatements(sql string, mysql bool) []statement {
 	}
 	startOfLine := true
 	i := 0
+	closeAt := -1 // the */ ending a MySQL versioned comment whose text is read as SQL
 	for i < len(sql) {
+		if i == closeAt {
+			closeAt = -1
+			i += 2
+			continue
+		}
 		c := sql[i]
 		switch {
 		case c == '\n':
@@ -80,7 +86,15 @@ func lexStatements(sql string, mysql bool) []statement {
 				i++
 			}
 		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
-			i = blockCommentEnd(sql, i)
+			end := blockCommentEnd(sql, i)
+			if mysql && closeAt < 0 {
+				if start, ok := versionedViewCode(sql[i:end]); ok {
+					closeAt = end - 2
+					i += start
+					continue
+				}
+			}
+			i = end
 		case c == ';':
 			flush(i)
 			i++
@@ -139,6 +153,30 @@ func lexStatements(sql string, mysql bool) []statement {
 	}
 	flush(len(sql))
 	return stmts
+}
+
+// versionedViewCode reports whether comment, a /* */ comment, is a MySQL versioned
+// comment (/*!50001 ... */) holding part of a CREATE VIEW statement, as mysqldump writes
+// views, and where in it the SQL starts. Other versioned comments, such as mysqldump's
+// SET statements and the parts of its CREATE TRIGGER and CREATE FUNCTION statements,
+// stay comments.
+func versionedViewCode(comment string) (int, bool) {
+	if !strings.HasPrefix(comment, "/*!") || !strings.HasSuffix(comment, "*/") {
+		return 0, false
+	}
+	start := 3
+	for start < len(comment) && comment[start] >= '0' && comment[start] <= '9' {
+		start++
+	}
+	code := strings.ToUpper(strings.Join(strings.Fields(comment[start:len(comment)-2]), " "))
+	switch {
+	case strings.HasPrefix(code, "CREATE ALGORITHM"), strings.HasPrefix(code, "CREATE VIEW "),
+		strings.HasPrefix(code, "CREATE OR REPLACE ALGORITHM"), strings.HasPrefix(code, "CREATE OR REPLACE VIEW "),
+		strings.HasPrefix(code, "DEFINER=") && strings.Contains(code, " SQL SECURITY "),
+		strings.HasPrefix(code, "VIEW "):
+		return start, true
+	}
+	return 0, false
 }
 
 func isWordStart(c byte) bool {

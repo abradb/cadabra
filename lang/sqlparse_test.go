@@ -266,6 +266,11 @@ func TestParseSQL_PgDump(t *testing.T) {
 	if strings.Join(tables["public.order_items"].PrimaryKey, ",") != "line,order_id" {
 		t.Errorf("order_items primary key = %v", tables["public.order_items"].PrimaryKey)
 	}
+	if len(s.Views) != 2 || s.Views[0].Name != "active_customers" || s.Views[1].Name != "customer_orders" ||
+		!strings.HasPrefix(s.Views[1].Definition, "SELECT c.id AS customer_id,") ||
+		!strings.HasSuffix(s.Views[1].Definition, "WHERE (o.status <> 'it''s; odd'::public.order_status)") {
+		t.Errorf("views = %+v", s.Views)
+	}
 	var warnings = strings.Join(s.Warnings, "\n")
 	for _, want := range []string{"CREATE FUNCTION public.touch_updated_at", "idx_customers_lower_email", "CREATE TRIGGER customers_touch"} {
 		if !strings.Contains(warnings, want) {

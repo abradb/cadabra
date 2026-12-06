@@ -91,6 +91,29 @@ type ViewReader interface {
 	ViewsBlockColumnChanges() bool
 }
 
+// ViewRenderer is implemented by providers that can ask the database how it would
+// store a declared view's query, e.g. PostgreSQL adds casts and names every column. The
+// planner uses it when a declared query differs from the stored one in text, to tell a
+// change from a different spelling of the same query, and to learn the columns a
+// changed query gives. It must not change the database.
+type ViewRenderer interface {
+	// RenderViews returns the database's rendering of each query, in the form
+	// introspection reports. A query that can't be rendered safely gets an error
+	// instead.
+	RenderViews(queries []string) ([]ViewRendering, error)
+}
+
+// ViewRendering is the database's rendering of one view query.
+type ViewRendering struct {
+	Definition string              // as introspection reports it; "" when Err is set
+	Columns    []schema.ViewColumn // the columns the query gives
+	Err        error               // why the query could not be rendered
+
+	// Missing is set with Err when the query uses a table, column, view or function that
+	// doesn't exist, as when it uses one the same plan adds.
+	Missing bool
+}
+
 // Rendering is the database's rendering of one Expression.
 type Rendering struct {
 	Expr string // as the database would store it; "" when Err is set

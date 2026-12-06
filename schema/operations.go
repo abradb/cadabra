@@ -27,6 +27,9 @@ const (
 	OpDropPrimaryKey
 	OpCreateSchema
 	OpAlterTable
+	OpCreateView
+	OpDropView
+	OpReplaceView
 )
 
 // String returns a human-readable name for the operation type.
@@ -68,6 +71,12 @@ func (ot OperationType) String() string {
 		return "CreateSchema"
 	case OpAlterTable:
 		return "AlterTable"
+	case OpCreateView:
+		return "CreateView"
+	case OpDropView:
+		return "DropView"
+	case OpReplaceView:
+		return "ReplaceView"
 	default:
 		return "Unknown"
 	}
@@ -90,9 +99,17 @@ type Operation struct {
 	OldTable   *Table   // for AlterTable (the "before" state); for AlterColumn, the current table when the plan changes its default character set
 	PrimaryKey []string // for AddPrimaryKey, DropPrimaryKey: the key's columns
 
+	// View is the view of CreateView, DropView and ReplaceView, and the materialized view
+	// of AddIndex and DropIndex on one (Table is then its name). OldView is the current
+	// view that ReplaceView replaces.
+	View    *View `json:",omitempty"`
+	OldView *View `json:",omitempty"`
+
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
 	// can't change in place, such as a computed column whose expression changes. The
-	// DropColumn also sets NewColumn to the column added back.
+	// DropColumn also sets NewColumn to the column added back. It also marks the DropView
+	// and CreateView that re-create a view, for a change PostgreSQL can't make in place
+	// or a change of a table or view it uses.
 	Rebuild bool `json:",omitempty"`
 }
 
@@ -101,7 +118,9 @@ type Operation struct {
 func (o Operation) Priority() int {
 	switch o.Type {
 	case OpCreateSchema:
-		return -1 // first: everything created in the schema needs it
+		return -3 // first: everything created in the schema needs it
+	case OpDropView:
+		return -1 // before the tables, columns and views they use change
 	case OpDropForeignKey:
 		return 0
 	case OpDropIndex:
@@ -119,13 +138,18 @@ func (o Operation) Priority() int {
 	case OpAlterColumn:
 		return 6
 	case OpAddIndex, OpAddPrimaryKey:
+		if o.View != nil {
+			return 12 // an index of a materialized view, once the view exists
+		}
 		return 7 // after columns exist, before foreign keys that may reference them
 	case OpAddCheck:
 		return 8
 	case OpAddForeignKey:
 		return 9
 	case OpDropEnum:
-		return 10 // last: after the tables and columns that use the type are dropped or changed
+		return 10 // after the tables and columns that use the type are dropped or changed
+	case OpCreateView, OpReplaceView:
+		return 11 // once the tables, columns and types they use exist
 	case OpCreateEnum:
 		return 4 // before create table (tables may reference enums)
 	case OpAlterEnum:
@@ -133,7 +157,7 @@ func (o Operation) Priority() int {
 	case OpDropCheck:
 		return 0 // drop constraints early
 	default:
-		return 11
+		return 13
 	}
 }
 
@@ -147,6 +171,10 @@ func (o Operation) Describe() string {
 	switch {
 	case o.Type == OpCreateSchema:
 		return fmt.Sprintf("%s %q", o.Type, o.SchemaName)
+	case o.View != nil && o.Index != nil:
+		return fmt.Sprintf("%s on index %q of materialized view %q", o.Type, o.Index.Name, o.View.Label())
+	case o.View != nil:
+		return fmt.Sprintf("%s on %s %q", o.Type, o.View.Kind(), o.View.Label())
 	case o.Enum != nil:
 		return fmt.Sprintf("%s on enum %q", o.Type, o.Enum.Name)
 	case o.NewColumn != nil:
