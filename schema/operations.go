@@ -111,7 +111,7 @@ func (o Operation) Priority() int {
 	case OpAddForeignKey:
 		return 9
 	case OpDropEnum:
-		return 3 // after drop table dependencies
+		return 10 // last: after the tables and columns that use the type are dropped or changed
 	case OpCreateEnum:
 		return 4 // before create table (tables may reference enums)
 	case OpAlterEnum:
@@ -119,7 +119,7 @@ func (o Operation) Priority() int {
 	case OpDropCheck:
 		return 0 // drop constraints early
 	default:
-		return 10
+		return 11
 	}
 }
 

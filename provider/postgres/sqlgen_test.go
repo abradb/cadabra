@@ -391,3 +391,10 @@ func TestGenerateSQL_PrimaryKey(t *testing.T) {
 		`ALTER TABLE "u" DROP CONSTRAINT "u_pkey";`,
 		`ALTER TABLE "app"."t" ADD PRIMARY KEY ("b", "a");`)
 }
+
+func TestGenerateSQL_AlterColumnToEnumCasts(t *testing.T) {
+	requireStmts(t, alterColumnSQL(t,
+		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "text"}},
+		&schema.Column{Name: "status", Type: schema.ColumnType{Generic: "enum.status"}}),
+		`ALTER TABLE "users" ALTER COLUMN "status" TYPE "status" USING "status"::"status";`)
+}

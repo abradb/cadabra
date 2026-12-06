@@ -480,3 +480,27 @@ func TestDiff_DropPrimaryKey(t *testing.T) {
 		t.Errorf("ops = %s, want %s", got, want)
 	}
 }
+
+func TestDiff_DropEnumAfterTablesAndColumnsUsingIt(t *testing.T) {
+	enum := &Enum{Name: "status", SchemaName: "public", Values: []string{"a"}}
+	current := &Schema{
+		Enums: []*Enum{enum},
+		Tables: []*Table{
+			{Name: "orders", SchemaName: "public", Columns: []*Column{{Name: "status", Type: ColumnType{Generic: "enum.status"}}}},
+			{Name: "items", SchemaName: "public", Columns: []*Column{{Name: "status", Type: ColumnType{Generic: "enum.status"}}}},
+			{Name: "users", SchemaName: "public", Columns: []*Column{
+				{Name: "id", Type: ColumnType{Generic: "integer"}},
+				{Name: "status", Type: ColumnType{Generic: "enum.status"}},
+			}},
+		},
+	}
+	desired := &Schema{Tables: []*Table{
+		{Name: "items", SchemaName: "public", Columns: []*Column{{Name: "status", Type: ColumnType{Generic: "text"}}}},
+		{Name: "users", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}}}},
+	}}
+
+	ops := Diff(desired, current)
+	if last := ops[len(ops)-1]; last.Type != OpDropEnum {
+		t.Errorf("DropEnum should run last, got %s", opTypes(ops))
+	}
+}

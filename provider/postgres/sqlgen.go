@@ -189,7 +189,12 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		alter("TYPE " + newType)
+		if strings.HasPrefix(newCol.Type.Generic, "enum.") {
+			// Text columns have no implicit cast to an enum, so cast explicitly.
+			alter(fmt.Sprintf("TYPE %s USING %s::%s", newType, colName, newType))
+		} else {
+			alter("TYPE " + newType)
+		}
 		// A serial column's default reads from its sequence. Without the serial type
 		// the default is no longer declared, so remove it.
 		if isSerial(oldCol.Type) && newCol.Default == nil {

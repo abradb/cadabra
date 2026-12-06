@@ -191,3 +191,80 @@ table "users" {
 		t.Errorf("enum block: unexpected error: %v", err)
 	}
 }
+
+// Dropping an enum together with the table or column that uses it must drop the enum
+// last, and moving a column onto or off an enum must work.
+func TestPostgres_DropEnumWithItsUsers(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	const withEnum = `
+enum "status" {
+  values = ["a", "b"]
+}
+
+table "orders" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "status" {
+    type = "enum.status"
+  }
+}
+
+table "users" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "status" {
+    type = "enum.status"
+  }
+  column "kind" {
+    type = text
+  }
+}
+`
+	const withoutEnum = `
+table "users" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "kind" {
+    type = text
+  }
+}
+`
+	const movedOffEnum = `
+enum "kind" {
+  values = ["x", "y"]
+}
+
+table "users" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "status" {
+    type = text
+  }
+  column "kind" {
+    type = "enum.kind"
+  }
+}
+`
+	writeProject(t, dir, "postgres", cfg, withEnum)
+	applyAndConverge(t, dir)
+
+	// Drops table orders and column users.status, then the enum.
+	writeProject(t, dir, "postgres", cfg, withoutEnum)
+	requireOps(t, applyAndConverge(t, dir), schema.OpDropTable, schema.OpDropColumn, schema.OpDropEnum)
+
+	writeProject(t, dir, "postgres", cfg, withEnum)
+	applyAndConverge(t, dir)
+
+	// Changes users.status off the enum and users.kind onto a new one, then drops the old enum.
+	writeProject(t, dir, "postgres", cfg, movedOffEnum)
+	requireOps(t, applyAndConverge(t, dir), schema.OpAlterColumn, schema.OpCreateEnum, schema.OpDropEnum)
+}
