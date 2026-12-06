@@ -123,6 +123,7 @@ var storedAs = map[string]schema.ColumnType{
 //   - A unique index named after its only column is what unique = true on the column
 //     creates, and is read back as that.
 //   - A schema named after the database of the db block is the "public" schema.
+//   - The utf8 character set is utf8mb3, and on_update is written as MySQL reports it.
 //   - MySQL has no enum types, only ENUM column types. A column of type enum.x gets the
 //     type enum('a','b') with x's values, as MySQL reports it, and the enum blocks are
 //     removed. A change to x's values changes the type of each column that uses it.
@@ -159,6 +160,18 @@ func NormalizeSchema(s *schema.Schema) {
 	for _, t := range s.Tables {
 		foldColumnUniqueIndexes(t)
 		for _, c := range t.Columns {
+			// utf8 is an alias of utf8mb3, which MySQL reports.
+			if strings.EqualFold(c.Charset, "utf8") {
+				c.Charset = "utf8mb3"
+			}
+			if rest, ok := strings.CutPrefix(strings.ToLower(c.Collation), "utf8_"); ok {
+				c.Collation = "utf8mb3_" + rest
+			}
+			if c.OnUpdate != nil {
+				if v, ok := schema.NormalizeOnUpdate(*c.OnUpdate); ok {
+					c.OnUpdate = &v
+				}
+			}
 			if c.Type.Native != nil || len(c.Type.Parameters) > 0 {
 				continue
 			}

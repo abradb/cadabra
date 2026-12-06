@@ -331,3 +331,26 @@ CREATE TABLE m (
 		t.Errorf("warnings: %v", s.Warnings)
 	}
 }
+
+func TestParseSQL_MySQLColumnOptions(t *testing.T) {
+	s, err := ParseSQL("CREATE TABLE `t` (\n" +
+		"  `at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,\n" +
+		"  `precise` datetime(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) NOT NULL,\n" +
+		"  `name` varchar(10) CHARACTER SET latin1 COLLATE latin1_bin DEFAULT NULL,\n" +
+		"  `tag` varchar(10) COLLATE utf8mb4_bin NOT NULL\n" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl := s.Tables[0]
+	at, precise, name, tag := findColumn(tbl, "at"), findColumn(tbl, "precise"), findColumn(tbl, "name"), findColumn(tbl, "tag")
+	if at.OnUpdate == nil || *at.OnUpdate != "CURRENT_TIMESTAMP" || precise.OnUpdate == nil || *precise.OnUpdate != "CURRENT_TIMESTAMP(3)" || !precise.NotNull {
+		t.Errorf("at = %+v, precise = %+v", at, precise)
+	}
+	if name.Charset != "latin1" || name.Collation != "latin1_bin" || tag.Collation != "utf8mb4_bin" || !tag.NotNull {
+		t.Errorf("name = %+v, tag = %+v", name, tag)
+	}
+	if len(s.Warnings) != 0 {
+		t.Errorf("warnings: %v", s.Warnings)
+	}
+}

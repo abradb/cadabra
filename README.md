@@ -261,6 +261,24 @@ The database stores the expression in its own form: PostgreSQL adds casts and pa
 
 Some changes can't be made in place, so cadabra drops the column and adds it back: on PostgreSQL a new expression or a plain column becoming computed, and on MySQL a change between stored and virtual, or a plain column becoming or ceasing to be virtual. The indexes, keys, foreign keys and checks that use the column are dropped and added back with it. `plan` flags this as a change that can lose data. Views that use the column, and on MySQL other computed columns, aren't rebuilt: PostgreSQL refuses to drop a column a view depends on, MySQL refuses to drop one another computed column uses, and a MySQL view that uses it is left invalid. Other changes are made in place: on PostgreSQL a computed column becoming a plain one, which keeps its values, and on MySQL a new expression, or a plain column becoming stored computed (which replaces its values, and is flagged) and back.
 
+#### MySQL column options
+
+On MySQL, `on_update = "CURRENT_TIMESTAMP"` (or `"CURRENT_TIMESTAMP(3)"` for a column with fractional seconds) sets a `timestamp` or `datetime` column to the current time whenever its row changes. `charset` and `collation` set a column's character set and collation; without them the column has its table's. With only `charset`, the column can have any collation of that character set. PostgreSQL has none of these, so `validate` rejects them there.
+
+```hcl
+column "updated_at" {
+  type      = timestamp
+  default   = "CURRENT_TIMESTAMP"
+  on_update = "CURRENT_TIMESTAMP"
+}
+column "code" {
+  type      = "varchar(20)"
+  collation = "utf8mb4_bin"
+}
+```
+
+`cadabra inspect` writes a column's `collation` when it isn't the database's default, so applying the output to an empty database gives the column the same one. A change of character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost. Earlier versions of cadabra didn't read these options: after upgrading, `plan` shows removing `ON UPDATE` from columns that have it, and changing columns whose collation isn't their table's, until you declare them (`cadabra inspect` shows how).
+
 #### Partial indexes
 
 On PostgreSQL, an index can cover only the rows matching a `where` condition:

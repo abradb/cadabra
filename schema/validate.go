@@ -3,6 +3,7 @@ package schema
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -31,6 +32,8 @@ func (v *validator) add(source, format string, args ...any) {
 }
 
 var (
+	// charsetNameRe matches MySQL character set and collation names.
+	charsetNameRe  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 	validGenerated = map[string]bool{"always": true, "by_default": true}
 	validActions   = map[string]bool{"cascade": true, "set null": true, "set default": true, "restrict": true, "no action": true}
 )
@@ -296,6 +299,32 @@ func (v *validator) column(t *Table, c *Column) {
 	case !v.mysql && !c.Stored:
 		v.add(t.Source, "%s: computed columns on PostgreSQL must set stored = true. cadabra supports only stored "+
 			"computed columns there, which every supported PostgreSQL version has", where)
+	}
+
+	if c.OnUpdate != nil {
+		switch _, ok := NormalizeOnUpdate(*c.OnUpdate); {
+		case !v.mysql:
+			v.add(t.Source, "%s: on_update is MySQL's ON UPDATE CURRENT_TIMESTAMP, which PostgreSQL doesn't have. "+
+				"Remove it, and set the column in the application or with a trigger, which cadabra doesn't manage", where)
+		case !ok:
+			v.add(t.Source, "%s: on_update = %q is not valid. Use \"CURRENT_TIMESTAMP\", or \"CURRENT_TIMESTAMP(n)\" "+
+				"for a column with n fractional second digits", where, *c.OnUpdate)
+		case c.Computed != nil:
+			v.add(t.Source, "%s: a computed column can't have on_update", where)
+		}
+	}
+	for _, a := range []struct{ attr, value string }{{"charset", c.Charset}, {"collation", c.Collation}} {
+		switch {
+		case a.value == "":
+		case !v.mysql:
+			v.add(t.Source, "%s: %s is supported only on MySQL. Remove it; on PostgreSQL a column's encoding is the "+
+				"database's, and cadabra doesn't manage column collations there", where, a.attr)
+		case !charsetNameRe.MatchString(a.value):
+			v.add(t.Source, "%s: %s = %q is not a valid name", where, a.attr, a.value)
+		}
+	}
+	if v.mysql && c.Charset != "" && c.Collation != "" && !strings.EqualFold(CollationCharset(c.Collation), c.Charset) {
+		v.add(t.Source, "%s: collation %q is not a collation of character set %q", where, c.Collation, c.Charset)
 	}
 
 	if name, ok := c.Type.EnumName(); ok {

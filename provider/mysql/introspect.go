@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -33,8 +34,14 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 		})
 	}
 
+	var dbCollation sql.NullString
+	if err := db.QueryRow(`SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`,
+		database).Scan(&dbCollation); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("reading the database's collation: %w", err)
+	}
+
 	for _, table := range tables {
-		if err := p.introspectColumns(db, database, table); err != nil {
+		if err := p.introspectColumns(db, database, dbCollation.String, table); err != nil {
 			return nil, fmt.Errorf("columns for %s: %w", table.Name, err)
 		}
 		// Foreign keys first: introspectIndexes skips the indexes MySQL creates for them.
@@ -52,10 +59,22 @@ func (p *MySQLProvider) introspectTables(db *sql.DB, database, schemaLabel strin
 	return tables, nil
 }
 
-func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *schema.Table) error {
+// onUpdateExtraRe finds ON UPDATE CURRENT_TIMESTAMP in information_schema's EXTRA.
+var onUpdateExtraRe = regexp.MustCompile(`(?i)\bon update (current_timestamp(?:\(\d\))?)`)
+
+// introspectColumns reads table's columns. dbCollation is the database's default
+// collation: a column's collation is written when it differs, so that applying the
+// output to an empty database gives the column the same one.
+func (p *MySQLProvider) introspectColumns(db *sql.DB, database, dbCollation string, table *schema.Table) error {
+	var tableCollation sql.NullString
+	if err := db.QueryRow(`SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+		database, table.Name).Scan(&tableCollation); err != nil {
+		return fmt.Errorf("reading the table's collation: %w", err)
+	}
+
 	rows, err := db.Query(
 		`SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
-		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION
+		        COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION, COLLATION_NAME
 		 FROM information_schema.COLUMNS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 		 ORDER BY ORDINAL_POSITION`, database, table.Name)
@@ -74,10 +93,11 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 			extra      string
 			comment    string
 			generation sql.NullString
+			collation  sql.NullString
 		)
 
 		if err := rows.Scan(&colName, &dataType, &columnType,
-			&isNullable, &colDefault, &extra, &comment, &generation); err != nil {
+			&isNullable, &colDefault, &extra, &comment, &generation, &collation); err != nil {
 			return err
 		}
 
@@ -88,6 +108,18 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database string, table *sc
 		}
 		if comment != "" {
 			col.Comment = &comment
+		}
+
+		if m := onUpdateExtraRe.FindStringSubmatch(extra); m != nil {
+			if v, ok := schema.NormalizeOnUpdate(m[1]); ok {
+				col.OnUpdate = &v
+			}
+		}
+		if collation.Valid {
+			col.IntrospectedCollation, col.TableCollation = collation.String, tableCollation.String
+			if !strings.EqualFold(collation.String, dbCollation) {
+				col.Collation = collation.String
+			}
 		}
 
 		// A computed column: EXTRA says VIRTUAL GENERATED or STORED GENERATED, and the

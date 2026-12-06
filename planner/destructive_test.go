@@ -167,3 +167,17 @@ func TestTypeChangeKeepsData_Widenings(t *testing.T) {
 		}
 	}
 }
+
+func TestDestructiveChange_Charset(t *testing.T) {
+	op := func(old, new *schema.Column) schema.Operation {
+		return schema.Operation{Type: schema.OpAlterColumn, Table: "t", OldColumn: old, NewColumn: new}
+	}
+	text := schema.ColumnType{Generic: "text"}
+	latin1 := &schema.Column{Name: "c", Type: text, IntrospectedCollation: "latin1_swedish_ci", TableCollation: "utf8mb4_0900_ai_ci"}
+	if d := destructiveChange(op(latin1, &schema.Column{Name: "c", Type: text}), "mysql"); !strings.Contains(d, "from latin1 to utf8mb4") {
+		t.Errorf("back to the table's character set: %q", d)
+	}
+	if d := destructiveChange(op(latin1, &schema.Column{Name: "c", Type: text, Collation: "latin1_bin"}), "mysql"); d != "" {
+		t.Errorf("a collation of the same character set: %q", d)
+	}
+}

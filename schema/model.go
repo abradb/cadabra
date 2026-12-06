@@ -69,6 +69,21 @@ type Column struct {
 	Computed *string `json:",omitempty"`
 	Stored   bool    `json:",omitempty"`
 
+	// OnUpdate is MySQL's ON UPDATE CURRENT_TIMESTAMP for timestamp and datetime
+	// columns, as CURRENT_TIMESTAMP or CURRENT_TIMESTAMP(n) (see NormalizeOnUpdate).
+	OnUpdate *string `json:",omitempty"`
+
+	// Charset and Collation are a MySQL column's character set and collation, when
+	// declared. Without them the column has its table's.
+	Charset   string `json:",omitempty"`
+	Collation string `json:",omitempty"`
+
+	// IntrospectedCollation is a MySQL column's collation, and TableCollation its
+	// table's, when read from a database. They are compared with the declared
+	// Charset and Collation (see charsetsEqual), and are not stored.
+	IntrospectedCollation string `json:"-"`
+	TableCollation        string `json:"-"`
+
 	// UniqueName is the name of the constraint (PostgreSQL) or index (MySQL) behind
 	// Unique, when it was read from a database. It is used to drop that constraint and
 	// is not compared or stored in the state file.
@@ -419,4 +434,74 @@ type Enum struct {
 
 	// Source is where the enum is declared, e.g. "schema.cadabra:3", for messages.
 	Source string `json:"-"`
+}
+
+// onUpdateRe matches the ON UPDATE values MySQL accepts: CURRENT_TIMESTAMP and its
+// synonyms, with an optional fractional seconds precision.
+var onUpdateRe = regexp.MustCompile(`(?i)^\s*(current_timestamp|now|localtime|localtimestamp)\s*(?:\(\s*([0-6]?)\s*\))?\s*$`)
+
+// NormalizeOnUpdate returns an ON UPDATE value in the form MySQL reports it,
+// CURRENT_TIMESTAMP or CURRENT_TIMESTAMP(n), and whether it is one MySQL accepts.
+func NormalizeOnUpdate(v string) (string, bool) {
+	m := onUpdateRe.FindStringSubmatch(v)
+	if m == nil {
+		return "", false
+	}
+	// now and current_timestamp take parentheses only with a precision of 1 or more.
+	if strings.EqualFold(m[1], "now") && !strings.Contains(v, "(") {
+		return "", false
+	}
+	if m[2] == "" || m[2] == "0" {
+		return "CURRENT_TIMESTAMP", true
+	}
+	return "CURRENT_TIMESTAMP(" + m[2] + ")", true
+}
+
+// CollationCharset returns the character set of a MySQL collation, whose name starts
+// with it: utf8mb4 for utf8mb4_bin.
+func CollationCharset(collation string) string {
+	if i := strings.Index(collation, "_"); i > 0 {
+		return collation[:i]
+	}
+	return collation // binary
+}
+
+// CharsetsEqual reports whether two columns have the same character set and collation
+// (see charsetsEqual).
+func CharsetsEqual(a, b *Column) bool {
+	return charsetsEqual(a, b)
+}
+
+// DeclaredCharset returns the character set a column declares or, when it was read from
+// a database, has; "" when it declares none.
+func (c *Column) DeclaredCharset() string {
+	switch {
+	case c.IntrospectedCollation != "":
+		return CollationCharset(c.IntrospectedCollation)
+	case c.Charset != "":
+		return c.Charset
+	case c.Collation != "":
+		return CollationCharset(c.Collation)
+	}
+	return ""
+}
+
+// charsetsEqual compares the character sets and collations of two columns. When one
+// was read from a database, the other's declaration is compared with its collation: a
+// declared collation must be that collation, a declared character set its character
+// set, and without either it must be the table's.
+func charsetsEqual(a, b *Column) bool {
+	if a.IntrospectedCollation == "" {
+		a, b = b, a
+	}
+	actual := a.IntrospectedCollation
+	switch {
+	case actual == "":
+		return strings.EqualFold(a.Charset, b.Charset) && strings.EqualFold(a.Collation, b.Collation)
+	case b.Collation != "":
+		return strings.EqualFold(b.Collation, actual)
+	case b.Charset != "":
+		return strings.EqualFold(b.Charset, CollationCharset(actual))
+	}
+	return a.TableCollation == "" || strings.EqualFold(actual, a.TableCollation)
 }

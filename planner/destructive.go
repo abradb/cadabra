@@ -30,6 +30,15 @@ func destructiveChange(op schema.Operation, dbType string) string {
 			return fmt.Sprintf("changes column %q of table %s from %s to %s, which can truncate, round or reject existing values",
 				op.NewColumn.Name, tableLabel(op), op.OldColumn.Type.String(), op.NewColumn.Type.String())
 		}
+		// A new character set converts the values, replacing characters it can't hold.
+		from, to := op.OldColumn.DeclaredCharset(), op.NewColumn.DeclaredCharset()
+		if to == "" && op.OldColumn.TableCollation != "" {
+			to = schema.CollationCharset(op.OldColumn.TableCollation)
+		}
+		if from != "" && to != "" && !strings.EqualFold(from, to) {
+			return fmt.Sprintf("changes the character set of column %q of table %s from %s to %s, which replaces "+
+				"characters %s can't hold", op.NewColumn.Name, tableLabel(op), from, to, to)
+		}
 		// MySQL turns a plain column into a stored computed one in place.
 		if op.OldColumn.Computed == nil && op.NewColumn.Computed != nil {
 			return fmt.Sprintf("makes column %q of table %s computed, which replaces its values with computed ones",

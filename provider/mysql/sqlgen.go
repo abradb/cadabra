@@ -391,6 +391,14 @@ func columnDef(col *schema.Column) (string, error) {
 
 	parts := []string{backtick(col.Name), myType}
 
+	// Character set and collation belong to the type.
+	if col.Charset != "" {
+		parts = append(parts, "CHARACTER SET "+backtick(col.Charset))
+	}
+	if col.Collation != "" {
+		parts = append(parts, "COLLATE "+backtick(col.Collation))
+	}
+
 	// Computed column: MySQL's own clause comes right after the type.
 	if col.Computed != nil {
 		storage := "VIRTUAL"
@@ -414,6 +422,14 @@ func columnDef(col *schema.Column) (string, error) {
 	}
 	if col.Default != nil {
 		parts = append(parts, "DEFAULT", *col.Default)
+	}
+	if col.OnUpdate != nil {
+		// Written in the form validation accepts, never as declared.
+		onUpdate, ok := schema.NormalizeOnUpdate(*col.OnUpdate)
+		if !ok {
+			return "", fmt.Errorf("column %q: on_update = %q is not CURRENT_TIMESTAMP", col.Name, *col.OnUpdate)
+		}
+		parts = append(parts, "ON UPDATE "+onUpdate)
 	}
 	if col.Comment != nil {
 		parts = append(parts, "COMMENT "+quoteString(*col.Comment))

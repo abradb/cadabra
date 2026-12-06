@@ -535,3 +535,39 @@ func TestGenerateSQL_ComputedColumns(t *testing.T) {
 	plain := &schema.Column{Name: "total", Type: schema.ColumnType{Generic: "integer"}}
 	requireStmts(t, alterColumnSQL(t, stored, plain), "ALTER TABLE `users` MODIFY COLUMN `total` INT;")
 }
+
+func TestGenerateSQL_OnUpdateAndCollation(t *testing.T) {
+	onUpdate, def := "now()", "CURRENT_TIMESTAMP"
+	col := &schema.Column{Name: "at", Type: schema.ColumnType{Generic: "timestamp"}, Default: &def, OnUpdate: &onUpdate}
+	text := &schema.Column{Name: "name", Type: schema.ColumnType{Generic: "text"}, Charset: "latin1", Collation: "latin1_bin"}
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpAddColumn, Table: "users", Column: col},
+		{Type: schema.OpAddColumn, Table: "users", Column: text},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStmts(t, stmts,
+		"ALTER TABLE `users` ADD COLUMN `at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;",
+		"ALTER TABLE `users` ADD COLUMN `name` TEXT CHARACTER SET `latin1` COLLATE `latin1_bin`;")
+
+	// An on_update that isn't CURRENT_TIMESTAMP is never written into SQL.
+	bad := "CURRENT_TIMESTAMP; DROP TABLE users"
+	col.OnUpdate = &bad
+	if _, err := GenerateSQL([]schema.Operation{{Type: schema.OpAddColumn, Table: "users", Column: col}}); err == nil {
+		t.Error("expected an error")
+	}
+}
+
+func TestNormalizeSchema_Utf8IsUtf8mb3(t *testing.T) {
+	onUpdate := "now()"
+	s := &schema.Schema{Tables: []*schema.Table{{Name: "t", Columns: []*schema.Column{
+		{Name: "a", Type: schema.ColumnType{Generic: "text"}, Charset: "UTF8", Collation: "utf8_bin"},
+		{Name: "b", Type: schema.ColumnType{Generic: "timestamp"}, OnUpdate: &onUpdate},
+	}}}}
+	NormalizeSchema(s)
+	a, b := s.Tables[0].Columns[0], s.Tables[0].Columns[1]
+	if a.Charset != "utf8mb3" || a.Collation != "utf8mb3_bin" || *b.OnUpdate != "CURRENT_TIMESTAMP" {
+		t.Errorf("got %+v, %+v", a, *b.OnUpdate)
+	}
+}

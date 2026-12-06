@@ -496,7 +496,21 @@ func columnsEqual(a, b *Column) bool {
 	if a.Computed != nil && !ExprEqual(*a.Computed, *b.Computed) {
 		return false
 	}
+	if onUpdate(a) != onUpdate(b) || !charsetsEqual(a, b) {
+		return false
+	}
 	return true
+}
+
+// onUpdate returns a column's ON UPDATE value in the form MySQL reports it.
+func onUpdate(c *Column) string {
+	if c.OnUpdate == nil {
+		return ""
+	}
+	if v, ok := NormalizeOnUpdate(*c.OnUpdate); ok {
+		return v
+	}
+	return *c.OnUpdate
 }
 
 func indexesEqual(a, b *Index) bool {

@@ -455,9 +455,19 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 			}
 			t.Checks = append(t.Checks, &schema.Check{Name: ckName, Expr: expr})
 		case p.accept("COLLATE"):
-			p.qualifiedName()
+			_, collation, _ := p.qualifiedName()
+			if c.mysql {
+				col.Collation = collation
+			} else {
+				c.warn("column %q of table %q: COLLATE %s was left out, as cadabra doesn't manage column collations on PostgreSQL",
+					name, t.Name, collation)
+			}
 		case p.accept("CHARACTER", "SET"), p.accept("CHARSET"):
-			p.next()
+			if p.cur().kind == tokString {
+				col.Charset = unquoteString(p.next().text, c.mysql)
+			} else if charset, ok := p.name(); ok {
+				col.Charset = charset
+			}
 		case p.accept("GENERATED", "ALWAYS", "AS", "IDENTITY"):
 			g := "always"
 			col.Generated = &g
@@ -487,7 +497,11 @@ func (c *sqlConverter) column(p *sqlParser, t *schema.Table) error {
 			expr := p.textUntil(func(tok token, depth int) bool {
 				return depth == 0 && tok.kind == tokWord && columnStop[strings.ToUpper(tok.text)]
 			})
-			c.warn("column %q of table %q: ON UPDATE %s is not supported and was left out", name, t.Name, expr)
+			if v, ok := schema.NormalizeOnUpdate(expr); ok && c.mysql {
+				col.OnUpdate = &v
+			} else {
+				c.warn("column %q of table %q: ON UPDATE %s is not supported and was left out", name, t.Name, expr)
+			}
 		default:
 			p.next()
 		}

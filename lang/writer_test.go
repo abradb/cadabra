@@ -323,3 +323,22 @@ func TestWriteSchema_ComputedColumns(t *testing.T) {
 		t.Errorf("stored should be written only when set:\n%s", buf.String())
 	}
 }
+
+func TestWriteSchema_MySQLColumnOptions(t *testing.T) {
+	onUpdate := "CURRENT_TIMESTAMP(3)"
+	s := &schema.Schema{Tables: []*schema.Table{{Name: "t", SchemaName: "public", Columns: []*schema.Column{
+		{Name: "at", Type: schema.ColumnType{Generic: "timestamp"}, OnUpdate: &onUpdate},
+		{Name: "name", Type: schema.ColumnType{Generic: "text"}, Charset: "latin1", Collation: "latin1_bin"},
+	}}}}
+	var buf bytes.Buffer
+	if err := WriteSchema(s, &buf); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseBytes(buf.Bytes(), "options.cadabra")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	if ops := schema.Diff(got, s); len(ops) != 0 {
+		t.Errorf("parsed output differs in %d operations:\n%s", len(ops), buf.String())
+	}
+}

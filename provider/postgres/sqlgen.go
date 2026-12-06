@@ -366,6 +366,11 @@ func columnDef(col *schema.Column) (string, error) {
 
 	parts := []string{quoteIdent(col.Name), pgType}
 
+	// Validation rejects these on PostgreSQL; refuse rather than leave them out.
+	if col.OnUpdate != nil || col.Charset != "" || col.Collation != "" {
+		return "", fmt.Errorf("column %q: on_update, charset and collation are supported only on MySQL", col.Name)
+	}
+
 	// Identity column
 	if mode := identityMode(col); mode != "" {
 		parts = append(parts, "GENERATED "+mode+" AS IDENTITY")

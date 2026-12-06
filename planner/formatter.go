@@ -276,6 +276,12 @@ func columnChanges(old, new *schema.Column) []string {
 	if old.Stored != new.Stored {
 		out = append(out, fmt.Sprintf("stored: %v -> %v", old.Stored, new.Stored))
 	}
+	if optional(old.OnUpdate) != optional(new.OnUpdate) {
+		out = append(out, fmt.Sprintf("on_update: %s -> %s", showOptional(old.OnUpdate), showOptional(new.OnUpdate)))
+	}
+	if !schema.CharsetsEqual(old, new) {
+		out = append(out, fmt.Sprintf("collation: %s -> %s", describeCollation(old), describeCollation(new)))
+	}
 	return out
 }
 
@@ -315,6 +321,12 @@ func describeColumn(col *schema.Column) string {
 	}
 	if col.Default != nil {
 		parts = append(parts, fmt.Sprintf("default: %s", *col.Default))
+	}
+	if col.OnUpdate != nil {
+		parts = append(parts, "on update "+*col.OnUpdate)
+	}
+	if col.Charset != "" || col.Collation != "" {
+		parts = append(parts, describeCollation(col))
 	}
 	if col.Computed != nil {
 		storage := "virtual"
@@ -358,4 +370,17 @@ func dbTypeOf(plan *Plan) string {
 		return ""
 	}
 	return plan.Desired.Database.Type
+}
+
+// describeCollation shows a MySQL column's character set and collation.
+func describeCollation(c *schema.Column) string {
+	switch {
+	case c.IntrospectedCollation != "":
+		return c.IntrospectedCollation
+	case c.Collation != "":
+		return c.Collation
+	case c.Charset != "":
+		return "charset " + c.Charset
+	}
+	return "the table's default"
 }
