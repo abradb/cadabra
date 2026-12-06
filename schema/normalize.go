@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -26,7 +27,8 @@ func NormalizeCheckExpr(expr string) string {
 	if len(s) >= 5 && strings.EqualFold(s[:5], "CHECK") {
 		s = strings.TrimSpace(s[5:])
 	}
-	s = castRe.ReplaceAllString(s, "")
+	s, literals := protectLiterals(s)
+	s = stripAddedCasts(s)
 	for {
 		next := stripSimpleParens(s)
 		if next == s {
@@ -45,7 +47,149 @@ func NormalizeCheckExpr(expr string) string {
 		}
 		s = next
 	}
-	return s
+	return restoreLiterals(s, literals)
+}
+
+// protectLiterals replaces dollar-quoted strings ($$x$$, $tag$x$tag$) and escape strings
+// (E'x') with placeholder literals, so normalization, which only knows plain '...'
+// literals, can't change their contents (case, spacing, parentheses). restoreLiterals
+// puts them back.
+func protectLiterals(s string) (string, []string) {
+	var b strings.Builder
+	var lits []string
+	placeholder := func(lit string) {
+		fmt.Fprintf(&b, "'\x01%d\x01'", len(lits))
+		lits = append(lits, lit)
+	}
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\'':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '\'' {
+					if end+1 < len(s) && s[end+1] == '\'' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			end = min(end+1, len(s))
+			b.WriteString(s[i:end])
+			i = end
+		case (c == 'E' || c == 'e') && i+1 < len(s) && s[i+1] == '\'' && (i == 0 || !isWordChar(s[i-1])):
+			end := i + 2
+			for end < len(s) {
+				if s[end] == '\\' {
+					end += 2
+					continue
+				}
+				if s[end] == '\'' {
+					if end+1 < len(s) && s[end+1] == '\'' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			end = min(end+1, len(s))
+			placeholder(s[i:end])
+			i = end
+		case c == '$' && (i == 0 || !isWordChar(s[i-1])):
+			tag := dollarTagRe.FindString(s[i:])
+			if tag == "" {
+				b.WriteByte(c)
+				i++
+				continue
+			}
+			end := strings.Index(s[i+len(tag):], tag)
+			if end < 0 {
+				end = len(s)
+			} else {
+				end += i + 2*len(tag)
+			}
+			placeholder(s[i:end])
+			i = end
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String(), lits
+}
+
+var (
+	dollarTagRe   = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+	placeholderRe = regexp.MustCompile("'\x01([0-9]+)\x01'")
+)
+
+func restoreLiterals(s string, lits []string) string {
+	if len(lits) == 0 {
+		return s
+	}
+	return placeholderRe.ReplaceAllStringFunc(s, func(m string) string {
+		var i int
+		fmt.Sscanf(placeholderRe.FindStringSubmatch(m)[1], "%d", &i)
+		if i < len(lits) {
+			return lits[i]
+		}
+		return m
+	})
+}
+
+var (
+	// numberBeforeRe matches a number, or one in parentheses, at the end of the text
+	// before a cast: (0) in (0)::numeric.
+	numberBeforeRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])\(?-?[0-9]+(?:\.[0-9]+)?\)?$`)
+	// nameBeforeRe matches a name, or one in parentheses, at the end of the text before
+	// a cast: (status) in (status)::text.
+	nameBeforeRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_."])\(?(?:[A-Za-z_][A-Za-z0-9_]*|"[^"]+")\)?$`)
+	nullBeforeRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])null$`)
+	textTypes    = map[string]bool{"text": true, "character varying": true, "varchar": true, "bpchar": true,
+		"character": true, "char": true, "name": true, "citext": true}
+)
+
+// stripAddedCasts removes the casts PostgreSQL adds when it stores an expression, which
+// don't change its meaning: casts of literals ('x'::text, (0)::numeric, ARRAY[...]::text[],
+// NULL::integer) and of a column to a text type ((status)::text, which PostgreSQL adds to
+// compare varchar and enum columns). Other casts, such as price::integer, change what an
+// expression means and are kept.
+func stripAddedCasts(s string) string {
+	inQuote := make([]bool, len(s))
+	q := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' {
+			q = !q
+		}
+		inQuote[i] = q
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range castRe.FindAllStringIndex(s, -1) {
+		if inQuote[m[0]] {
+			continue
+		}
+		before := strings.TrimRight(s[:m[0]], " ")
+		castType := strings.ToLower(strings.Trim(s[m[0]+2:m[1]], `"`))
+		castType = strings.TrimSuffix(castType, "[]")
+		if i := strings.Index(castType, "("); i >= 0 {
+			castType = strings.TrimSpace(castType[:i])
+		}
+		castType = strings.Join(strings.Fields(castType), " ")
+		strip := strings.HasSuffix(before, "'") || strings.HasSuffix(before, "]") || strings.HasSuffix(before, "])") ||
+			numberBeforeRe.MatchString(before) || nullBeforeRe.MatchString(before) ||
+			(textTypes[castType] && nameBeforeRe.MatchString(before))
+		if !strip {
+			continue
+		}
+		b.WriteString(s[last:m[0]])
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // stripSimpleParens removes one pair of parentheses around a single identifier or
@@ -197,7 +341,8 @@ var (
 
 // exprKey returns the form of an expression that ExprEqual compares.
 func exprKey(expr string) string {
-	s := lowerOutsideQuotes(NormalizeCheckExpr(expr))
+	s, literals := protectLiterals(NormalizeCheckExpr(expr))
+	s = lowerOutsideQuotes(s)
 	s = mapOutsideQuotes(s, func(part string) string {
 		part = backtickNameRe.ReplaceAllString(part, "$1")
 		part = strings.ReplaceAll(part, "!=", "<>")
@@ -214,7 +359,7 @@ func exprKey(expr string) string {
 		}
 		return " not in(" + sub[2] + ")"
 	})
-	return compactSpaces(s)
+	return restoreLiterals(compactSpaces(s), literals)
 }
 
 // mapOutsideQuotes applies f to the parts of s outside string literals.

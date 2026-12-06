@@ -138,3 +138,39 @@ func TestExprEqual_DatabaseRenderings(t *testing.T) {
 		}
 	}
 }
+
+// Normalization must not hide a real change: casts that change meaning are kept, and
+// dollar-quoted and escape-string literals are compared exactly.
+func TestExprEqual_KeepsMeaningfulDifferences(t *testing.T) {
+	different := [][2]string{
+		{"price::integer > 0", "price > 0"},
+		{"(amount / 3)::numeric(10,2) > 1", "amount / 3 > 1"},
+		{"x = $$Foo$$", "x = $$foo$$"},
+		{"x = $$a  b$$", "x = $$a b$$"},
+		{"x = $t$(a)$t$", "x = $t$a$t$"},
+		{`x = E'A\'b'`, `x = E'a\'b'`},
+		{`x = E'a  b'`, `x = E'a b'`},
+	}
+	for _, d := range different {
+		if ExprEqual(d[0], d[1]) {
+			t.Errorf("%q and %q should differ", d[0], d[1])
+		}
+	}
+	same := [][2]string{
+		{"(status)::text = 'a'::text", "status = 'a'"},
+		{"(status)::character varying(20) = 'a'", "status = 'a'"},
+		{"(total >= (0)::numeric)", "total >= 0"},
+		{"(total >= (-1.5)::numeric)", "total >= -1.5"},
+		{"x IS DISTINCT FROM NULL::integer", "x IS DISTINCT FROM NULL"},
+		{"X = $$Foo$$", "x = $$Foo$$"},
+		{"price::integer > 0", "(price)::integer > 0"},
+	}
+	for _, s := range same {
+		if !ExprEqual(s[0], s[1]) {
+			t.Errorf("%q and %q should be equal", s[0], s[1])
+		}
+	}
+	if got := NormalizeCheckExpr("(x = $$Foo  (Bar)$$)"); got != "x = $$Foo  (Bar)$$" {
+		t.Errorf("dollar-quoted literal changed: %q", got)
+	}
+}
