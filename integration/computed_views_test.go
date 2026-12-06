@@ -96,3 +96,67 @@ func TestMySQL_ComputedRebuildWithDependentViews(t *testing.T) {
 		t.Errorf("warnings:\n%s", w)
 	}
 }
+
+// Dropping a table a view uses fails on PostgreSQL, so plan says so, naming the view.
+func TestPostgres_DropTableWithDependentView(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	keep := `
+table "keep" {
+  column "id" {
+    type = integer
+  }
+}
+`
+	writeProject(t, dir, "postgres", cfg, keep+`
+table "old" {
+  column "id" {
+    type = integer
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	pgExec(t, cfg, `CREATE VIEW old_ids AS SELECT * FROM old`)
+	pgExec(t, cfg, `CREATE VIEW keep_ids AS SELECT id FROM keep`)
+	writeProject(t, dir, "postgres", cfg, keep)
+	err := planError(t, dir).Error()
+	if !strings.Contains(err, `table "old" is dropped, and view "old_ids" uses it`) || strings.Contains(err, "keep_ids") {
+		t.Errorf("error:\n%s", err)
+	}
+	pgExec(t, cfg, `DROP VIEW old_ids`)
+	applyAndConverge(t, dir)
+}
+
+// MySQL drops a table a view uses, and plan warns that the view fails afterwards.
+func TestMySQL_DropTableWithDependentView(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	keep := `
+table "keep" {
+  column "id" {
+    type = integer
+  }
+}
+`
+	writeProject(t, dir, "mysql", cfg, keep+`
+table "old" {
+  column "id" {
+    type = integer
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	for _, stmt := range []string{`CREATE VIEW old_ids AS SELECT id FROM old`, `CREATE VIEW keep_ids AS SELECT id FROM keep`} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeProject(t, dir, "mysql", cfg, keep)
+	drop := applyAndConverge(t, dir)
+	if w := strings.Join(drop.Warnings, "\n"); !strings.Contains(w, `table "old" is dropped, and view "old_ids" uses it. MySQL allows this`) ||
+		strings.Contains(w, "keep_ids") {
+		t.Errorf("warnings:\n%s", w)
+	}
+}

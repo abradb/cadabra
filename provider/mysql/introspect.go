@@ -566,6 +566,17 @@ func isForeignKeyIndex(table *schema.Table, idx *schema.Index) bool {
 // definition, in which MySQL quotes every name, has the column's quoted name. A view
 // whose definition the user can't read counts too.
 func (p *MySQLProvider) ColumnViews(schemaName, table, column string) ([]string, error) {
+	return p.dependentViews(schemaName, table, column)
+}
+
+// TableViews returns the views that use a table (VIEW_TABLE_USAGE).
+func (p *MySQLProvider) TableViews(schemaName, table string) ([]string, error) {
+	return p.dependentViews(schemaName, table, "")
+}
+
+// dependentViews returns the views that use a column of a table, or with column "",
+// the table.
+func (p *MySQLProvider) dependentViews(schemaName, table, column string) ([]string, error) {
 	database := schemaName
 	if database == "" || database == "public" {
 		database = p.database
@@ -587,7 +598,7 @@ func (p *MySQLProvider) ColumnViews(schemaName, table, column string) ([]string,
 		if err := rows.Scan(&viewSchema, &view, &definition); err != nil {
 			return nil, err
 		}
-		if definition != "" && !strings.Contains(strings.ToLower(definition), quoted) {
+		if column != "" && definition != "" && !strings.Contains(strings.ToLower(definition), quoted) {
 			continue
 		}
 		if viewSchema != database {
@@ -598,6 +609,6 @@ func (p *MySQLProvider) ColumnViews(schemaName, table, column string) ([]string,
 	return views, rows.Err()
 }
 
-// ViewsBlockColumnChanges is false: MySQL drops a column a view uses, and the view fails
-// when it is read until a column of that name exists again.
+// ViewsBlockColumnChanges is false: MySQL drops a table or column a view uses, and the
+// view fails when it is read until a table or column of that name exists again.
 func (p *MySQLProvider) ViewsBlockColumnChanges() bool { return false }

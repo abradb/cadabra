@@ -22,6 +22,11 @@ func (f *fakeViews) ColumnViews(schemaName, table, column string) ([]string, err
 	return f.views[table+"."+column], nil
 }
 
+func (f *fakeViews) TableViews(schemaName, table string) ([]string, error) {
+	f.asked = append(f.asked, schemaName+"."+table)
+	return f.views[table], nil
+}
+
 func (f *fakeViews) ViewsBlockColumnChanges() bool { return f.blocks }
 
 // Only dropped, rebuilt and (where views block it) retyped columns are looked up.
@@ -59,5 +64,19 @@ func TestCheckViews(t *testing.T) {
 	if len(warnings) != 3 || !strings.Contains(warnings[0], "reading them works again once the column is added back") ||
 		!strings.Contains(warnings[1], "reading it fails afterwards") || !strings.Contains(warnings[2], "could not check which views") {
 		t.Errorf("warnings = %q", warnings)
+	}
+}
+
+// A dropped table is looked up as a whole.
+func TestCheckViews_DropTable(t *testing.T) {
+	ops := []schema.Operation{{Type: schema.OpDropTable, Table: "old"}, {Type: schema.OpDropTable, Table: "unused"}}
+	views := map[string][]string{"old": {"v1"}}
+	if _, err := checkViews(ops, &fakeViews{blocks: true, views: views}); err == nil ||
+		!strings.Contains(err.Error(), `table "old" is dropped, and view "v1" uses it`) {
+		t.Errorf("err = %v", err)
+	}
+	warnings, err := checkViews(ops, &fakeViews{views: views})
+	if err != nil || len(warnings) != 1 || !strings.Contains(warnings[0], "reading it fails afterwards") {
+		t.Errorf("warnings = %q, %v", warnings, err)
 	}
 }

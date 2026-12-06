@@ -517,6 +517,17 @@ var _ interface {
 // from pg_depend: a view's rewrite rule depends on each column it uses. Views that use
 // those views depend on the column through them, and are not listed.
 func (p *PostgresProvider) ColumnViews(schemaName, table, column string) ([]string, error) {
+	return p.dependentViews(schemaName, table, column)
+}
+
+// TableViews returns the views and materialized views that use any column of a table.
+func (p *PostgresProvider) TableViews(schemaName, table string) ([]string, error) {
+	return p.dependentViews(schemaName, table, "")
+}
+
+// dependentViews returns the views that use a column of a table, or with column "",
+// any of its columns or the table itself.
+func (p *PostgresProvider) dependentViews(schemaName, table, column string) ([]string, error) {
 	rows, err := p.conn.Query(context.Background(),
 		`SELECT DISTINCT vn.nspname, v.relname
 		 FROM pg_depend d
@@ -525,9 +536,9 @@ func (p *PostgresProvider) ColumnViews(schemaName, table, column string) ([]stri
 		 JOIN pg_namespace vn ON vn.oid = v.relnamespace
 		 JOIN pg_class t ON t.oid = d.refobjid
 		 JOIN pg_namespace tn ON tn.oid = t.relnamespace
-		 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+		 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
 		 WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass
-		   AND tn.nspname = $1 AND t.relname = $2 AND a.attname = $3 AND v.oid <> t.oid
+		   AND tn.nspname = $1 AND t.relname = $2 AND ($3 = '' OR a.attname = $3) AND v.oid <> t.oid
 		 ORDER BY 1, 2`, schemaName, table, column)
 	if err != nil {
 		return nil, err
@@ -547,6 +558,6 @@ func (p *PostgresProvider) ColumnViews(schemaName, table, column string) ([]stri
 	return views, rows.Err()
 }
 
-// ViewsBlockColumnChanges is true: PostgreSQL refuses to drop a column a view uses, or
-// to change its type.
+// ViewsBlockColumnChanges is true: PostgreSQL refuses to drop a table or column a view
+// uses, or to change a column's type.
 func (p *PostgresProvider) ViewsBlockColumnChanges() bool { return true }

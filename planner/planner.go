@@ -358,8 +358,9 @@ func computedWarnings(ops []schema.Operation, d schema.Dialect) []string {
 	return out
 }
 
-// checkViews finds the views that use a column the plan drops, drops and adds back, or
-// (where the database refuses it with views) changes the type of. cadabra doesn't manage
+// checkViews finds the views that use a table the plan drops, or a column it drops,
+// drops and adds back, or (where the database refuses it with views) changes the type
+// of. cadabra doesn't manage
 // views, so where the database refuses the change (PostgreSQL), it returns an error
 // asking to drop the views around the change, rather than plan an apply that fails.
 // Elsewhere (MySQL) it returns warnings, as the views fail when read until the column
@@ -368,6 +369,23 @@ func checkViews(ops []schema.Operation, r provider.ViewReader) ([]string, error)
 	blocks := r.ViewsBlockColumnChanges()
 	var warnings, problems []string
 	for _, op := range ops {
+		if op.Type == schema.OpDropTable {
+			views, err := r.TableViews(orPublic(op.SchemaName), op.Table)
+			switch {
+			case err != nil:
+				warnings = append(warnings, fmt.Sprintf("could not check which views use table %s: %v", tableLabel(op), err))
+			case len(views) == 0:
+			case blocks:
+				problems = append(problems, fmt.Sprintf("table %s is dropped, and %s %s %s it", tableLabel(op),
+					plural(len(views), "view", "views"), strings.Join(quoteAll(views), ", "), plural(len(views), "uses", "use")))
+			default:
+				warnings = append(warnings, fmt.Sprintf("table %s is dropped, and %s %s %s it. MySQL allows this, but reading %s "+
+					"fails afterwards. cadabra doesn't manage views: change or drop %s", tableLabel(op),
+					plural(len(views), "view", "views"), strings.Join(quoteAll(views), ", "), plural(len(views), "uses", "use"),
+					plural(len(views), "it", "them"), plural(len(views), "it", "them")))
+			}
+			continue
+		}
 		var column, change string
 		switch {
 		case op.Type == schema.OpDropColumn && op.Rebuild:
@@ -403,7 +421,7 @@ func checkViews(ops []schema.Operation, r provider.ViewReader) ([]string, error)
 		}
 	}
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("%s.\nThe database refuses to drop a column a view uses, or to change its type, and cadabra "+
+		return nil, fmt.Errorf("%s.\nThe database refuses to drop a table or column a view uses, or to change a column's type, and cadabra "+
 			"doesn't manage views. Drop the views (and any views that use them) before applying this plan, and create them "+
 			"again afterwards", strings.Join(problems, ".\n"))
 	}
