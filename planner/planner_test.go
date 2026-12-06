@@ -88,8 +88,14 @@ func TestGeneratePlan_UnreachableDatabaseFails(t *testing.T) {
 	if !errors.As(err, &connErr) {
 		t.Errorf("expected a ConnectError, got %T: %v", err, err)
 	}
-	if !strings.Contains(err.Error(), "--state-file-fallback") {
-		t.Errorf("error should mention --state-file-fallback: %v", err)
+	for _, want := range []string{
+		`could not connect to postgres database "app" on 127.0.0.1:1 as user "app" (sslmode disable)`,
+		"Check that the database server is running",
+		"--state-file-fallback",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q:\n%v", want, err)
+		}
 	}
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("error leaks the password: %v", err)

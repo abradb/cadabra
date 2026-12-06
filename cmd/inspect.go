@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/planner"
 	"github.com/abradb/cadabra/provider"
 	_ "github.com/abradb/cadabra/provider/mysql"
 	_ "github.com/abradb/cadabra/provider/postgres"
@@ -58,7 +59,7 @@ func runInspect(cmd *cobra.Command, args []string) error {
 
 	// Connect
 	if err := prov.Connect(config); err != nil {
-		return fmt.Errorf("failed to connect: %w\nCheck: Is the database running? Are the credentials correct?", err)
+		return planner.NewConnectError(schema.DatabaseConfig{Type: providerType, Config: config}, err)
 	}
 	defer prov.Close()
 

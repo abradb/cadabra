@@ -3,6 +3,7 @@ package planner
 import (
 	"fmt"
 	"net"
+	"strings"
 
 	"github.com/abradb/cadabra/schema"
 )
@@ -29,4 +30,62 @@ func ConnectionSummary(db schema.DatabaseConfig) string {
 		s += ", sslrootcert " + root
 	}
 	return s + ")"
+}
+
+// ConnectError is returned when the database in the db block can't be reached. Its
+// message says what was tried, without the password, and what to check.
+type ConnectError struct {
+	Target string // ConnectionSummary of the db block
+	Hint   string // what to check
+	Extra  string // further advice, e.g. about the state file
+	Err    error
+}
+
+// NewConnectError explains err, a failure to connect to db.
+func NewConnectError(db schema.DatabaseConfig, err error) *ConnectError {
+	return &ConnectError{Target: ConnectionSummary(db), Hint: connectHint(db, err), Err: err}
+}
+
+func (e *ConnectError) Error() string {
+	msg := fmt.Sprintf("could not connect to %s:\n  %v\n%s", e.Target, e.Err, e.Hint)
+	if e.Extra != "" {
+		msg += "\n" + e.Extra
+	}
+	return msg
+}
+
+func (e *ConnectError) Unwrap() error { return e.Err }
+
+// connectHint says what to check for a failed connection, from the error's wording:
+// the drivers report the same failures differently and in wrapped errors.
+func connectHint(db schema.DatabaseConfig, err error) string {
+	msg := strings.ToLower(err.Error())
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(msg, w) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("28p01", "28000", "error 1045", "password authentication failed", "access denied for user"):
+		hint := "Check user and password in the db block."
+		if db.Config["password"] == "" {
+			hint += " The db block sets no password: add password = env(\"DB_PASSWORD\") and set DB_PASSWORD."
+		}
+		return hint
+	case has("3d000", "error 1049", "unknown database") || (has("database") && has("does not exist")):
+		return fmt.Sprintf("The database %q doesn't exist on the server. Create it first, or fix name in the db block.", db.Config["name"])
+	case has("error 1044"):
+		return fmt.Sprintf("The user may not use the database %q. Grant it access, or fix user and name in the db block.", db.Config["name"])
+	case has("x509", "certificate", "tls", "ssl"):
+		return "Check sslmode and sslrootcert in the db block: the server's certificate must be signed by the CA in " +
+			"sslrootcert (or a system CA), and verify-full also checks that it names host."
+	case has("no such host", "server misbehaving"):
+		return "The host name can't be resolved. Check host in the db block."
+	case has("connection refused", "timeout", "timed out", "no route to host", "network is unreachable", "dial"):
+		return "Check that the database server is running and reachable, and that host and port in the db block are right."
+	}
+	return "Check that the database server is running, and the host, port, user, password and name in the db block."
 }

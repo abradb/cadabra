@@ -111,7 +111,12 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			defaultStateFile := filepath.Join(p.SchemaDir, ".dbstate", "state.json")
 			_, statErr := os.Stat(defaultStateFile)
 			if !p.StateFileFallback || statErr != nil {
-				return nil, connectError(err, defaultStateFile, statErr == nil)
+				ce := NewConnectError(desired.Database, err)
+				if statErr == nil {
+					ce.Extra = fmt.Sprintf("To plan against the state file instead, pass --state-file %s, or "+
+						"--state-file-fallback to use it only when the database can't be reached.", defaultStateFile)
+				}
+				return nil, ce
 			}
 			// Asked for: plan against the state file of the last apply, which may not
 			// match the database.
@@ -191,7 +196,7 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 
 	p.logf("Connecting to %s", ConnectionSummary(plan.Desired.Database))
 	if err := prov.Connect(plan.Desired.Database.Config); err != nil {
-		return fmt.Errorf("connecting to database: %w", err)
+		return NewConnectError(plan.Desired.Database, err)
 	}
 	defer prov.Close()
 
@@ -275,23 +280,3 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 
 	return s
 }
-
-// connectError explains a failed connection, and how to plan without the database when
-// a state file exists.
-func connectError(err error, stateFile string, stateFileExists bool) error {
-	msg := fmt.Sprintf("connecting to database: %v", err)
-	if stateFileExists {
-		msg += fmt.Sprintf("\nTo plan against the state file instead, pass --state-file %s, or "+
-			"--state-file-fallback to use it only when the database can't be reached", stateFile)
-	}
-	return &ConnectError{msg: msg, Err: err}
-}
-
-// ConnectError is returned when the database in the db block can't be reached.
-type ConnectError struct {
-	msg string
-	Err error
-}
-
-func (e *ConnectError) Error() string { return e.msg }
-func (e *ConnectError) Unwrap() error { return e.Err }
