@@ -1,3 +1,3 @@
 package main
 
-const Version = "0.1.5" // x-release-please-version
+const Version = "0.2.0" // x-release-please-version
