@@ -114,6 +114,12 @@ make db-down
 
 Each test creates and drops its own database. CI runs the same compose file.
 
+Name each integration test after the database it needs: `TestPostgres_...` or `TestMySQL_...`. CI starts one database per job and selects its tests with `-run '^TestPostgres_'` or `-run '^TestMySQL_'`, so a test named otherwise never runs in CI, and a test can't use both databases. To run one database's tests locally, as CI does:
+
+```bash
+go test -tags integration ./integration/... -run '^TestMySQL_' -count=1
+```
+
 `make db-up` first runs `go run ./integration/gencerts`, which writes a throwaway CA and a `localhost` server certificate to `integration/.certs/` (gitignored). Both databases start with TLS so the tests can check every `sslmode`. If you start the databases with `docker compose up` directly, run that command first or the TLS tests will fail.
 
 The databases default to the latest PostgreSQL and MySQL. CI also tests every supported version: PostgreSQL 15–19 and MySQL 8.4, 9.7 and 26. To reproduce a specific one, set `POSTGRES_VERSION` or `MYSQL_VERSION`:
