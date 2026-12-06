@@ -20,6 +20,10 @@ type Schema struct {
 	// Warnings lists objects introspection found but could not represent fully, for
 	// inspect to report.
 	Warnings []string `json:"-"`
+
+	// ANSIQuotes is set by MySQL introspection when the server reads double quotes as
+	// names (sql_mode ANSI_QUOTES) rather than strings, for comparing expressions.
+	ANSIQuotes bool `json:"-"`
 }
 
 // DatabaseConfig holds the database type and connection settings.

@@ -255,3 +255,82 @@ func TestRepairLiteralSuffixes(t *testing.T) {
 		t.Error("the check written by older inspect should match the stored one")
 	}
 }
+
+// Double quotes delimit a name on PostgreSQL, and a string on MySQL unless ANSI_QUOTES
+// is set. A quote inside either, or a backslash-escaped quote in a MySQL string, does
+// not start or end a literal.
+func TestExprEqualIn_DoubleQuotes(t *testing.T) {
+	for _, c := range []struct {
+		d     Dialect
+		a, b  string
+		equal bool
+	}{
+		// PostgreSQL: a quoted name with a quote in it is a name.
+		{DialectStandard, `"it's" > 0 AND label <> '.x'`, `("it's" > 0) and (LABEL <> '.x'::text)`, true},
+		{DialectStandard, `"it's" > 0 AND label <> 'A'`, `"it's" > 0 AND label <> 'a'`, false},
+		{DialectStandard, `"Status" = 'a'`, `status = 'a'`, false},
+		// MySQL: double quotes are strings, as MySQL reports them in single quotes.
+		{DialectMySQL, `status IN ("active", "it's")`, `status in ('active','it''s')`, true},
+		{DialectMySQL, `status = "say \"hi\""`, `status = 'say "hi"'`, true},
+		{DialectMySQL, `status = 'it\'s'`, `status = 'it''s'`, true},
+		{DialectMySQL, `status = "Active"`, `status = 'active'`, false},
+		{DialectMySQL, `status = "active"`, `status = active`, false},
+		{DialectMySQL, "`it's` > 0 AND `Order` = 'a'", "`it's` > 0 and `order` = 'a'", true},
+		{DialectMySQL, "`it's` > 0 AND x = 'a'", "`it's` > 0 AND x = 'A'", false},
+		// With ANSI_QUOTES, double quotes are names, like backticks.
+		{DialectMySQLANSIQuotes, `"status" = 'a'`, "`status` = 'a'", true},
+		{DialectMySQLANSIQuotes, `"status" = 'a'`, `status = 'a'`, true},
+		{DialectMySQLANSIQuotes, `status = "a"`, `status = 'a'`, false},
+	} {
+		if got := ExprEqualIn(c.d, c.a, c.b); got != c.equal {
+			t.Errorf("dialect %d: ExprEqualIn(%s, %s) = %v\n  keys %s\n       %s", c.d, c.a, c.b, got, exprKeyIn(c.d, c.a), exprKeyIn(c.d, c.b))
+		}
+	}
+}
+
+// A quote inside a quoted name does not start a literal, so the suffix repair leaves
+// the literal after it alone.
+func TestRepairLiteralSuffixes_QuotedName(t *testing.T) {
+	for in, want := range map[string]string{
+		`"it's" > 0 AND label <> '.x'`: `"it's" > 0 AND label <> '.x'`,
+		`"it's" = 'low'.level`:         `"it's" = 'low'`,
+	} {
+		if got := RepairLiteralSuffixes(in); got != want {
+			t.Errorf("RepairLiteralSuffixes(%s) = %s, want %s", in, got, want)
+		}
+	}
+	if got := NormalizeCheckExprIn(DialectMySQL, `x IN ("a", 'it\'s')`); got != `x IN ('a', 'it''s')` {
+		t.Errorf("NormalizeCheckExprIn = %s", got)
+	}
+}
+
+func TestNormalizeDefaultIn_MySQLStrings(t *testing.T) {
+	for _, c := range [][2]string{{`"active"`, `'active'`}, {`"it's"`, `'it''s'`}, {`'a\'b'`, `'a''b'`}, {`"a\\b"`, `'a\\b'`}} {
+		if got := NormalizeDefaultIn(DialectMySQL, c[0]); got != c[1] {
+			t.Errorf("NormalizeDefaultIn(%s) = %s, want %s", c[0], got, c[1])
+		}
+	}
+	if got := NormalizeDefault(`"active"`); got != `"active"` {
+		t.Errorf("standard: %s", got)
+	}
+}
+
+// exprUsesAny reads a MySQL string in double quotes as a string, not as the column.
+func TestExprUsesAny_Dialect(t *testing.T) {
+	set := map[string]bool{"total": true}
+	for _, c := range []struct {
+		d    Dialect
+		expr string
+		want bool
+	}{
+		{DialectStandard, `"total" > 0`, true},
+		{DialectMySQL, `"total" > 0`, false},
+		{DialectMySQL, "`total` > 0", true},
+		{DialectMySQL, `x = 'it\'s' AND total > 0`, true},
+		{DialectMySQLANSIQuotes, `"total" > 0`, true},
+	} {
+		if got := exprUsesAny(c.expr, set, c.d); got != c.want {
+			t.Errorf("dialect %d: exprUsesAny(%s) = %v", c.d, c.expr, got)
+		}
+	}
+}

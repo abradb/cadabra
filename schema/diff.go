@@ -61,7 +61,7 @@ func Diff(desired, current *Schema) []Operation {
 		if !exists {
 			continue
 		}
-		ops = append(ops, diffTable(dt, ct, desired.Database.Type)...)
+		ops = append(ops, diffTable(dt, ct, desired.Database.Type, DialectOf(desired.Database.Type, current.ANSIQuotes))...)
 	}
 
 	// Foreign keys that use a primary key or unique key being dropped or replaced must
@@ -114,7 +114,7 @@ func createSchemas(desired, current *Schema) []Operation {
 
 // diffTable compares two versions of the same table and returns the operations
 // needed to transform current into desired.
-func diffTable(desired, current *Table, dbType string) []Operation {
+func diffTable(desired, current *Table, dbType string, d Dialect) []Operation {
 	var ops []Operation
 	schemaName := desired.SchemaName
 	tableName := desired.Name
@@ -133,10 +133,10 @@ func diffTable(desired, current *Table, dbType string) []Operation {
 
 	// Columns the database can't change in place are dropped and added again, and so
 	// are the keys, indexes, foreign keys and checks that use them.
-	rebuilt := rebuiltColumns(desired, current, dbType)
+	rebuilt := rebuiltColumns(desired, current, dbType, d)
 
 	// Diff columns
-	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns, rebuilt)...)
+	ops = append(ops, diffColumns(tableName, schemaName, desired.Columns, current.Columns, rebuilt, d)...)
 
 	// Diff the primary key
 	if !stringsEqual(desired.PrimaryKey, current.PrimaryKey) || usesAny(current.PrimaryKey, rebuilt) {
@@ -161,13 +161,13 @@ func diffTable(desired, current *Table, dbType string) []Operation {
 	}
 
 	// Diff indexes
-	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current, rebuilt)...)
+	ops = append(ops, diffIndexes(tableName, schemaName, desired.Indexes, current, rebuilt, d)...)
 
 	// Diff foreign keys
 	ops = append(ops, diffForeignKeys(tableName, schemaName, desired.ForeignKeys, current.ForeignKeys, rebuilt)...)
 
 	// Diff check constraints
-	ops = append(ops, diffChecks(tableName, schemaName, desired.Checks, current.Checks, rebuilt)...)
+	ops = append(ops, diffChecks(tableName, schemaName, desired.Checks, current.Checks, rebuilt, d)...)
 
 	return ops
 }
@@ -179,7 +179,7 @@ func diffTable(desired, current *Table, dbType string) []Operation {
 // be a virtual one. Other changes to computed columns are made in place: PostgreSQL can
 // turn a computed column into a plain one, and MySQL can change a computed column's
 // expression and turn a plain column into a stored one and back.
-func rebuiltColumns(desired, current *Table, dbType string) map[string]bool {
+func rebuiltColumns(desired, current *Table, dbType string, d Dialect) map[string]bool {
 	currentCols := map[string]*Column{}
 	for _, c := range current.Columns {
 		currentCols[c.Name] = c
@@ -198,7 +198,7 @@ func rebuiltColumns(desired, current *Table, dbType string) map[string]bool {
 			if (was && is && cc.Stored != dc.Stored) || (was != is && !(was && cc.Stored) && !(is && dc.Stored)) {
 				rebuilt[dc.Name] = true
 			}
-		case is && (!was || !ExprEqual(*dc.Computed, *cc.Computed) || dc.Stored != cc.Stored):
+		case is && (!was || !ExprEqualIn(d, *dc.Computed, *cc.Computed) || dc.Stored != cc.Stored):
 			rebuilt[dc.Name] = true
 		}
 	}
@@ -218,10 +218,11 @@ func usesAny(cols []string, set map[string]bool) bool {
 // exprUsesAny reports whether a SQL expression mentions one of the columns in set, as a
 // name outside string literals: plain (in any case), or quoted with double quotes or
 // backticks. A false match only rebuilds a check that didn't need it.
-func exprUsesAny(expr string, set map[string]bool) bool {
+func exprUsesAny(expr string, set map[string]bool, d Dialect) bool {
 	if len(set) == 0 {
 		return false
 	}
+	expr = standardStrings(expr, d)
 	lower := map[string]bool{}
 	for c := range set {
 		lower[strings.ToLower(c)] = true
@@ -257,8 +258,17 @@ func exprUsesAny(expr string, set map[string]bool) bool {
 // quotedEnd returns the index just past the quoted text starting at s[start], where a
 // doubled quote character stands for itself.
 func quotedEnd(s string, start int, quote byte) int {
+	return quotedEndIn(s, start, quote, false)
+}
+
+// quotedEndIn is quotedEnd where, with backslash (a MySQL string), a backslash also
+// escapes the next character.
+func quotedEndIn(s string, start int, quote byte, backslash bool) int {
 	for i := start + 1; i < len(s); i++ {
-		if s[i] == quote {
+		switch {
+		case backslash && s[i] == '\\':
+			i++
+		case s[i] == quote:
 			if i+1 < len(s) && s[i+1] == quote {
 				i++
 				continue
@@ -269,7 +279,7 @@ func quotedEnd(s string, start int, quote byte) int {
 	return len(s)
 }
 
-func diffColumns(table, schemaName string, desired, current []*Column, rebuilt map[string]bool) []Operation {
+func diffColumns(table, schemaName string, desired, current []*Column, rebuilt map[string]bool, d Dialect) []Operation {
 	var ops []Operation
 
 	desiredMap := make(map[string]*Column)
@@ -318,7 +328,7 @@ func diffColumns(table, schemaName string, desired, current []*Column, rebuilt m
 				Operation{Type: OpAddColumn, Table: table, SchemaName: schemaName, Column: dc, Rebuild: true})
 			continue
 		}
-		if columnsEqual(dc, cc) {
+		if columnsEqual(dc, cc, d) {
 			continue
 		}
 		ops = append(ops, Operation{
@@ -333,7 +343,7 @@ func diffColumns(table, schemaName string, desired, current []*Column, rebuilt m
 	return ops
 }
 
-func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table, rebuilt map[string]bool) []Operation {
+func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table, rebuilt map[string]bool, d Dialect) []Operation {
 	var ops []Operation
 	current := currentTable.Indexes
 
@@ -378,7 +388,7 @@ func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table
 		if !exists {
 			continue
 		}
-		if indexesEqual(di, ci) && !usesAny(ci.Columns, rebuilt) && !exprUsesAny(ci.Where, rebuilt) {
+		if indexesEqual(di, ci, d) && !usesAny(ci.Columns, rebuilt) && !exprUsesAny(ci.Where, rebuilt, d) {
 			continue
 		}
 		ops = append(ops, Operation{
@@ -480,10 +490,15 @@ func tableMap(tables []*Table) map[string]*Table {
 // b, ignoring the primary key, which is compared at table level. Attributes a doesn't
 // declare that cadabra leaves alone, such as MySQL's ON UPDATE, match any.
 func ColumnsEqual(a, b *Column) bool {
-	return columnsEqual(a, b)
+	return columnsEqual(a, b, DialectStandard)
 }
 
-func columnsEqual(a, b *Column) bool {
+// ColumnsEqualIn is ColumnsEqual for a database whose expressions are in dialect d.
+func ColumnsEqualIn(d Dialect, a, b *Column) bool {
+	return columnsEqual(a, b, d)
+}
+
+func columnsEqual(a, b *Column, d Dialect) bool {
 	if !a.Type.Equal(b.Type) {
 		return false
 	}
@@ -493,7 +508,7 @@ func columnsEqual(a, b *Column) bool {
 	if a.Unique != b.Unique {
 		return false
 	}
-	if !defaultsEqual(a.Default, b.Default) && !booleanDefaultsEqual(a, b) {
+	if !defaultsEqual(a.Default, b.Default, d) && !booleanDefaultsEqual(a, b, d) {
 		return false
 	}
 	// An empty comment is no comment: both databases store '' as no comment.
@@ -506,7 +521,7 @@ func columnsEqual(a, b *Column) bool {
 	if (a.Computed == nil) != (b.Computed == nil) || a.Stored != b.Stored {
 		return false
 	}
-	if a.Computed != nil && !ExprEqual(*a.Computed, *b.Computed) {
+	if a.Computed != nil && !ExprEqualIn(d, *a.Computed, *b.Computed) {
 		return false
 	}
 	if !OnUpdateEqual(a, b) || !charsetsEqual(a, b) {
@@ -537,11 +552,11 @@ func onUpdate(c *Column) string {
 	return *c.OnUpdate
 }
 
-func indexesEqual(a, b *Index) bool {
+func indexesEqual(a, b *Index, d Dialect) bool {
 	if a.Unique != b.Unique {
 		return false
 	}
-	if !ExprEqual(a.Where, b.Where) {
+	if !ExprEqualIn(d, a.Where, b.Where) {
 		return false
 	}
 	if len(a.Columns) != len(b.Columns) {
@@ -588,24 +603,29 @@ func stringsEqual(a, b []string) bool {
 
 // DefaultsEqual reports whether two column defaults are the same after normalization.
 func DefaultsEqual(a, b *string) bool {
-	return defaultsEqual(a, b)
+	return defaultsEqual(a, b, DialectStandard)
 }
 
-func defaultsEqual(a, b *string) bool {
+// DefaultsEqualIn is DefaultsEqual for defaults in dialect d.
+func DefaultsEqualIn(d Dialect, a, b *string) bool {
+	return defaultsEqual(a, b, d)
+}
+
+func defaultsEqual(a, b *string, d Dialect) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return NormalizeDefault(*a) == NormalizeDefault(*b)
+	return NormalizeDefaultIn(d, *a) == NormalizeDefaultIn(d, *b)
 }
 
 // booleanDefaultsEqual reports whether two boolean columns have the same default
 // written differently: MySQL stores true and false as 1 and 0.
-func booleanDefaultsEqual(a, b *Column) bool {
+func booleanDefaultsEqual(a, b *Column, d Dialect) bool {
 	if a.Default == nil || b.Default == nil || normalizeTypeName(a.Type.Generic) != "boolean" {
 		return false
 	}
 	canon := func(s string) string {
-		switch strings.ToLower(strings.Trim(NormalizeDefault(s), "'")) {
+		switch strings.ToLower(strings.Trim(NormalizeDefaultIn(d, s), "'")) {
 		case "true", "1":
 			return "true"
 		case "false", "0":
@@ -633,7 +653,7 @@ func stringPtrEqual(a, b *string) bool {
 	return *a == *b
 }
 
-func diffChecks(table, schemaName string, desired, current []*Check, rebuilt map[string]bool) []Operation {
+func diffChecks(table, schemaName string, desired, current []*Check, rebuilt map[string]bool, d Dialect) []Operation {
 	var ops []Operation
 
 	desiredMap := make(map[string]*Check)
@@ -676,7 +696,7 @@ func diffChecks(table, schemaName string, desired, current []*Check, rebuilt map
 		if !exists {
 			continue
 		}
-		if ExprEqual(dc.Expr, cc.Expr) && !exprUsesAny(cc.Expr, rebuilt) {
+		if ExprEqualIn(d, dc.Expr, cc.Expr) && !exprUsesAny(cc.Expr, rebuilt, d) {
 			continue
 		}
 		ops = append(ops, Operation{

@@ -61,7 +61,7 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	tableOps := groupByTable(plan.Operations)
 
 	for _, tg := range tableOps {
-		printTableGroup(w, tg, dbTypeOf(plan))
+		printTableGroup(w, tg, dbTypeOf(plan), planDialect(plan))
 		fmt.Fprintln(w, "")
 	}
 
@@ -150,7 +150,7 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	return result
 }
 
-func printTableGroup(w io.Writer, tg tableGroup, dbType string) {
+func printTableGroup(w io.Writer, tg tableGroup, dbType string, d schema.Dialect) {
 	tableName := fmt.Sprintf("%q", tg.Table)
 	if tg.SchemaName != "" && tg.SchemaName != "public" {
 		tableName = fmt.Sprintf("%s.%s", tg.SchemaName, tableName)
@@ -167,7 +167,7 @@ func printTableGroup(w io.Writer, tg tableGroup, dbType string) {
 	case "modify":
 		yellow.Fprintf(w, "  ~ table %s will be modified\n", tableName)
 		for _, op := range tg.Ops {
-			printModifyOp(w, op, dbType)
+			printModifyOp(w, op, dbType, d)
 		}
 	}
 }
@@ -198,7 +198,7 @@ func printCreateDetails(w io.Writer, op schema.Operation) {
 	}
 }
 
-func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
+func printModifyOp(w io.Writer, op schema.Operation, dbType string, d schema.Dialect) {
 	switch op.Type {
 	case schema.OpAlterTable:
 		yellow.Fprintf(w, "    ~ default collation: %s -> %s\n", describeTableCollation(op.OldTable), describeTableCollation(op.TableDef))
@@ -222,7 +222,7 @@ func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 		red.Fprintf(w, "    - column %q will be removed, with its data\n", op.Column.Name)
 	case schema.OpAlterColumn:
 		yellow.Fprintf(w, "    ~ column %q will be altered\n", op.NewColumn.Name)
-		printColumnChanges(w, op.OldColumn, op.NewColumn)
+		printColumnChanges(w, op.OldColumn, op.NewColumn, d)
 		if d := destructiveChange(op, dbType); d != "" {
 			if op.OldColumn.Type.Equal(op.NewColumn.Type) {
 				red.Fprintf(w, "        this %s\n", d)
@@ -251,15 +251,15 @@ func printModifyOp(w io.Writer, op schema.Operation, dbType string) {
 	}
 }
 
-func printColumnChanges(w io.Writer, old, new *schema.Column) {
-	for _, c := range columnChanges(old, new) {
+func printColumnChanges(w io.Writer, old, new *schema.Column, d schema.Dialect) {
+	for _, c := range columnChanges(old, new, d) {
 		yellow.Fprintf(w, "        %s\n", c)
 	}
 }
 
 // columnChanges lists every attribute that differs between two versions of a column,
-// as "attribute: old -> new".
-func columnChanges(old, new *schema.Column) []string {
+// as "attribute: old -> new". Expressions are compared in dialect d.
+func columnChanges(old, new *schema.Column, d schema.Dialect) []string {
 	var out []string
 	if !old.Type.Equal(new.Type) {
 		out = append(out, fmt.Sprintf("type: %s -> %s", old.Type.String(), new.Type.String()))
@@ -270,7 +270,7 @@ func columnChanges(old, new *schema.Column) []string {
 	if old.Unique != new.Unique {
 		out = append(out, fmt.Sprintf("unique: %v -> %v", old.Unique, new.Unique))
 	}
-	if !schema.DefaultsEqual(old.Default, new.Default) {
+	if !schema.DefaultsEqualIn(d, old.Default, new.Default) {
 		out = append(out, fmt.Sprintf("default: %s -> %s", showOptional(old.Default), showOptional(new.Default)))
 	}
 	if optional(old.Comment) != optional(new.Comment) {
@@ -279,7 +279,7 @@ func columnChanges(old, new *schema.Column) []string {
 	if optional(old.Generated) != optional(new.Generated) {
 		out = append(out, fmt.Sprintf("generated: %s -> %s", showQuoted(old.Generated), showQuoted(new.Generated)))
 	}
-	if (old.Computed == nil) != (new.Computed == nil) || (old.Computed != nil && !schema.ExprEqual(*old.Computed, *new.Computed)) {
+	if (old.Computed == nil) != (new.Computed == nil) || (old.Computed != nil && !schema.ExprEqualIn(d, *old.Computed, *new.Computed)) {
 		out = append(out, fmt.Sprintf("computed: %s -> %s", showOptional(old.Computed), showOptional(new.Computed)))
 	}
 	if old.Stored != new.Stored {
@@ -371,6 +371,11 @@ func describeForeignKey(fk *schema.ForeignKey) string {
 		s += " on delete " + fk.OnDelete
 	}
 	return s
+}
+
+// planDialect returns the dialect of the plan's expressions.
+func planDialect(plan *Plan) schema.Dialect {
+	return schema.DialectOf(dbTypeOf(plan), plan.Current != nil && plan.Current.ANSIQuotes)
 }
 
 // dbTypeOf returns the plan's database type, or "" when it isn't known.

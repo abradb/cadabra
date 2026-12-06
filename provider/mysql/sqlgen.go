@@ -237,7 +237,7 @@ func modifyColumnDef(op schema.Operation) (string, error) {
 		return cp
 	}
 	o, n := without(op.OldColumn), without(op.NewColumn)
-	if schema.ColumnsEqual(&n, &o) {
+	if schema.ColumnsEqualIn(schema.DialectMySQL, &n, &o) {
 		return "", nil
 	}
 	// MODIFY COLUMN replaces the whole definition, so keep what the column doesn't

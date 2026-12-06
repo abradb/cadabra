@@ -23,15 +23,118 @@ var (
 	spaceRe = regexp.MustCompile(`\s+`)
 )
 
+// Dialect says how the SQL of an expression is read: what double quotes and backticks
+// delimit, and whether a backslash escapes the next character in a string.
+type Dialect int
+
+const (
+	// DialectStandard is PostgreSQL's: 'x' is a string and "x" a quoted name.
+	DialectStandard Dialect = iota
+	// DialectMySQL is MySQL's by default: 'x' and "x" are strings, in which a backslash
+	// escapes the next character, and `x` is a quoted name.
+	DialectMySQL
+	// DialectMySQLANSIQuotes is MySQL's with ANSI_QUOTES in sql_mode: "x" is a quoted
+	// name, like `x`.
+	DialectMySQLANSIQuotes
+)
+
+// DialectOf returns the dialect of a database type. ansiQuotes says whether a MySQL
+// server reads double quotes as names (sql_mode ANSI_QUOTES).
+func DialectOf(dbType string, ansiQuotes bool) Dialect {
+	switch {
+	case dbType != "mysql":
+		return DialectStandard
+	case ansiQuotes:
+		return DialectMySQLANSIQuotes
+	}
+	return DialectMySQL
+}
+
+func (d Dialect) mysql() bool { return d != DialectStandard }
+
+// standardStrings rewrites a MySQL expression's string literals in standard form, as
+// MySQL reports them: in single quotes, with a single quote inside written as two. A
+// string in double quotes (without ANSI_QUOTES) becomes one in single quotes, and \'
+// and \" inside a string are written as the quote itself. Other backslash escapes, and
+// names in backticks or (with ANSI_QUOTES) double quotes, are kept as they are. A
+// standard expression is returned unchanged.
+func standardStrings(s string, d Dialect) string {
+	if !d.mysql() || !strings.ContainsAny(s, `'"`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '`' || (c == '"' && d == DialectMySQLANSIQuotes):
+			end := quotedEndIn(s, i, c, false)
+			b.WriteString(s[i:end])
+			i = end
+		case c == '\'' || c == '"':
+			end := quotedEndIn(s, i, c, true)
+			closed := end-i >= 2 && s[end-1] == c
+			body := s[i+1 : end]
+			if closed {
+				body = s[i+1 : end-1]
+			}
+			b.WriteByte('\'')
+			for j := 0; j < len(body); j++ {
+				switch ch := body[j]; {
+				case ch == '\\' && j+1 < len(body) && (body[j+1] == '\'' || body[j+1] == '"'):
+					if body[j+1] == '\'' {
+						b.WriteString("''")
+					} else {
+						b.WriteByte('"')
+					}
+					j++
+				case ch == '\\' && j+1 < len(body):
+					b.WriteByte(ch)
+					b.WriteByte(body[j+1])
+					j++
+				case ch == c && j+1 < len(body) && body[j+1] == c:
+					// A doubled quote stands for itself.
+					if c == '\'' {
+						b.WriteString("''")
+					} else {
+						b.WriteByte('"')
+					}
+					j++
+				case ch == '\'':
+					b.WriteString("''")
+				default:
+					b.WriteByte(ch)
+				}
+			}
+			if closed {
+				b.WriteByte('\'')
+			}
+			i = end
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}
+
 // NormalizeCheckExpr returns a check constraint expression in canonical form:
 // without a leading CHECK keyword, casts, redundant parentheses or extra whitespace.
+// It reads the expression as PostgreSQL does (see NormalizeCheckExprIn).
 func NormalizeCheckExpr(expr string) string {
+	return NormalizeCheckExprIn(DialectStandard, expr)
+}
+
+// NormalizeCheckExprIn is NormalizeCheckExpr for an expression in dialect d. A MySQL
+// expression's strings are written in standard form (see standardStrings).
+func NormalizeCheckExprIn(d Dialect, expr string) string {
 	s := strings.TrimSpace(expr)
 	if len(s) >= 5 && strings.EqualFold(s[:5], "CHECK") {
 		s = strings.TrimSpace(s[5:])
 	}
-	s = RepairLiteralSuffixes(s)
-	s, literals := protectLiterals(s, false)
+	if !d.mysql() {
+		s = RepairLiteralSuffixes(s)
+	}
+	s, literals := protectLiterals(s, false, d)
 	s = stripAddedCasts(s)
 	for {
 		next := stripSimpleParens(s)
@@ -55,12 +158,17 @@ func NormalizeCheckExpr(expr string) string {
 }
 
 // protectLiterals replaces dollar-quoted strings ($$x$$, $tag$x$tag$) and escape strings
-// (E'x') with placeholder literals, and names in double quotes ("Status") with
-// placeholder names, so normalization, which only knows plain '...' literals and plain
-// names, can't change their contents (case, spacing, parentheses) and treats a quoted
-// name as a name. restoreLiterals puts them back. With unquotePlain, a quoted name that
-// is the same without quotes (lower case, e.g. "status") is written without them.
-func protectLiterals(s string, unquotePlain bool) (string, []string) {
+// (E'x') with placeholder literals, and quoted names ("Status", and on MySQL `Status`)
+// with placeholder names, so normalization, which only knows plain '...' literals and
+// plain names, can't change their contents (case, spacing, parentheses) and treats a
+// quoted name as a name. restoreLiterals puts them back. With unquotePlain, a quoted
+// name that is the same without quotes (e.g. "status", or on MySQL, whose names ignore
+// case, `Status`) is written without them, and on MySQL other names in backticks are
+// compared ignoring case. A MySQL expression's strings are first written in standard
+// form (see standardStrings), so double quotes are names only in the standard dialect
+// and with ANSI_QUOTES.
+func protectLiterals(s string, unquotePlain bool, d Dialect) (string, []string) {
+	s = standardStrings(s, d)
 	var b strings.Builder
 	var lits []string
 	placeholder := func(lit string) {
@@ -70,41 +178,32 @@ func protectLiterals(s string, unquotePlain bool) (string, []string) {
 	for i := 0; i < len(s); {
 		c := s[i]
 		switch {
-		case c == '"':
-			end := i + 1
-			for end < len(s) {
-				if s[end] == '"' {
-					if end+1 < len(s) && s[end+1] == '"' {
-						end += 2
-						continue
-					}
-					break
-				}
-				end++
-			}
-			end = min(end+1, len(s))
-			if name := s[i+1 : max(i+1, end-1)]; unquotePlain && plainLowerNameRe.MatchString(name) {
+		case c == '"' || (c == '`' && d.mysql()):
+			end := quotedEndIn(s, i, c, false)
+			name := s[i+1 : max(i+1, end-1)]
+			switch {
+			case unquotePlain && c == '"' && plainLowerNameRe.MatchString(name):
 				b.WriteString(name)
-			} else {
+			case unquotePlain && c == '`' && plainNameRe.MatchString(name):
+				b.WriteString(name)
+			default:
+				lit := s[i:end]
+				if unquotePlain && c == '`' {
+					lit = strings.ToLower(lit)
+				}
 				fmt.Fprintf(&b, "%s%d__", quotedNamePrefix, len(lits))
-				lits = append(lits, s[i:end])
+				lits = append(lits, lit)
 			}
 			i = end
 		case c == '\'':
-			end := i + 1
-			for end < len(s) {
-				if s[end] == '\'' {
-					if end+1 < len(s) && s[end+1] == '\'' {
-						end += 2
-						continue
-					}
-					break
-				}
-				end++
-			}
-			end = min(end+1, len(s))
+			// A MySQL string's backslash escapes are standard by now, apart from \\,
+			// which a doubled-quote scan reads the same way.
+			end := quotedEndIn(s, i, '\'', false)
 			b.WriteString(s[i:end])
 			i = end
+		case d.mysql():
+			b.WriteByte(c)
+			i++
 		case (c == 'E' || c == 'e') && i+1 < len(s) && s[i+1] == '\'' && (i == 0 || !isWordChar(s[i-1])):
 			end := i + 2
 			for end < len(s) {
@@ -155,6 +254,7 @@ var (
 	dollarTagRe      = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
 	placeholderRe    = regexp.MustCompile("'\x01([0-9]+)\x01'|" + quotedNamePrefix + "([0-9]+)__")
 	plainLowerNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
+	plainNameRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
 )
 
 func restoreLiterals(s string, lits []string) string {
@@ -353,9 +453,16 @@ func hasTopLevelAndOr(s string) bool {
 // are the same after normalization. Beyond NormalizeCheckExpr, it ignores case and
 // spacing outside string literals, and treats the spellings the databases rewrite to
 // as equal: != and <>, PostgreSQL's ~~ operators and LIKE, = ANY (ARRAY[...]) and IN,
-// and a plain name with and without MySQL's backticks.
+// and a plain name with and without MySQL's backticks. It reads the expressions as
+// PostgreSQL does (see ExprEqualIn).
 func ExprEqual(a, b string) bool {
 	return exprKey(a) == exprKey(b)
+}
+
+// ExprEqualIn is ExprEqual for expressions in dialect d. On MySQL, a string in double
+// quotes equals the same string in single quotes, as MySQL reports it.
+func ExprEqualIn(d Dialect, a, b string) bool {
+	return exprKeyIn(d, a) == exprKeyIn(d, b)
 }
 
 var (
@@ -373,7 +480,12 @@ var (
 
 // exprKey returns the form of an expression that ExprEqual compares.
 func exprKey(expr string) string {
-	s, literals := protectLiterals(NormalizeCheckExpr(expr), true)
+	return exprKeyIn(DialectStandard, expr)
+}
+
+// exprKeyIn returns the form of an expression in dialect d that ExprEqualIn compares.
+func exprKeyIn(d Dialect, expr string) string {
+	s, literals := protectLiterals(NormalizeCheckExprIn(d, expr), true, d)
 	s = lowerOutsideQuotes(s)
 	s = mapOutsideQuotes(s, func(part string) string {
 		part = backtickNameRe.ReplaceAllString(part, "$1")
@@ -467,9 +579,21 @@ func lowerOutsideQuotes(s string) string {
 }
 
 // NormalizeDefault returns a column default in canonical form: casts on literals are
-// removed and the current-timestamp spellings collapse to now().
+// removed and the current-timestamp spellings collapse to now(). It reads the default
+// as PostgreSQL does (see NormalizeDefaultIn).
 func NormalizeDefault(def string) string {
-	s := strings.TrimSpace(castRe.ReplaceAllString(RepairLiteralSuffixes(def), ""))
+	return NormalizeDefaultIn(DialectStandard, def)
+}
+
+// NormalizeDefaultIn is NormalizeDefault for a default in dialect d. A MySQL default's
+// strings are written in standard form (see standardStrings).
+func NormalizeDefaultIn(d Dialect, def string) string {
+	var s string
+	if d.mysql() {
+		s = strings.TrimSpace(standardStrings(def, d))
+	} else {
+		s = strings.TrimSpace(castRe.ReplaceAllString(RepairLiteralSuffixes(def), ""))
+	}
 	for wrapsWhole(s) {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
@@ -509,12 +633,21 @@ func wrapsWhole(s string) bool {
 // cadabra inspect before version 0.5 left after a string literal: it removed only the
 // schema from 'low'::app.level, writing 'low'.level, which isn't valid SQL. A literal
 // followed by a dot and a name is written as the literal alone.
+//
+// It reads s as PostgreSQL does, where a name in double quotes, such as "it's", is not
+// a literal.
 func RepairLiteralSuffixes(s string) string {
 	if !strings.Contains(s, "'.") {
 		return s
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); {
+		if s[i] == '"' {
+			end := quotedEnd(s, i, '"')
+			b.WriteString(s[i:end])
+			i = end
+			continue
+		}
 		if s[i] != '\'' {
 			b.WriteByte(s[i])
 			i++

@@ -160,7 +160,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		}
 		warnings = append(warnings, viewWarnings...)
 	}
-	warnings = append(warnings, computedWarnings(ops)...)
+	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.ANSIQuotes))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 
 	// 4. Generate SQL
@@ -314,7 +314,7 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 // rewrites expressions (PostgreSQL adds casts and parentheses), and plan compares the
 // text without asking the database. It also explains a computed column declared as a
 // plain one, as older versions of inspect wrote them.
-func computedWarnings(ops []schema.Operation) []string {
+func computedWarnings(ops []schema.Operation, d schema.Dialect) []string {
 	var out []string
 	dropped := map[string]*schema.Column{}
 	for _, op := range ops {
@@ -337,7 +337,7 @@ func computedWarnings(ops []schema.Operation) []string {
 				new.Name, op.Table, *old.Computed))
 			continue
 		}
-		if old.Computed == nil || new.Computed == nil || schema.ExprEqual(*old.Computed, *new.Computed) {
+		if old.Computed == nil || new.Computed == nil || schema.ExprEqualIn(d, *old.Computed, *new.Computed) {
 			continue
 		}
 		out = append(out, fmt.Sprintf("the computed expression of column %q of table %q differs from the database's (%s). "+

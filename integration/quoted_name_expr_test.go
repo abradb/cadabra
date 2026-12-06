@@ -42,3 +42,69 @@ table "orders" {
 	}
 	inspectRoundTrip(t, "postgres", cfg, newPostgresDB(t), []string{"public"})
 }
+
+// A quoted name with a quote in it is a name, not the start of a literal: the literal
+// after it is kept as declared, and the plan converges.
+func TestPostgres_QuoteInQuotedName(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, `
+table "notes" {
+  column "it's" {
+    type = integer
+  }
+  column "label" {
+    type = text
+  }
+  check "label_ok" {
+    expr = "\"it's\" > 0 AND label <> '.x'"
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	requireValue(t, cfg, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'label_ok'`,
+		`CHECK ((("it's" > 0) AND (label <> '.x'::text)))`)
+	inspectRoundTrip(t, "postgres", cfg, newPostgresDB(t), []string{"public"})
+}
+
+// On MySQL, double quotes delimit a string. Checks and defaults written with them
+// match what MySQL reports, in single quotes, and so does a name in backticks with a
+// quote in it.
+func TestMySQL_DoubleQuotedStrings(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "notes" {
+  column "status" {
+    type    = "varchar(20)"
+    default = "\"it's\""
+  }
+  column "it's" {
+    type = integer
+  }
+  check "status_known" {
+    expr = "status IN (\"active\", \"it's\", 'say \\\"hi\\\"')"
+  }
+  check "quoted_name" {
+    expr = "`+"`it's`"+` > 0 AND status <> 'it\\'s not'"
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO notes (`it's`) VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM notes`).Scan(&status); err != nil || status != "it's" {
+		t.Errorf("default = %q, %v", status, err)
+	}
+	if _, err := db.Exec(`INSERT INTO notes (status, ` + "`it's`" + `) VALUES ('say "hi"', 1)`); err != nil {
+		t.Errorf("the check should accept say \"hi\": %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO notes (status, ` + "`it's`" + `) VALUES ('status', 1)`); err == nil {
+		t.Error("the check should reject status")
+	}
+	inspectRoundTrip(t, "mysql", cfg, newMySQLDB(t), []string{cfg["name"]})
+}

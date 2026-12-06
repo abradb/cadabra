@@ -20,7 +20,7 @@ func TestColumnChanges_ShowsEveryAttribute(t *testing.T) {
 		Generated: &gen,
 	}
 
-	got := strings.Join(columnChanges(old, new), "\n")
+	got := strings.Join(columnChanges(old, new, schema.DialectStandard), "\n")
 	want := strings.Join([]string{
 		"type: integer -> bigint",
 		"not_null: false -> true",
@@ -33,7 +33,7 @@ func TestColumnChanges_ShowsEveryAttribute(t *testing.T) {
 		t.Errorf("changes:\n%s\nwant:\n%s", got, want)
 	}
 
-	if changes := columnChanges(new, new); len(changes) != 0 {
+	if changes := columnChanges(new, new, schema.DialectStandard); len(changes) != 0 {
 		t.Errorf("identical columns should have no changes, got %v", changes)
 	}
 }
@@ -62,7 +62,7 @@ func TestComputedWarnings(t *testing.T) {
 		{Type: schema.OpAddColumn, Table: "items", Column: col(&new), Rebuild: true},
 		{Type: schema.OpAlterColumn, Table: "lines", OldColumn: col(&new), NewColumn: col(&same)},
 	}
-	got := computedWarnings(ops)
+	got := computedWarnings(ops, schema.DialectStandard)
 	if len(got) != 1 || !strings.Contains(got[0], `column "total" of table "items" differs from the database's ((price * (qty)::numeric))`) {
 		t.Errorf("warnings = %q", got)
 	}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -169,6 +170,12 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 		schemaNames = []string{"public"}
 	}
 	p.reserved = reservedWords(p.db)
+	// Declared expressions are compared knowing whether double quotes are strings or
+	// names, as they are for this connection.
+	var sqlMode string
+	if err := p.db.QueryRow(`SELECT @@SESSION.sql_mode`).Scan(&sqlMode); err == nil {
+		result.ANSIQuotes = hasSQLMode(sqlMode, "ANSI_QUOTES")
+	}
 	seen := map[string]bool{}
 	for _, name := range schemaNames {
 		database, label := p.database, "public"
@@ -297,6 +304,16 @@ func isConnectionError(err error) bool {
 	case errors.Is(err, driver.ErrBadConn), errors.Is(err, mysql.ErrInvalidConn),
 		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &netErr):
 		return true
+	}
+	return false
+}
+
+// hasSQLMode reports whether a sql_mode value, a comma-separated list, has mode.
+func hasSQLMode(sqlMode, mode string) bool {
+	for _, m := range strings.Split(sqlMode, ",") {
+		if strings.EqualFold(strings.TrimSpace(m), mode) {
+			return true
+		}
 	}
 	return false
 }

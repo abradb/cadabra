@@ -136,7 +136,7 @@ func (p *MySQLProvider) introspectColumns(db *sql.DB, database, tableCollation s
 		// A computed column: EXTRA says VIRTUAL GENERATED or STORED GENERATED, and the
 		// expression is escaped like a check clause.
 		if strings.Contains(extra, "VIRTUAL GENERATED") || strings.Contains(extra, "STORED GENERATED") {
-			expr := schema.NormalizeCheckExpr(cleanCheckClause(generation.String, p.reserved))
+			expr := schema.NormalizeCheckExprIn(schema.DialectMySQL, cleanCheckClause(generation.String, p.reserved))
 			col.Computed = &expr
 			col.Stored = strings.Contains(extra, "STORED GENERATED")
 			col.Default = nil
@@ -364,7 +364,7 @@ func (p *MySQLProvider) introspectChecks(db *sql.DB, database string, table *sch
 		}
 		table.Checks = append(table.Checks, &schema.Check{
 			Name: name,
-			Expr: schema.NormalizeCheckExpr(cleanCheckClause(clause, p.reserved)),
+			Expr: schema.NormalizeCheckExprIn(schema.DialectMySQL, cleanCheckClause(clause, p.reserved)),
 		})
 	}
 
@@ -525,7 +525,7 @@ func mysqlDefault(def *string, dataType, extra string) *string {
 	var out string
 	switch {
 	case strings.Contains(extra, "DEFAULT_GENERATED"):
-		out = schema.NormalizeDefault(*def)
+		out = schema.NormalizeDefaultIn(schema.DialectMySQL, *def)
 	case isNumericType(dataType):
 		out = *def
 	default:

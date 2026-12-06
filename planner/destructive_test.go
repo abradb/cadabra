@@ -210,7 +210,7 @@ func TestDestructiveChange_ComputedBecomesPlain(t *testing.T) {
 	if d := destructiveChange(rebuilt, "mysql"); !strings.Contains(d, "adds it back as an empty plain column") {
 		t.Errorf("re-created: %q", d)
 	}
-	if got := computedWarnings([]schema.Operation{inPlace}); len(got) != 1 || !strings.Contains(got[0], "run cadabra inspect again") {
+	if got := computedWarnings([]schema.Operation{inPlace}, schema.DialectStandard); len(got) != 1 || !strings.Contains(got[0], "run cadabra inspect again") {
 		t.Errorf("warnings = %q", got)
 	}
 }

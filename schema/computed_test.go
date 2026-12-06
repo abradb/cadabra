@@ -5,7 +5,13 @@ import (
 	"testing"
 )
 
-func computedTable(total *Column) *Table {
+func computedTable(total *Column, dbType string) *Table {
+	// The check names the column quoted, as each database quotes names: on MySQL "total"
+	// would be a string.
+	quoted := `"total"`
+	if dbType == "mysql" {
+		quoted = "`total`"
+	}
 	return &Table{
 		Name: "items", SchemaName: "public", PrimaryKey: []string{"id"},
 		Columns: []*Column{
@@ -14,7 +20,7 @@ func computedTable(total *Column) *Table {
 			total,
 		},
 		Indexes: []*Index{{Name: "idx_total", Columns: []string{"total"}}, {Name: "idx_price", Columns: []string{"price"}}},
-		Checks:  []*Check{{Name: "total_ok", Expr: `"total" > 0`}, {Name: "price_ok", Expr: "price > 0"}},
+		Checks:  []*Check{{Name: "total_ok", Expr: quoted + " > 0"}, {Name: "price_ok", Expr: "price > 0"}},
 	}
 }
 
@@ -58,8 +64,8 @@ func TestDiff_ComputedColumnChanges(t *testing.T) {
 		{"plain to virtual on MySQL", "mysql", plain, computed("price * 2", false), rebuild},
 		{"virtual to plain on MySQL", "mysql", computed("price * 2", false), plain, rebuild},
 	} {
-		desired := &Schema{Database: DatabaseConfig{Type: tc.db}, Tables: []*Table{computedTable(tc.to)}}
-		current := &Schema{Tables: []*Table{computedTable(tc.from)}}
+		desired := &Schema{Database: DatabaseConfig{Type: tc.db}, Tables: []*Table{computedTable(tc.to, tc.db)}}
+		current := &Schema{Tables: []*Table{computedTable(tc.from, tc.db)}}
 		if got := opNames(Diff(desired, current)); got != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
 		}
@@ -71,7 +77,7 @@ func TestDiff_ComputedColumnChanges(t *testing.T) {
 func TestDiff_RebuiltColumnReleasesForeignKeys(t *testing.T) {
 	ref := func(total *Column) []*Table {
 		total.Unique = true
-		return []*Table{computedTable(total), {Name: "lines", SchemaName: "public",
+		return []*Table{computedTable(total, "postgres"), {Name: "lines", SchemaName: "public",
 			Columns:     []*Column{{Name: "total", Type: ColumnType{Generic: "integer"}}},
 			ForeignKeys: []*ForeignKey{{Name: "fk_total", Columns: []string{"total"}, References: "items", RefColumns: []string{"total"}}}}}
 	}
