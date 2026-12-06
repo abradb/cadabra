@@ -182,3 +182,27 @@ func TestMySQL_MixedCharsetsInspectIsAFixpoint(t *testing.T) {
 		t.Errorf("collations after the change:\n%s\nwant:\n%s\ninspect output:\n%s", collations, want, out)
 	}
 }
+
+// A new collation of the same character set is flagged: it changes how values compare.
+func TestMySQL_CollationChangeIsFlagged(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	table := func(collation string) string {
+		return `
+table "tags" {
+  column "name" {
+    type      = "varchar(20)"
+    collation = "` + collation + `"
+    unique    = true
+  }
+}
+`
+	}
+	writeProject(t, dir, "mysql", cfg, table("utf8mb4_bin"))
+	applyAndConverge(t, dir)
+	writeProject(t, dir, "mysql", cfg, table("utf8mb4_0900_ai_ci"))
+	change := applyAndConverge(t, dir)
+	if len(change.Destructive) != 1 || !strings.Contains(change.Destructive[0], `changes the collation of column "name"`) {
+		t.Errorf("destructive = %v", change.Destructive)
+	}
+}

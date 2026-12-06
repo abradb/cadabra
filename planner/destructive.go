@@ -42,6 +42,12 @@ func destructiveChange(op schema.Operation, dbType string) string {
 			return fmt.Sprintf("changes the character set of column %q of table %s from %s to %s, which replaces "+
 				"characters %s can't hold", op.NewColumn.Name, tableLabel(op), from, to, to)
 		}
+		// A new collation of the same character set keeps the values but changes how they
+		// compare, so a unique index can find duplicates.
+		if from, to := op.OldColumn.ActualCollation(), op.NewColumn.Collation; from != "" && to != "" && !strings.EqualFold(from, to) {
+			return fmt.Sprintf("changes the collation of column %q of table %s from %s to %s, which changes how its values "+
+				"compare and sort: a unique index on it can reject existing values as duplicates", op.NewColumn.Name, tableLabel(op), from, to)
+		}
 		// MySQL turns a plain column into a stored computed one in place.
 		if op.OldColumn.Computed == nil && op.NewColumn.Computed != nil {
 			return fmt.Sprintf("makes column %q of table %s computed, which replaces its values with computed ones",

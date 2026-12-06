@@ -277,7 +277,7 @@ column "code" {
 }
 ```
 
-`cadabra inspect` writes a column's `collation` when it isn't the database's default, so applying the output to an empty database gives the column the same one. A change of character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost.
+`cadabra inspect` writes a column's `collation` when it isn't the database's default, so applying the output to an empty database gives the column the same one. A change of character set converts the column's values, and `plan` flags it, since characters the new one can't hold are lost. `plan` also flags a new collation, which changes how values compare and sort, so a unique index can find duplicates.
 
 #### Partial indexes
 

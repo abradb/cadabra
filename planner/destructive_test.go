@@ -180,8 +180,12 @@ func TestDestructiveChange_Charset(t *testing.T) {
 	if d := destructiveChange(op(latin1, &schema.Column{Name: "c", Type: text}), "mysql"); d != "" {
 		t.Errorf("no declared character set leaves it alone: %q", d)
 	}
-	if d := destructiveChange(op(latin1, &schema.Column{Name: "c", Type: text, Collation: "latin1_bin"}), "mysql"); d != "" {
+	if d := destructiveChange(op(latin1, &schema.Column{Name: "c", Type: text, Collation: "latin1_bin"}), "mysql"); !strings.Contains(d,
+		`changes the collation of column "c" of table "t" from latin1_swedish_ci to latin1_bin`) {
 		t.Errorf("a collation of the same character set: %q", d)
+	}
+	if d := destructiveChange(op(latin1, &schema.Column{Name: "c", Type: text, Charset: "latin1"}), "mysql"); d != "" {
+		t.Errorf("the same character set: %q", d)
 	}
 }
 
