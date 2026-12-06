@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.4.0](https://github.com/abradb/cadabra/compare/v0.3.0...v0.4.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* on MySQL, a table schema other than public now names a separate database that cadabra reads and changes, and cadabra needs privileges on it.
+
+### Features
+
+* align attributes in the files inspect and convert write ([8d3c91a](https://github.com/abradb/cadabra/commit/8d3c91a4de556fbf75b00328b3979dac51cbdcf2))
+* make --verbose show the database and each statement apply runs ([36a13b0](https://github.com/abradb/cadabra/commit/36a13b0b265def57c3f55fa83ac771799eac80ed))
+* support enum blocks on MySQL as ENUM column types ([d06c58a](https://github.com/abradb/cadabra/commit/d06c58a6b6a8e5f64b7b3830e15d20f64f9f3b32))
+
+
+### Bug Fixes
+
+* convert pg_dump output faithfully ([6fbddc9](https://github.com/abradb/cadabra/commit/6fbddc906b43fcd58f28ba84a4cb8850cc5e3a96))
+* convert values when PostgreSQL has no cast for a type change ([990a103](https://github.com/abradb/cadabra/commit/990a10384b7f9f5b12e4c3b57241102af7a91c48))
+* flag destructive changes and stop silently planning against the state file ([b43cead](https://github.com/abradb/cadabra/commit/b43ceadc7b203d89e3ac55b8e27ab5062021e9c9))
+* keep MySQL check expressions intact when reading them back ([ad3d8be](https://github.com/abradb/cadabra/commit/ad3d8bea154d00b450202ce949fe25416988d3d0))
+* let a PostgreSQL apply use an enum value it adds ([6660b87](https://github.com/abradb/cadabra/commit/6660b871fbe0d1eb1c81115423343b90ee6c013b))
+* point parse errors at the file and line and suggest fixes ([49f7713](https://github.com/abradb/cadabra/commit/49f7713aada595eba9f0ef37af5a866cb1473131))
+* print each CLI error once and show usage only for usage errors ([216bfcf](https://github.com/abradb/cadabra/commit/216bfcf23e9d13cfe8bec37246cd07385de615cd))
+* read and change every MySQL database a schema names ([3ef0e50](https://github.com/abradb/cadabra/commit/3ef0e50b0a74d08326c5d24e636c92d226c481c8))
+* rebuild foreign keys that reference a unique key being replaced ([03a9c7c](https://github.com/abradb/cadabra/commit/03a9c7c4328db4f4e1aa44242e9eefe4ab68c670))
+* refuse PostgreSQL type changes whose conversion can change data ([6ff33e0](https://github.com/abradb/cadabra/commit/6ff33e04ad1e62d2f73d0d652519039db8b77bc6))
+* report which statements ran when a MySQL apply fails ([81e88f3](https://github.com/abradb/cadabra/commit/81e88f3f60b49b1e1f2710d7ef61da9c87777f3b))
+* say a MySQL statement may have run when the connection drops ([134251d](https://github.com/abradb/cadabra/commit/134251da0b95552226376d3634c4686cb0402cd3))
+* say what was tried and what to check when a connection fails ([b7eef31](https://github.com/abradb/cadabra/commit/b7eef3188f4a405afee01b61419797b8e1e61033))
+* stop expression comparison from hiding casts and literal changes ([4e256b5](https://github.com/abradb/cadabra/commit/4e256b5c18746248b50e283c9a37492a167d5956))
+* stop flagging type changes that keep every value as destructive ([4165889](https://github.com/abradb/cadabra/commit/4165889a0f5b1a607d3d37ea657028a26d96e73f))
+
+
+### Documentation
+
+* explain that a MySQL schema other than public is another database ([65e2083](https://github.com/abradb/cadabra/commit/65e20831153c811569843397925b769eff24400d))
+
 ## [0.3.0](https://github.com/abradb/cadabra/compare/v0.2.0...v0.3.0) (2026-12-06)
 
 
