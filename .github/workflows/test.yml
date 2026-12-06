@@ -82,7 +82,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IGNORE_SCRIPTS: ${{ matrix.scripts == 'ignore-scripts' }}
         run: |
-          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          # Newest release whose assets are uploaded. A release created moments ago (e.g. by
+          # merging the release PR) has no binaries until GoReleaser finishes.
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == "checksums.txt"))][0].tag_name')
           version="${tag#v}"
           npm version "$version" --no-git-tag-version
           npm pack
