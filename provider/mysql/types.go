@@ -104,3 +104,27 @@ func ReverseMapType(columnType string) schema.ColumnType {
 	}
 	return schema.ColumnType{Native: &columnType}
 }
+
+// storedAs maps generic types to the generic type MySQL reports them as.
+var storedAs = map[string]schema.ColumnType{
+	"uuid":        {Generic: "char", Parameters: []string{"36"}},
+	"jsonb":       {Generic: "json"},
+	"timestamptz": {Generic: "timestamp"},
+	"bytea":       {Generic: "blob"},
+}
+
+// NormalizeSchema rewrites declared types that MySQL stores as another type (uuid as
+// CHAR(36), jsonb as JSON, timestamptz as TIMESTAMP, bytea as BLOB) into the type it
+// reports, so they compare equal after introspection. The generated SQL is the same.
+func NormalizeSchema(s *schema.Schema) {
+	for _, t := range s.Tables {
+		for _, c := range t.Columns {
+			if c.Type.Native != nil || len(c.Type.Parameters) > 0 {
+				continue
+			}
+			if stored, ok := storedAs[strings.ToLower(c.Type.Generic)]; ok {
+				c.Type = stored
+			}
+		}
+	}
+}

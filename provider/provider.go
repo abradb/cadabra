@@ -34,3 +34,11 @@ type Provider interface {
 	// Metadata returns the provider's capabilities and supported types.
 	Metadata() DBMetadata
 }
+
+// SchemaNormalizer is implemented by providers that store several declarations the same
+// way, e.g. MySQL stores uuid as CHAR(36). NormalizeSchema rewrites the declared schema
+// into the form introspection reports, so equivalent declarations aren't planned as
+// changes. It must not change the SQL generated for the schema.
+type SchemaNormalizer interface {
+	NormalizeSchema(s *schema.Schema)
+}

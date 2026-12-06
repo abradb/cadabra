@@ -46,6 +46,13 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		return nil, fmt.Errorf("parsing schema files: %w", err)
 	}
 
+	// Compare declarations in the form the database stores them.
+	if prov, err := provider.Get(desired.Database.Type); err == nil {
+		if n, ok := prov.(provider.SchemaNormalizer); ok {
+			n.NormalizeSchema(desired)
+		}
+	}
+
 	// 2. Get current state
 	var current *schema.Schema
 

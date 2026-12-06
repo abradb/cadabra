@@ -182,6 +182,10 @@ func (p *MySQLProvider) ReverseMapType(sqlType string) schema.ColumnType {
 	return ReverseMapType(sqlType)
 }
 
+func (p *MySQLProvider) NormalizeSchema(s *schema.Schema) {
+	NormalizeSchema(s)
+}
+
 func (p *MySQLProvider) GenerateSQL(ops []schema.Operation) ([]string, error) {
 	return GenerateSQL(ops)
 }

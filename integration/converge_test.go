@@ -268,3 +268,28 @@ table "users" {
 	writeProject(t, dir, "postgres", cfg, movedOffEnum)
 	requireOps(t, applyAndConverge(t, dir), schema.OpAlterColumn, schema.OpCreateEnum, schema.OpDropEnum)
 }
+
+// Generic types that MySQL stores as another type must not show up as changes.
+func TestMySQL_TypeAliasesConverge(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "things" {
+  column "id" {
+    type = uuid
+    primary_key = true
+  }
+  column "doc" {
+    type = jsonb
+  }
+  column "at" {
+    type = timestamptz
+    default = "now()"
+  }
+  column "data" {
+    type = bytea
+  }
+}
+`)
+	applyAndConverge(t, dir)
+}

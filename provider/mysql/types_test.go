@@ -3,6 +3,8 @@ package mysql
 import (
 	"strconv"
 	"testing"
+
+	"github.com/abradb/cadabra/schema"
 )
 
 func TestReverseMapType(t *testing.T) {
@@ -36,6 +38,34 @@ func TestReverseMapType(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("ReverseMapType(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestNormalizeSchema(t *testing.T) {
+	s := &schema.Schema{Tables: []*schema.Table{{Name: "t", Columns: []*schema.Column{
+		{Name: "a", Type: schema.ColumnType{Generic: "uuid"}},
+		{Name: "b", Type: schema.ColumnType{Generic: "jsonb"}},
+		{Name: "c", Type: schema.ColumnType{Generic: "timestamptz"}},
+		{Name: "d", Type: schema.ColumnType{Generic: "bytea"}},
+		{Name: "e", Type: schema.ColumnType{Generic: "varchar", Parameters: []string{"10"}}},
+	}}}}
+	var before []string
+	for _, c := range s.Tables[0].Columns {
+		sql, _ := MapType(c.Type)
+		before = append(before, sql)
+	}
+
+	NormalizeSchema(s)
+
+	for i, want := range []string{"char(36)", "json", "timestamp", "blob", "varchar(10)"} {
+		c := s.Tables[0].Columns[i]
+		if got := c.Type.String(); got != want {
+			t.Errorf("column %s: type %s, want %s", c.Name, got, want)
+		}
+		// The SQL must not change.
+		if sql, _ := MapType(c.Type); sql != before[i] {
+			t.Errorf("column %s: SQL changed from %s to %s", c.Name, before[i], sql)
 		}
 	}
 }
