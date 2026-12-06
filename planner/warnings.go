@@ -8,6 +8,10 @@ import (
 // ApplyWarnings returns what a user should know before applying plan.
 func ApplyWarnings(plan *Plan) []string {
 	var out []string
+	if n := len(plan.Destructive); n > 0 {
+		out = append(out, fmt.Sprintf("this plan deletes data or can lose it (%d %s listed above). "+
+			"cadabra can't undo this after it is applied.", n, plural(n, "change", "changes")))
+	}
 	if !plan.Transactional && len(plan.SQL) > 1 {
 		out = append(out, fmt.Sprintf("%s can't roll back schema changes. cadabra runs these %d statements one at a time, "+
 			"and if one fails, the statements before it stay applied. cadabra then lists which statements ran "+
@@ -35,4 +39,11 @@ func databaseName(plan *Plan) string {
 		return "PostgreSQL"
 	}
 	return "The database"
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

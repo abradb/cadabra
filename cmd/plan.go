@@ -8,9 +8,10 @@ import (
 )
 
 var (
-	sqlOnly    bool
-	planOutput string
-	formatJSON bool
+	sqlOnly           bool
+	planOutput        string
+	formatJSON        bool
+	stateFileFallback bool
 )
 
 var planCmd = &cobra.Command{
@@ -28,6 +29,8 @@ func init() {
 	planCmd.Flags().BoolVar(&sqlOnly, "sql-only", false, "generate SQL without connecting to database")
 	planCmd.Flags().StringVar(&planOutput, "out", "", "save plan to file (JSON format)")
 	planCmd.Flags().BoolVar(&formatJSON, "format-json", false, "output plan as JSON")
+	planCmd.Flags().BoolVar(&stateFileFallback, "state-file-fallback", false,
+		"plan against .dbstate/state.json when the database can't be reached, instead of failing")
 	rootCmd.AddCommand(planCmd)
 }
 
@@ -38,6 +41,8 @@ func runPlan(cmd *cobra.Command, args []string) error {
 		SchemaDir: schemaDir,
 		StateFile: stateFile,
 		SQLOnly:   sqlOnly,
+
+		StateFileFallback: stateFileFallback,
 	}
 
 	plan, err := p.GeneratePlan()

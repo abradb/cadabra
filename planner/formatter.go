@@ -16,6 +16,8 @@ var (
 	red    = color.New(color.FgRed)
 	yellow = color.New(color.FgYellow)
 	bold   = color.New(color.Bold)
+
+	redBold = color.New(color.FgRed, color.Bold)
 )
 
 // FormatPlan writes a human-readable, colored plan to the writer.
@@ -60,6 +62,14 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	sum := plan.Summary
 	fmt.Fprintf(w, "Plan: %d to create, %d to modify, %d to destroy.\n",
 		sum.TablesToCreate+sum.EnumsToCreate, sum.TablesToModify+sum.EnumsToModify, sum.TablesToDestroy+sum.EnumsToDestroy)
+
+	if len(plan.Destructive) > 0 {
+		fmt.Fprintln(w, "")
+		redBold.Fprintf(w, "Warning: this plan deletes data or can lose it:\n")
+		for _, d := range plan.Destructive {
+			red.Fprintf(w, "  - %s\n", d)
+		}
+	}
 
 	// Show SQL
 	if len(plan.SQL) > 0 {
@@ -145,7 +155,7 @@ func printTableGroup(w io.Writer, tg tableGroup) {
 			printCreateDetails(w, op)
 		}
 	case "destroy":
-		red.Fprintf(w, "  - table %s will be destroyed\n", tableName)
+		red.Fprintf(w, "  - table %s will be destroyed, with all its rows\n", tableName)
 	case "modify":
 		yellow.Fprintf(w, "  ~ table %s will be modified\n", tableName)
 		for _, op := range tg.Ops {
@@ -183,10 +193,13 @@ func printModifyOp(w io.Writer, op schema.Operation) {
 		desc := describeColumn(op.Column)
 		green.Fprintf(w, "    + column %q (%s) will be added\n", op.Column.Name, desc)
 	case schema.OpDropColumn:
-		red.Fprintf(w, "    - column %q will be removed\n", op.Column.Name)
+		red.Fprintf(w, "    - column %q will be removed, with its data\n", op.Column.Name)
 	case schema.OpAlterColumn:
 		yellow.Fprintf(w, "    ~ column %q will be altered\n", op.NewColumn.Name)
 		printColumnChanges(w, op.OldColumn, op.NewColumn)
+		if destructiveChange(op) != "" {
+			red.Fprintf(w, "        the type change can lose data\n")
+		}
 	case schema.OpAddIndex:
 		desc := describeIndex(op.Index)
 		green.Fprintf(w, "    + index %q %s will be added\n", op.Index.Name, desc)

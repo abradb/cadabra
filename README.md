@@ -352,9 +352,12 @@ cadabra will perform the following actions:
 
   ~ table "posts" will be modified
     + column "published_at" (timestamp) will be added
-    - column "draft" will be removed
+    - column "draft" will be removed, with its data
 
 Plan: 1 to create, 1 to modify, 0 to destroy.
+
+Warning: this plan deletes data or can lose it:
+  - drops column "draft" of table "posts" and its data
 ```
 
 Flags:
@@ -362,10 +365,15 @@ Flags:
 - `--sql-only` generates SQL without connecting to a database (assumes empty DB)
 - `--format-json` outputs the plan as JSON
 - `--out <file>` saves the plan to a file
+- `--state-file-fallback` plans against `.dbstate/state.json` if the database can't be reached (see [State Management](#state-management))
+
+Changes that delete data, or can lose it, are marked in the plan and listed in a warning after the summary: dropped tables and columns, and column type changes that can truncate, round or reject existing values (e.g. `varchar(255)` to `varchar(50)`, `bigint` to `integer`, or any change to or from a `native()` type). Widening changes such as `integer` to `bigint` or `varchar(50)` to `text` are not. In `--format-json` output they are in the `destructive` list.
 
 ### `cadabra apply`
 
 Generate a plan, display it, prompt for confirmation, then execute.
+
+If the plan deletes data or can lose it, `apply` warns about it again just before the confirmation prompt, and also with `--auto-approve`.
 
 On PostgreSQL the whole plan runs in one transaction, so if a statement fails, nothing is changed. MySQL can't roll back schema changes (it commits each `CREATE`, `ALTER` and `DROP` as it runs), so on MySQL `apply` warns before it starts, runs the statements one at a time, and if one fails, lists the statements that were applied and the ones that weren't. Fix the cause and run `cadabra plan` to see what is left. Back up a MySQL database before applying changes to data you can't lose.
 
@@ -421,7 +429,9 @@ By default, `cadabra plan` connects to the database and introspects the current 
 cadabra plan --state-file .dbstate/state.json
 ```
 
-The state file is automatically updated after `apply` when `--state-file` is set. If a live connection fails, cadabra will fall back to `.dbstate/state.json` if it exists.
+The state file is automatically updated after `apply` when `--state-file` is set.
+
+If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 
 ## Build & Test
 

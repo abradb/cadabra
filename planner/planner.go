@@ -20,6 +20,10 @@ type Planner struct {
 	SchemaDir string
 	StateFile string // if set, use file-based state instead of live introspection
 	SQLOnly   bool   // generate SQL without connecting to a database
+
+	// StateFileFallback plans against .dbstate/state.json in SchemaDir when the database
+	// can't be reached. Without it, an unreachable database is an error.
+	StateFileFallback bool
 }
 
 // Plan represents the result of comparing desired vs current state.
@@ -28,6 +32,9 @@ type Plan struct {
 	SQL        []string           `json:"sql"`
 	Summary    PlanSummary        `json:"summary"`
 	Warnings   []string           `json:"warnings,omitempty"`
+	// Destructive describes each change that deletes data or can lose it: dropped
+	// tables and columns, and type changes that can truncate or reject values.
+	Destructive []string `json:"destructive,omitempty"`
 	// Transactional is set when the database runs the SQL in one transaction, so a
 	// failed apply changes nothing. MySQL can't roll back schema changes.
 	Transactional bool           `json:"transactional"`
@@ -86,17 +93,20 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		}
 
 		if err := prov.Connect(desired.Database.Config); err != nil {
-			// If connection fails, try to fall back to state file
 			defaultStateFile := filepath.Join(p.SchemaDir, ".dbstate", "state.json")
-			if _, statErr := os.Stat(defaultStateFile); statErr == nil {
-				fmt.Println("Warning: could not connect to database, falling back to state file")
-				fs := &state.FileState{Path: defaultStateFile}
-				current, err = fs.ReadState()
-				if err != nil {
-					return nil, fmt.Errorf("reading fallback state file: %w", err)
-				}
-			} else {
-				return nil, fmt.Errorf("connecting to database: %w", err)
+			_, statErr := os.Stat(defaultStateFile)
+			if !p.StateFileFallback || statErr != nil {
+				return nil, connectError(err, defaultStateFile, statErr == nil)
+			}
+			// Asked for: plan against the state file of the last apply, which may not
+			// match the database.
+			warnings = append(warnings, fmt.Sprintf("could not connect to the database (%v). "+
+				"Planning against the state file %s instead, which only knows what the last apply with "+
+				"--state-file wrote and may not match the database", err, defaultStateFile))
+			fs := &state.FileState{Path: defaultStateFile}
+			current, err = fs.ReadState()
+			if err != nil {
+				return nil, fmt.Errorf("reading fallback state file: %w", err)
 			}
 		} else {
 			defer prov.Close()
@@ -145,6 +155,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		SQL:           sqlStmts,
 		Summary:       summary,
 		Warnings:      warnings,
+		Destructive:   destructiveChanges(ops),
 		Transactional: transactional,
 		Desired:       desired,
 		Current:       current,
@@ -243,3 +254,23 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 
 	return s
 }
+
+// connectError explains a failed connection, and how to plan without the database when
+// a state file exists.
+func connectError(err error, stateFile string, stateFileExists bool) error {
+	msg := fmt.Sprintf("connecting to database: %v", err)
+	if stateFileExists {
+		msg += fmt.Sprintf("\nTo plan against the state file instead, pass --state-file %s, or "+
+			"--state-file-fallback to use it only when the database can't be reached", stateFile)
+	}
+	return &ConnectError{msg: msg, Err: err}
+}
+
+// ConnectError is returned when the database in the db block can't be reached.
+type ConnectError struct {
+	msg string
+	Err error
+}
+
+func (e *ConnectError) Error() string { return e.msg }
+func (e *ConnectError) Unwrap() error { return e.Err }

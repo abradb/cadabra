@@ -1,9 +1,14 @@
 package planner
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/abradb/cadabra/schema"
+	"github.com/abradb/cadabra/state"
 )
 
 func TestBuildSummary(t *testing.T) {
@@ -23,5 +28,84 @@ func TestBuildSummary(t *testing.T) {
 	}
 	if got != want {
 		t.Errorf("summary = %+v, want %+v", got, want)
+	}
+}
+
+// unreachableProject writes a project whose database refuses connections, with a state
+// file from an earlier apply.
+func unreachableProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Port 1 on localhost refuses connections.
+	write("db.cadabra", `db "postgres" {
+  host     = "127.0.0.1"
+  port     = 1
+  user     = "app"
+  password = "hunter2"
+  name     = "app"
+  sslmode  = "disable"
+}
+`)
+	write("schema.cadabra", `table "users" {
+  column "id" {
+    type        = integer
+    primary_key = true
+  }
+  column "email" {
+    type = text
+  }
+}
+`)
+	fs := &state.FileState{Path: filepath.Join(dir, ".dbstate", "state.json")}
+	if err := fs.WriteState(&schema.Schema{Tables: []*schema.Table{{
+		Name: "users", SchemaName: "public", PrimaryKey: []string{"id"},
+		Columns: []*schema.Column{{Name: "id", Type: schema.ColumnType{Generic: "integer"}, NotNull: true, PrimaryKey: true}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// An unreachable database is an error, even when a state file exists: planning against
+// an old state file without being asked to could plan the wrong changes.
+func TestGeneratePlan_UnreachableDatabaseFails(t *testing.T) {
+	dir := unreachableProject(t)
+	_, err := (&Planner{SchemaDir: dir}).GeneratePlan()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	var connErr *ConnectError
+	if !errors.As(err, &connErr) {
+		t.Errorf("expected a ConnectError, got %T: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "--state-file-fallback") {
+		t.Errorf("error should mention --state-file-fallback: %v", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("error leaks the password: %v", err)
+	}
+}
+
+func TestGeneratePlan_StateFileFallbackWhenAsked(t *testing.T) {
+	dir := unreachableProject(t)
+	result, err := (&Planner{SchemaDir: dir, StateFileFallback: true}).GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "Planning against the state file") {
+		t.Errorf("warnings = %q", result.Warnings)
+	}
+	if len(result.Operations) != 1 || result.Operations[0].Type != schema.OpAddColumn {
+		t.Errorf("expected only the email column to be added, got %+v", result.Operations)
 	}
 }
