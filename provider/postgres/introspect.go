@@ -17,19 +17,21 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 		Database: schema.DatabaseConfig{Type: "postgres"},
 	}
 
+	// Enums first, so columns in any schema can refer to enums in any other.
+	enumNames := make(map[string]bool)
 	for _, schemaName := range schemaNames {
 		enums, err := p.introspectEnums(ctx, schemaName)
 		if err != nil {
 			return nil, fmt.Errorf("introspect enums in %q: %w", schemaName, err)
 		}
 		result.Enums = append(result.Enums, enums...)
-
-		enumNames := make(map[string]bool, len(enums))
 		for _, e := range enums {
-			enumNames[e.Name] = true
+			enumNames[e.SchemaName+"."+e.Name] = true
 		}
+	}
 
-		tables, err := p.introspectTables(ctx, schemaName, enumNames)
+	for _, schemaName := range schemaNames {
+		tables, err := p.introspectTables(ctx, schemaName, enumNames, &result.Warnings)
 		if err != nil {
 			return nil, fmt.Errorf("introspect tables in %q: %w", schemaName, err)
 		}
@@ -68,7 +70,7 @@ func (p *PostgresProvider) introspectEnums(ctx context.Context, schemaName strin
 	return enums, rows.Err()
 }
 
-func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName string, enumNames map[string]bool) ([]*schema.Table, error) {
+func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName string, enumNames map[string]bool, warnings *[]string) ([]*schema.Table, error) {
 	rows, err := p.conn.Query(ctx,
 		`SELECT table_name FROM information_schema.tables
 		 WHERE table_schema = $1 AND table_type = 'BASE TABLE'
@@ -92,7 +94,7 @@ func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName stri
 
 	// Fill in columns, indexes, FKs, PKs and checks for each table
 	for _, table := range tables {
-		if err := p.introspectColumns(ctx, table, enumNames); err != nil {
+		if err := p.introspectColumns(ctx, table, enumNames, warnings); err != nil {
 			return nil, fmt.Errorf("columns for %s.%s: %w", schemaName, table.Name, err)
 		}
 		if err := p.introspectPrimaryKey(ctx, table); err != nil {
@@ -116,15 +118,27 @@ func (p *PostgresProvider) introspectTables(ctx context.Context, schemaName stri
 	return tables, nil
 }
 
-func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.Table, enumNames map[string]bool) error {
+func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.Table, enumNames map[string]bool, warnings *[]string) error {
+	// format_type gives the full type (integer[], numeric(10,2), interval, extension
+	// types), where information_schema only says ARRAY or USER-DEFINED.
 	rows, err := p.conn.Query(ctx,
-		`SELECT column_name, data_type, character_maximum_length,
-		        numeric_precision, numeric_scale, is_nullable,
-		        column_default, udt_name, is_identity, identity_generation,
-		        col_description(format('%I.%I', table_schema, table_name)::regclass, ordinal_position::int)
-		 FROM information_schema.columns
-		 WHERE table_schema = $1 AND table_name = $2
-		 ORDER BY ordinal_position`, table.SchemaName, table.Name)
+		`SELECT a.attname,
+		        format_type(a.atttypid, a.atttypmod),
+		        t.typtype = 'e' AND pg_type_is_visible(t.oid),
+		        tn.nspname, t.typname,
+		        a.attnotnull,
+		        pg_get_expr(d.adbin, d.adrelid),
+		        a.attidentity::text,
+		        a.attgenerated::text,
+		        col_description(a.attrelid, a.attnum)
+		 FROM pg_attribute a
+		 JOIN pg_class c ON c.oid = a.attrelid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 JOIN pg_type t ON t.oid = a.atttypid
+		 JOIN pg_namespace tn ON tn.oid = t.typnamespace
+		 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+		 WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
+		 ORDER BY a.attnum`, table.SchemaName, table.Name)
 	if err != nil {
 		return err
 	}
@@ -132,66 +146,80 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 
 	for rows.Next() {
 		var (
-			colName    string
-			dataType   string
-			charMaxLen *int64
-			numPrec    *int64
-			numScale   *int64
-			isNullable string
-			colDefault *string
-			udtName    string
-			isIdentity string
-			identityGn *string
-			comment    *string
+			colName, formatted     string
+			visibleEnum            bool
+			typeSchema, typeName   string
+			notNull                bool
+			colDefault             *string
+			identity, generatedCol string
+			comment                *string
 		)
 
-		if err := rows.Scan(&colName, &dataType, &charMaxLen, &numPrec, &numScale,
-			&isNullable, &colDefault, &udtName, &isIdentity, &identityGn, &comment); err != nil {
+		if err := rows.Scan(&colName, &formatted, &visibleEnum, &typeSchema, &typeName,
+			&notNull, &colDefault, &identity, &generatedCol, &comment); err != nil {
 			return err
 		}
 
 		col := &schema.Column{
 			Name:    colName,
-			NotNull: isNullable == "NO",
+			NotNull: notNull,
 			Comment: comment,
 		}
 
-		if isIdentity == "YES" && identityGn != nil {
+		switch identity {
+		case "a":
 			generated := "always"
-			if strings.EqualFold(*identityGn, "BY DEFAULT") {
-				generated = "by_default"
-			}
+			col.Generated = &generated
+		case "d":
+			generated := "by_default"
 			col.Generated = &generated
 		}
 
-		// Defaults come back with casts, e.g. 'active'::user_status.
-		if colDefault != nil && !IsSerialType(*colDefault) {
-			normalized := schema.NormalizeDefault(*colDefault)
-			colDefault = &normalized
+		if generatedCol != "" {
+			// A generated column's expression is stored like a default. cadabra can't
+			// declare generated columns, so don't pass the expression off as a default.
+			*warnings = append(*warnings, fmt.Sprintf(
+				"column %q of table %q is a generated column (GENERATED ALWAYS AS (%s) STORED); "+
+					"cadabra can't declare generated columns, so it is written as a plain column",
+				colName, table.Name, ptrStr(colDefault)))
+			colDefault = nil
 		}
 
-		// Detect serial types via default expression
-		if colDefault != nil && IsSerialType(*colDefault) {
-			if dataType == "integer" {
+		switch {
+		case colDefault != nil && IsSerialType(*colDefault) && (formatted == "integer" || formatted == "bigint" || formatted == "smallint"):
+			// A serial column: its default reads from its sequence.
+			switch formatted {
+			case "integer":
 				col.Type = schema.ColumnType{Generic: "serial"}
-			} else if dataType == "bigint" {
+			case "bigint":
 				col.Type = schema.ColumnType{Generic: "bigserial"}
-			} else {
-				col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale, udtName)
+			default:
+				smallserial := "smallserial"
+				col.Type = schema.ColumnType{Native: &smallserial}
 			}
-			col.Default = nil // serial columns don't need an explicit default
-		} else if dataType == "USER-DEFINED" && enumNames[udtName] {
-			col.Type = schema.ColumnType{Generic: "enum." + udtName}
-			col.Default = colDefault
-		} else {
-			col.Type = ReverseMapType(dataType, charMaxLen, numPrec, numScale, udtName)
-			col.Default = colDefault
+		case visibleEnum && enumNames[typeSchema+"."+typeName]:
+			// enum.<name> is written unqualified, so it is used only for enums that
+			// resolve without a schema and are part of the inspected schemas.
+			col.Type = schema.ColumnType{Generic: "enum." + typeName}
+			col.Default = normalizedDefault(colDefault)
+		default:
+			col.Type = ReverseMapType(formatted)
+			col.Default = normalizedDefault(colDefault)
 		}
 
 		table.Columns = append(table.Columns, col)
 	}
 
 	return rows.Err()
+}
+
+// normalizedDefault removes the casts PostgreSQL adds to defaults, e.g. 'active'::user_status.
+func normalizedDefault(def *string) *string {
+	if def == nil {
+		return nil
+	}
+	normalized := schema.NormalizeDefault(*def)
+	return &normalized
 }
 
 func (p *PostgresProvider) introspectPrimaryKey(ctx context.Context, table *schema.Table) error {

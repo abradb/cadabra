@@ -229,3 +229,31 @@ func TestWriteSchema_PrimaryKeyOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteSchema_NativeTypes(t *testing.T) {
+	native := func(s string) schema.ColumnType { return schema.ColumnType{Native: &s} }
+	want := &schema.Schema{Tables: []*schema.Table{{
+		Name: "t", SchemaName: "public",
+		Columns: []*schema.Column{
+			{Name: "tags", Type: native("integer[]")},
+			{Name: "span", Type: native("interval")},
+			{Name: "kind", Type: native(`enum('a','b')`)},
+			{Name: "quoted", Type: native(`"MyType"`)},
+		},
+	}}}
+
+	var buf bytes.Buffer
+	if err := WriteSchema(want, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `type = native("integer[]")`) {
+		t.Errorf("native types should be written with native():\n%s", buf.String())
+	}
+	got, err := ParseBytes(buf.Bytes(), "native.cadabra")
+	if err != nil {
+		t.Fatalf("ParseBytes: %v\n%s", err, buf.String())
+	}
+	if !reflect.DeepEqual(got.Tables[0].Columns, want.Tables[0].Columns) {
+		t.Errorf("columns differ after round trip:\n%s", buf.String())
+	}
+}

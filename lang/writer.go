@@ -165,7 +165,9 @@ func writeColumn(col *schema.Column, primaryKey bool, w io.Writer) {
 
 	// Type
 	typeStr := col.Type.String()
-	if col.Type.Native != nil || !bareIdentRe.MatchString(typeStr) {
+	if col.Type.Native != nil {
+		fmt.Fprintf(w, "    type = native(%s)\n", hclString(typeStr))
+	} else if !bareIdentRe.MatchString(typeStr) {
 		fmt.Fprintf(w, "    type = %s\n", hclString(typeStr))
 	} else {
 		fmt.Fprintf(w, "    type = %s\n", typeStr)

@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -10,6 +11,10 @@ type Schema struct {
 	Database DatabaseConfig
 	Tables   []*Table
 	Enums    []*Enum
+
+	// Warnings lists objects introspection found but could not represent fully, for
+	// inspect to report.
+	Warnings []string `json:"-"`
 }
 
 // DatabaseConfig holds the database type and connection settings.
@@ -59,13 +64,11 @@ type ColumnType struct {
 
 // Equal compares two ColumnTypes with normalization.
 func (ct ColumnType) Equal(other ColumnType) bool {
-	// If both have native types, compare those directly
-	if ct.Native != nil && other.Native != nil {
-		return strings.EqualFold(*ct.Native, *other.Native)
-	}
-	// If one is native and the other isn't, they're not equal
-	if (ct.Native != nil) != (other.Native != nil) {
-		return false
+	// Native types are compared as text, ignoring case and spacing, so
+	// native("GEOMETRY(Point, 4326)") matches the database's geometry(Point,4326). A
+	// native type that spells out a generic one, e.g. native("jsonb"), matches it too.
+	if ct.Native != nil || other.Native != nil {
+		return normalizeNative(ct.String()) == normalizeNative(other.String())
 	}
 
 	// Normalize generic type names
@@ -76,15 +79,39 @@ func (ct ColumnType) Equal(other ColumnType) bool {
 	}
 
 	// Compare parameters
-	if len(ct.Parameters) != len(other.Parameters) {
+	pa, pb := defaultParameters(a, ct.Parameters), defaultParameters(b, other.Parameters)
+	if len(pa) != len(pb) {
 		return false
 	}
-	for i := range ct.Parameters {
-		if ct.Parameters[i] != other.Parameters[i] {
+	for i := range pa {
+		if pa[i] != pb[i] {
 			return false
 		}
 	}
 	return true
+}
+
+// defaultParameters fills in parameters the databases add when they are left out:
+// numeric(10) is numeric(10,0) and char is char(1).
+func defaultParameters(generic string, params []string) []string {
+	switch {
+	case generic == "numeric" && len(params) == 1:
+		return []string{params[0], "0"}
+	case generic == "char" && len(params) == 0:
+		return []string{"1"}
+	}
+	return params
+}
+
+var (
+	nativeSpaceRe = regexp.MustCompile(`\s+`)
+	// nativePunctSpaceRe matches spaces next to punctuation, where they don't matter.
+	nativePunctSpaceRe = regexp.MustCompile(` ?([(),\[\]]) ?`)
+)
+
+func normalizeNative(s string) string {
+	s = nativeSpaceRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), " ")
+	return nativePunctSpaceRe.ReplaceAllString(s, "$1")
 }
 
 // String returns a human-readable representation of the column type.

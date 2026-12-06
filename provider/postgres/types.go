@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/abradb/cadabra/schema"
@@ -35,26 +36,24 @@ var genericToPostgres = map[string]string{
 	"blob":        "BYTEA",
 }
 
-// posteresToGeneric maps PostgreSQL information_schema data_type values to generic types.
-var postgresToGeneric = map[string]string{
-	"integer":                     "integer",
-	"bigint":                      "bigint",
-	"smallint":                    "smallint",
-	"boolean":                     "boolean",
-	"text":                        "text",
-	"character varying":           "varchar",
-	"character":                   "char",
-	"numeric":                     "numeric",
-	"real":                        "float",
-	"double precision":            "double",
-	"timestamp without time zone": "timestamp",
-	"timestamp with time zone":    "timestamptz",
-	"date":                        "date",
-	"time without time zone":      "time",
-	"uuid":                        "uuid",
-	"json":                        "json",
-	"jsonb":                       "jsonb",
-	"bytea":                       "bytea",
+// formatTypeRe splits format_type() output such as "character varying(255)",
+// "numeric(10,2)" or "timestamp(3) with time zone" into name, parameters and time zone.
+var formatTypeRe = regexp.MustCompile(`^([a-z][a-z ]*?)(?:\((\d+)(?:,(\d+))?\))?( with time zone| without time zone)?$`)
+
+// plainGeneric maps format_type() names without parameters to generic types.
+var plainGeneric = map[string]string{
+	"integer":          "integer",
+	"bigint":           "bigint",
+	"smallint":         "smallint",
+	"boolean":          "boolean",
+	"text":             "text",
+	"real":             "float",
+	"double precision": "double",
+	"date":             "date",
+	"uuid":             "uuid",
+	"json":             "json",
+	"jsonb":            "jsonb",
+	"bytea":            "bytea",
 }
 
 // MapType converts a generic ColumnType to a PostgreSQL SQL type string.
@@ -84,52 +83,48 @@ func MapType(ct schema.ColumnType) (string, error) {
 	return pgType, nil
 }
 
-// ReverseMapType converts a PostgreSQL data type to a generic ColumnType.
-func ReverseMapType(dataType string, charMaxLen *int64, numPrecision *int64, numScale *int64, udtName string) schema.ColumnType {
-	lower := strings.ToLower(dataType)
-
-	// Check UDT name for types not exposed well via data_type
-	if udtName != "" {
-		switch strings.ToLower(udtName) {
-		case "uuid":
-			return schema.ColumnType{Generic: "uuid"}
-		case "jsonb":
-			return schema.ColumnType{Generic: "jsonb"}
-		case "json":
-			return schema.ColumnType{Generic: "json"}
+// ReverseMapType converts a type as written by PostgreSQL's format_type() to a
+// ColumnType. Types with a generic equivalent come back generic; anything else (arrays,
+// interval, inet, extension types, ...) comes back as a native type, verbatim.
+func ReverseMapType(formatted string) schema.ColumnType {
+	native := func() schema.ColumnType {
+		n := formatted
+		return schema.ColumnType{Native: &n}
+	}
+	m := formatTypeRe.FindStringSubmatch(formatted)
+	if m == nil {
+		return native()
+	}
+	name, params, zone := m[1], []string{}, m[4]
+	for _, p := range m[2:4] {
+		if p != "" {
+			params = append(params, p)
 		}
 	}
-
-	generic, ok := postgresToGeneric[lower]
-	if !ok {
-		// Unknown type. treat as native
-		native := dataType
-		return schema.ColumnType{Native: &native}
+	if len(params) == 0 {
+		params = nil
 	}
 
-	ct := schema.ColumnType{Generic: generic}
-
-	// Add parameters for parameterized types
-	switch generic {
-	case "varchar":
-		if charMaxLen != nil {
-			ct.Parameters = []string{fmt.Sprintf("%d", *charMaxLen)}
-		}
-	case "char":
-		if charMaxLen != nil {
-			ct.Parameters = []string{fmt.Sprintf("%d", *charMaxLen)}
-		}
-	case "numeric":
-		if numPrecision != nil {
-			if numScale != nil && *numScale > 0 {
-				ct.Parameters = []string{fmt.Sprintf("%d", *numPrecision), fmt.Sprintf("%d", *numScale)}
-			} else {
-				ct.Parameters = []string{fmt.Sprintf("%d", *numPrecision)}
-			}
-		}
+	var generic string
+	switch {
+	case zone == "" && plainGeneric[name] != "" && params == nil:
+		generic = plainGeneric[name]
+	case zone == "" && name == "character varying" && len(params) <= 1:
+		generic = "varchar"
+	case zone == "" && name == "character" && len(params) <= 1:
+		generic = "char"
+	case zone == "" && name == "numeric":
+		generic = "numeric"
+	case name == "timestamp" && zone == " without time zone" && len(params) <= 1:
+		generic = "timestamp"
+	case name == "timestamp" && zone == " with time zone" && len(params) <= 1:
+		generic = "timestamptz"
+	case name == "time" && zone == " without time zone" && len(params) <= 1:
+		generic = "time"
+	default:
+		return native()
 	}
-
-	return ct
+	return schema.ColumnType{Generic: generic, Parameters: params}
 }
 
 // IsSerialType checks if a PostgreSQL default expression indicates a serial column.

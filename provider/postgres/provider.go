@@ -83,7 +83,7 @@ func (p *PostgresProvider) MapType(ct schema.ColumnType) (string, error) {
 }
 
 func (p *PostgresProvider) ReverseMapType(sqlType string) schema.ColumnType {
-	return ReverseMapType(sqlType, nil, nil, nil, "")
+	return ReverseMapType(sqlType)
 }
 
 func (p *PostgresProvider) GenerateSQL(ops []schema.Operation) ([]string, error) {

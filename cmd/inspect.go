@@ -112,6 +112,9 @@ func writeInspected(out, errOut io.Writer, providerType string, config map[strin
 	if err := lang.WriteSchema(s, out); err != nil {
 		return err
 	}
+	for _, w := range s.Warnings {
+		fmt.Fprintf(errOut, "Warning: %s\n", w)
+	}
 	if config["password"] != "" {
 		fmt.Fprintf(errOut, "The password was not written to the output. Set %s before running plan or apply.\n", lang.PasswordEnvVar)
 	}

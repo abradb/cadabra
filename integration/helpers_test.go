@@ -226,6 +226,43 @@ func inspectInto(t *testing.T, providerType string, cfg map[string]string, schem
 	return s
 }
 
+// inspectRoundTrip checks what a user onboarding an existing database does: inspect it,
+// plan the output against the same database (no changes), then apply the output to the
+// empty database fresh and plan again (no changes). It returns the inspected schema and
+// the generated file.
+func inspectRoundTrip(t *testing.T, providerType string, cfg, fresh map[string]string, schemaNames []string) (*schema.Schema, string) {
+	t.Helper()
+	dir := t.TempDir()
+	inspected := inspectInto(t, providerType, cfg, schemaNames, dir)
+	out := readFile(t, filepath.Join(dir, "main.cadabra"))
+	if _, err := lang.ParseDir(dir); err != nil {
+		t.Fatalf("inspected output does not parse: %v\n%s", err, out)
+	}
+	if result := plan(t, dir); len(result.Operations) > 0 {
+		t.Fatalf("planning the inspected output against the same database: expected no changes, got:\n%s\nSQL:\n%s\ninspected output:\n%s",
+			describeOps(result.Operations), strings.Join(result.SQL, "\n"), out)
+	}
+
+	// Apply the same file to the fresh database.
+	freshDir := t.TempDir()
+	inspected.Database.Config = fresh
+	f, err := os.Create(filepath.Join(freshDir, "main.cadabra"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lang.WriteSchema(inspected, f); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	result := plan(t, freshDir)
+	apply(t, freshDir, result)
+	if again := plan(t, freshDir); len(again.Operations) > 0 {
+		t.Fatalf("after applying the inspected output to a fresh database: expected no changes, got:\n%s\nSQL:\n%s\ninspected output:\n%s",
+			describeOps(again.Operations), strings.Join(again.SQL, "\n"), out)
+	}
+	return inspected, out
+}
+
 // inspectExpect lists objects that introspection must keep. Without these checks an
 // inspect round-trip can pass vacuously, since both sides are read through the same
 // introspection code and would lose the same objects.
