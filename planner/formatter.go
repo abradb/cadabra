@@ -200,15 +200,57 @@ func printModifyOp(w io.Writer, op schema.Operation) {
 }
 
 func printColumnChanges(w io.Writer, old, new *schema.Column) {
+	for _, c := range columnChanges(old, new) {
+		yellow.Fprintf(w, "        %s\n", c)
+	}
+}
+
+// columnChanges lists every attribute that differs between two versions of a column,
+// as "attribute: old -> new".
+func columnChanges(old, new *schema.Column) []string {
+	var out []string
 	if !old.Type.Equal(new.Type) {
-		yellow.Fprintf(w, "        type: %s -> %s\n", old.Type.String(), new.Type.String())
+		out = append(out, fmt.Sprintf("type: %s -> %s", old.Type.String(), new.Type.String()))
 	}
 	if old.NotNull != new.NotNull {
-		yellow.Fprintf(w, "        not_null: %v -> %v\n", old.NotNull, new.NotNull)
+		out = append(out, fmt.Sprintf("not_null: %v -> %v", old.NotNull, new.NotNull))
 	}
 	if old.Unique != new.Unique {
-		yellow.Fprintf(w, "        unique: %v -> %v\n", old.Unique, new.Unique)
+		out = append(out, fmt.Sprintf("unique: %v -> %v", old.Unique, new.Unique))
 	}
+	if !schema.DefaultsEqual(old.Default, new.Default) {
+		out = append(out, fmt.Sprintf("default: %s -> %s", showOptional(old.Default), showOptional(new.Default)))
+	}
+	if optional(old.Comment) != optional(new.Comment) {
+		out = append(out, fmt.Sprintf("comment: %s -> %s", showQuoted(old.Comment), showQuoted(new.Comment)))
+	}
+	if optional(old.Generated) != optional(new.Generated) {
+		out = append(out, fmt.Sprintf("generated: %s -> %s", showQuoted(old.Generated), showQuoted(new.Generated)))
+	}
+	return out
+}
+
+func optional(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// showOptional shows a value that may be unset, such as a default expression.
+func showOptional(p *string) string {
+	if p == nil {
+		return "(none)"
+	}
+	return *p
+}
+
+// showQuoted shows an optional string value, such as a comment, quoted.
+func showQuoted(p *string) string {
+	if p == nil || *p == "" {
+		return "(none)"
+	}
+	return fmt.Sprintf("%q", *p)
 }
 
 func describeColumn(col *schema.Column) string {
