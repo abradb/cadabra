@@ -20,11 +20,12 @@ func TestPostgres_ConvertPgDump(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Load the dump, without psql's meta-commands.
+	// Load the dump, without psql's meta-commands and session settings (the dump is
+	// from PostgreSQL 19, whose settings older versions don't all have).
 	cfg := newPostgresDB(t)
 	var dump []string
 	for _, line := range strings.Split(string(src), "\n") {
-		if !strings.HasPrefix(line, `\`) {
+		if !strings.HasPrefix(line, `\`) && !strings.HasPrefix(line, "SET ") {
 			dump = append(dump, line)
 		}
 	}
