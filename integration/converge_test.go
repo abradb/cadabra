@@ -391,3 +391,24 @@ table "posts" {
 		}
 	}
 }
+
+// MySQL rejects an AUTO_INCREMENT column that starts no key; plan says so first.
+func TestMySQL_GeneratedByDefaultOutsideAKeyIsRejected(t *testing.T) {
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, `
+table "events" {
+  column "id" {
+    type = integer
+    primary_key = true
+  }
+  column "seq" {
+    type = bigint
+    generated = "by_default"
+  }
+}
+`)
+	if err := planError(t, dir); !strings.Contains(err.Error(), `column "seq" is AUTO_INCREMENT`) {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
