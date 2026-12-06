@@ -195,10 +195,19 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	}, nil
 }
 
-// ApplyPlan executes the plan against the database.
+// ApplyPlan executes the plan against the database. A plan without changes runs
+// nothing, but with StateFile set, a state file in an older format is written again in
+// the current one, with the constraint names read from the database.
 func (p *Planner) ApplyPlan(plan *Plan) error {
 	if len(plan.SQL) == 0 {
-		return nil
+		if p.StateFile == "" {
+			return nil
+		}
+		outdated, err := (&state.FileState{Path: p.StateFile}).Outdated()
+		if err != nil || !outdated {
+			return err
+		}
+		p.logf("Writing the state file %s in the current format", p.StateFile)
 	}
 
 	prov, err := provider.Get(plan.Desired.Database.Type)
@@ -215,10 +224,12 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 	progress := func(i int) {
 		p.logf("Running statement %d of %d:\n  %s", i+1, len(plan.SQL), indent(plan.SQL[i]))
 	}
-	if err := prov.Execute(plan.SQL, progress); err != nil {
-		ae := newApplyError(plan.SQL, provider.TransactionalDDL(prov), err)
-		ae.StateFile = p.StateFile
-		return ae
+	if len(plan.SQL) > 0 {
+		if err := prov.Execute(plan.SQL, progress); err != nil {
+			ae := newApplyError(plan.SQL, provider.TransactionalDDL(prov), err)
+			ae.StateFile = p.StateFile
+			return ae
+		}
 	}
 
 	// Update state file if configured

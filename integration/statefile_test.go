@@ -120,3 +120,82 @@ table "` + table + `" {
 	}
 	requireNoChanges(t, plan(t, dir))
 }
+
+// An apply with nothing to change writes a state file of an older version again in the
+// current one, with the constraint names it lacked. A current one is left as it is.
+func TestPostgres_NoOpApplyUpgradesStateFile(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	writeProject(t, dir, "postgres", cfg, `
+table "users" {
+  column "id" {
+    type        = integer
+    primary_key = true
+  }
+  column "email" {
+    type   = text
+    unique = true
+  }
+}
+`)
+	p := &planner.Planner{SchemaDir: dir, StateFile: stateFile}
+	first, err := p.GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ApplyPlan(first); err != nil {
+		t.Fatal(err)
+	}
+
+	// The state file of an earlier version: version 2, without constraint names.
+	var state map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, stateFile)), &state); err != nil {
+		t.Fatal(err)
+	}
+	state["version"] = 2
+	for _, tbl := range state["tables"].([]any) {
+		delete(tbl.(map[string]any), "PrimaryKeyName")
+		for _, col := range tbl.(map[string]any)["Columns"].([]any) {
+			delete(col.(map[string]any), "UniqueName")
+		}
+	}
+	old, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	noop, err := p.GeneratePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNoChanges(t, noop)
+	if err := p.ApplyPlan(noop); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := readFile(t, stateFile)
+	for _, want := range []string{`"version": 3`, `"PrimaryKeyName": "users_pkey"`, `"UniqueName": "users_email_key"`} {
+		if !strings.Contains(upgraded, want) {
+			t.Errorf("state file lacks %s:\n%s", want, upgraded)
+		}
+	}
+
+	// A current state file isn't written again.
+	info, err := os.Stat(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stateFile, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(stateFile, 0o644)
+	if err := p.ApplyPlan(noop); err != nil {
+		t.Errorf("a no-op apply with a current state file: %v", err)
+	}
+	if after, err := os.Stat(stateFile); err != nil || !after.ModTime().Equal(info.ModTime()) {
+		t.Errorf("the state file was written again")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/abradb/cadabra/planner"
+	"github.com/abradb/cadabra/state"
 	"github.com/spf13/cobra"
 )
 
@@ -41,6 +42,18 @@ func runApply(cmd *cobra.Command, args []string) error {
 
 	if len(plan.Operations) == 0 {
 		planner.FormatPlan(plan, cmd.OutOrStdout())
+		if stateFile == "" {
+			return nil
+		}
+		// Nothing to run, but a state file in an older format is written again.
+		outdated, err := (&state.FileState{Path: stateFile}).Outdated()
+		if err != nil || !outdated {
+			return err
+		}
+		if err := p.ApplyPlan(plan); err != nil {
+			return fmt.Errorf("updating the state file: %w", err)
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "\nUpdated the state file %s to the current format.\n", stateFile)
 		return nil
 	}
 

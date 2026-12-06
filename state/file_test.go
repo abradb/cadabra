@@ -129,3 +129,21 @@ func TestFileState_RecordsConstraintNames(t *testing.T) {
 		t.Errorf("got %+v", got.Tables)
 	}
 }
+
+func TestFileState_Outdated(t *testing.T) {
+	dir := t.TempDir()
+	for name, want := range map[string]bool{"missing.json": false, "v2.json": true, "v3.json": false} {
+		path := filepath.Join(dir, name)
+		switch name {
+		case "v2.json":
+			os.WriteFile(path, []byte(`{"version": 2, "provider": "postgres"}`), 0o644)
+		case "v3.json":
+			if err := (&FileState{Path: path}).WriteState(&schema.Schema{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := (&FileState{Path: path}).Outdated(); err != nil || got != want {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, want)
+		}
+	}
+}

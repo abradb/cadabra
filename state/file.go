@@ -56,6 +56,25 @@ func (f *FileState) ReadState() (*schema.Schema, error) {
 	return s, nil
 }
 
+// Outdated reports whether the state file exists and was written in an older version
+// of the format, which the next apply rewrites in the current one.
+func (f *FileState) Outdated() (bool, error) {
+	data, err := os.ReadFile(f.Path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to read state file: %w", err)
+	}
+	var sf struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &sf); err != nil {
+		return false, fmt.Errorf("failed to parse state file: %w", err)
+	}
+	return sf.Version < stateVersion, nil
+}
+
 func (f *FileState) WriteState(s *schema.Schema) error {
 	sf := stateFile{
 		Version:  stateVersion,
