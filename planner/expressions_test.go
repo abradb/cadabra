@@ -17,14 +17,18 @@ type fakeRenderer struct {
 	got        []provider.Expression
 }
 
-func (f *fakeRenderer) RenderExpressions(t *schema.Table, exprs []provider.Expression) ([]string, error) {
+func (f *fakeRenderer) RenderExpressions(t *schema.Table, exprs []provider.Expression) ([]provider.Rendering, error) {
 	f.got = append(f.got, exprs...)
 	if f.err != nil {
 		return nil, f.err
 	}
-	out := make([]string, len(exprs))
+	out := make([]provider.Rendering, len(exprs))
 	for i, e := range exprs {
-		out[i] = f.renderings[e.Expr]
+		if r, ok := f.renderings[e.Expr]; ok {
+			out[i].Expr = r
+		} else {
+			out[i].Err = errors.New("refused")
+		}
 	}
 	return out, nil
 }
@@ -76,5 +80,23 @@ func TestReconcileExpressions_RenderError(t *testing.T) {
 	FormatPlan(&Plan{Warnings: warnings}, &out)
 	if !strings.Contains(out.String(), "Warning: could not ask the database") || !strings.Contains(out.String(), "No changes") {
 		t.Errorf("plan output:\n%s", out.String())
+	}
+}
+
+// An expression the renderer refuses keeps its declared text, so it is planned as a
+// change, with a warning.
+func TestReconcileExpressions_RefusedExpression(t *testing.T) {
+	desired, current := exprSchemas()
+	r := &fakeRenderer{renderings: map[string]string{"a BETWEEN 1 AND 2": "a >= 1 AND a <= 3"}}
+	warnings := reconcileExpressions(desired, current, r)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `check "range"`) || !strings.Contains(warnings[0], "refused") {
+		t.Errorf("warnings = %v", warnings)
+	}
+	if got := desired.Tables[0].Checks[0].Expr; got != "a BETWEEN 0 AND 9" {
+		t.Errorf("declared text replaced with %q", got)
+	}
+	// The predicate rendered as stored, so it is no longer a change.
+	if got := desired.Tables[0].Indexes[0].Where; got != "a >= 1 AND a <= 3" {
+		t.Errorf("where = %q", got)
 	}
 }

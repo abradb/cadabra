@@ -58,6 +58,13 @@ type Expression struct {
 // expression. It must not change the database.
 type ExprRenderer interface {
 	// RenderExpressions returns the database's rendering of each expression on table t,
-	// in the form introspection reports, or "" for one it could not render.
-	RenderExpressions(t *schema.Table, exprs []Expression) ([]string, error)
+	// in the form introspection reports. An expression that can't be rendered safely
+	// gets an error instead.
+	RenderExpressions(t *schema.Table, exprs []Expression) ([]Rendering, error)
+}
+
+// Rendering is the database's rendering of one Expression.
+type Rendering struct {
+	Expr string // as the database would store it; "" when Err is set
+	Err  error  // why the expression could not be rendered
 }

@@ -2,8 +2,8 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,9 +16,14 @@ const renderTable = "cadabra_render"
 
 // RenderExpressions asks PostgreSQL how it would store each expression: it adds them
 // to an empty temporary copy of table t, reads them back the way introspection does,
-// and rolls everything back. An empty table means no row is checked or indexed, and the
-// copy only takes the lock that reading t's definition needs.
-func (p *PostgresProvider) RenderExpressions(t *schema.Table, exprs []provider.Expression) ([]string, error) {
+// and rolls everything back.
+//
+// Declared expressions are raw SQL pasted into ALTER TABLE ... CHECK (...) and CREATE
+// INDEX ... WHERE (...), and plan is expected not to change anything. So each one is
+// checked first (see checkExpression), and after each statement the temporary table
+// must have changed only by the one constraint or index added. An expression failing
+// either isn't rendered.
+func (p *PostgresProvider) RenderExpressions(t *schema.Table, exprs []provider.Expression) ([]provider.Rendering, error) {
 	ctx := context.Background()
 	tx, err := p.conn.Begin(ctx)
 	if err != nil {
@@ -26,57 +31,178 @@ func (p *PostgresProvider) RenderExpressions(t *schema.Table, exprs []provider.E
 	}
 	defer tx.Rollback(ctx)
 
+	// checkExpression reads string literals this way, so the server must too.
+	if err := execOne(ctx, tx, "SET LOCAL standard_conforming_strings = on"); err != nil {
+		return nil, err
+	}
+
 	source := quoteIdent(t.SchemaName) + "." + quoteIdent(t.Name)
 	if err := execOne(ctx, tx, fmt.Sprintf("CREATE TEMP TABLE %s (LIKE %s)", renderTable, source)); err != nil {
 		return nil, fmt.Errorf("creating a temporary copy of %s: %w", source, err)
 	}
+	var oid uint32
+	if err := tx.QueryRow(ctx, "SELECT 'pg_temp."+renderTable+"'::regclass::oid").Scan(&oid); err != nil {
+		return nil, err
+	}
 
-	out := make([]string, len(exprs))
+	out := make([]provider.Rendering, len(exprs))
 	for i, e := range exprs {
-		// Each expression in its own savepoint, so an invalid one doesn't stop the rest.
+		if err := expressionCheck(e.Expr); err != nil {
+			out[i].Err = fmt.Errorf("not sent to the database because %w", err)
+			continue
+		}
+		// Each expression in its own savepoint, so a failed one is undone and doesn't
+		// stop the rest.
 		if err := execOne(ctx, tx, "SAVEPOINT cadabra_render_expr"); err != nil {
 			return nil, err
 		}
-		rendered, err := renderOne(ctx, tx, i, e)
+		rendered, err := renderOne(ctx, tx, oid, i, e)
 		if err != nil {
+			out[i].Err = err
 			if err := execOne(ctx, tx, "ROLLBACK TO SAVEPOINT cadabra_render_expr"); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		out[i] = rendered
+		out[i].Expr = rendered
 	}
 	return out, nil
 }
 
-func renderOne(ctx context.Context, tx pgx.Tx, i int, e provider.Expression) (string, error) {
-	name := fmt.Sprintf("%s_%d", renderTable, i)
-	var rendered string
-	if e.Check {
-		if err := execOne(ctx, tx, fmt.Sprintf("ALTER TABLE pg_temp.%s ADD CONSTRAINT %s CHECK (%s)",
-			renderTable, quoteIdent(name), e.Expr)); err != nil {
-			return "", err
-		}
-		err := tx.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
-			WHERE conrelid = 'pg_temp.`+renderTable+`'::regclass AND conname = $1`, name).Scan(&rendered)
-		return schema.NormalizeCheckExpr(rendered), err
-	}
-	if err := execOne(ctx, tx, fmt.Sprintf("CREATE INDEX %s ON pg_temp.%s (%s) WHERE (%s)",
-		quoteIdent(name), renderTable, quoteCols(e.Columns), e.Expr)); err != nil {
+func renderOne(ctx context.Context, tx pgx.Tx, oid uint32, i int, e provider.Expression) (string, error) {
+	before, err := readTableShape(ctx, tx, oid)
+	if err != nil {
 		return "", err
 	}
-	err := tx.QueryRow(ctx, `SELECT pg_get_expr(ix.indpred, ix.indrelid) FROM pg_index ix
-		JOIN pg_class c ON c.oid = ix.indexrelid
-		WHERE ix.indrelid = 'pg_temp.`+renderTable+`'::regclass AND c.relname = $1`, name).Scan(&rendered)
+	want := before
+	name := fmt.Sprintf("%s_%d", renderTable, i)
+	var stmt string
+	if e.Check {
+		stmt = fmt.Sprintf("ALTER TABLE pg_temp.%s ADD CONSTRAINT %s CHECK (%s)", renderTable, quoteIdent(name), e.Expr)
+		want.Constraints++
+	} else {
+		stmt = fmt.Sprintf("CREATE INDEX %s ON pg_temp.%s (%s) WHERE (%s)", quoteIdent(name), renderTable, quoteCols(e.Columns), e.Expr)
+		want.Indexes++
+	}
+	if err := execOne(ctx, tx, stmt); err != nil {
+		return "", err
+	}
+	after, err := readTableShape(ctx, tx, oid)
+	if err != nil {
+		return "", err
+	}
+	if after != want {
+		return "", errors.New("adding it changed more of the temporary table than the one constraint or index")
+	}
+
+	var rendered string
+	if e.Check {
+		err = tx.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
+			WHERE conrelid = $1 AND conname = $2`, oid, name).Scan(&rendered)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT pg_get_expr(ix.indpred, ix.indrelid) FROM pg_index ix
+			JOIN pg_class c ON c.oid = ix.indexrelid
+			WHERE ix.indrelid = $1 AND c.relname = $2`, oid, name).Scan(&rendered)
+	}
 	return schema.NormalizeCheckExpr(rendered), err
 }
 
-// execOne runs a single statement with the extended protocol, which, unlike a plain
-// Exec without arguments, rejects a string holding more than one statement. Declared
-// expressions are raw SQL, so this keeps one from running anything else.
-func execOne(ctx context.Context, tx pgx.Tx, sql string) error {
-	if strings.TrimSpace(sql) == "" {
-		return nil
+// tableShape is what adding a check constraint or an index may change about the
+// temporary table: only one of the counts, by one.
+type tableShape struct {
+	Columns     string // name:type:not null of every column
+	Constraints int
+	Indexes     int
+	Inheritance int // parents and children
+	Owner       uint32
+	RowSecurity bool
+	Options     string
+	Triggers    int
+	Policies    int
+}
+
+func readTableShape(ctx context.Context, tx pgx.Tx, oid uint32) (tableShape, error) {
+	var s tableShape
+	err := tx.QueryRow(ctx, `SELECT
+		  COALESCE((SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || attnotnull, ',' ORDER BY attnum)
+		            FROM pg_attribute WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped), ''),
+		  (SELECT count(*) FROM pg_constraint WHERE conrelid = c.oid),
+		  (SELECT count(*) FROM pg_index WHERE indrelid = c.oid),
+		  (SELECT count(*) FROM pg_inherits WHERE inhrelid = c.oid OR inhparent = c.oid),
+		  c.relowner::int8, c.relrowsecurity, COALESCE(array_to_string(c.reloptions, ','), ''),
+		  (SELECT count(*) FROM pg_trigger WHERE tgrelid = c.oid),
+		  (SELECT count(*) FROM pg_policy WHERE polrelid = c.oid)
+		FROM pg_class c WHERE c.oid = $1`, oid).Scan(&s.Columns, &s.Constraints, &s.Indexes, &s.Inheritance,
+		&s.Owner, &s.RowSecurity, &s.Options, &s.Triggers, &s.Policies)
+	return s, err
+}
+
+// expressionCheck is checkExpression; tests replace it to exercise the checks behind it.
+var expressionCheck = checkExpression
+
+// checkExpression refuses an expression that could reach outside the parentheses it
+// is pasted into: one whose parentheses don't balance, or that contains a statement
+// separator or comment, outside string literals and quoted identifiers. Quoting this
+// scanner can't follow (dollar quoting, and $ generally) is refused too.
+func checkExpression(expr string) error {
+	depth := 0
+	for i := 0; i < len(expr); i++ {
+		switch c := expr[i]; {
+		case c == '\'' || c == '"':
+			// E'...' (E starting a token) is the only literal with backslash escapes,
+			// with standard_conforming_strings on.
+			escapes := c == '\'' && i > 0 && (expr[i-1] == 'E' || expr[i-1] == 'e') && (i < 2 || !isIdentByte(expr[i-2]))
+			end, ok := endOfQuoted(expr, i, c, escapes)
+			if !ok {
+				return errors.New("it has an unterminated quote")
+			}
+			i = end
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth < 0 {
+				return errors.New("it closes a parenthesis it didn't open")
+			}
+		case c == ';':
+			return errors.New("it contains ;")
+		case c == '-' && i+1 < len(expr) && expr[i+1] == '-',
+			c == '/' && i+1 < len(expr) && expr[i+1] == '*':
+			return errors.New("it contains a comment")
+		case c == '$':
+			return errors.New("it contains $")
+		}
 	}
+	if depth != 0 {
+		return errors.New("its parentheses don't balance")
+	}
+	return nil
+}
+
+// endOfQuoted returns the index of the quote closing the literal or identifier that
+// opens at start. A doubled quote is part of it, as is a backslash-escaped character
+// when escapes is set.
+func endOfQuoted(s string, start int, quote byte, escapes bool) (int, bool) {
+	for i := start + 1; i < len(s); i++ {
+		switch {
+		case escapes && s[i] == '\\':
+			i++
+		case s[i] == quote && i+1 < len(s) && s[i+1] == quote:
+			i++
+		case s[i] == quote:
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// isIdentByte reports whether c can be part of an unquoted identifier.
+func isIdentByte(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
+
+// execOne runs a single statement with the extended protocol, which, unlike a plain
+// Exec without arguments, rejects a string holding more than one statement.
+func execOne(ctx context.Context, tx pgx.Tx, sql string) error {
 	return tx.Conn().PgConn().ExecParams(ctx, sql, nil, nil, nil, nil).Read().Err
 }

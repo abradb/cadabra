@@ -78,18 +78,24 @@ func reconcileExpressions(desired, current *schema.Schema, r provider.ExprRender
 		if len(exprs) == 0 {
 			continue
 		}
-		rendered, err := r.RenderExpressions(ct, exprs)
-		if err != nil {
-			for _, d := range describe {
-				warnings = append(warnings, fmt.Sprintf("could not ask the database whether the declared %s is the same "+
-					"expression written differently (%v), so it is planned as a change. If it is the same, write it as "+
-					"stored, which is how cadabra inspect prints it", d, err))
-			}
-			continue
-		}
+		renderings, err := r.RenderExpressions(ct, exprs)
 		for i := range exprs {
-			apply[i](rendered[i])
+			// The declared text is replaced only by a clean rendering that matches.
+			switch {
+			case err != nil:
+				warnings = append(warnings, renderWarning(describe[i], err))
+			case renderings[i].Err != nil:
+				warnings = append(warnings, renderWarning(describe[i], renderings[i].Err))
+			default:
+				apply[i](renderings[i].Expr)
+			}
 		}
 	}
 	return warnings
+}
+
+func renderWarning(what string, err error) string {
+	return fmt.Sprintf("could not ask the database whether the declared %s is the same expression written "+
+		"differently (%v), so it is planned as a change. If it is the same, write it as stored, which is how "+
+		"cadabra inspect prints it", what, err)
 }

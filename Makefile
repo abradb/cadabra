@@ -10,7 +10,7 @@ test:
 	$(GO) test ./... -v
 
 test-integration:
-	$(GO) test -tags integration ./integration/... -v -count=1
+	$(GO) test -tags integration ./integration/... ./provider/postgres/ -v -count=1
 
 db-up:
 	$(GO) run ./integration/gencerts -dir integration/.certs
