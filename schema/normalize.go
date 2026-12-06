@@ -34,7 +34,7 @@ func NormalizeCheckExpr(expr string) string {
 		}
 		s = next
 	}
-	s = spaceRe.ReplaceAllString(strings.TrimSpace(s), " ")
+	s = mapOutsideQuotes(strings.TrimSpace(s), func(part string) string { return spaceRe.ReplaceAllString(part, " ") })
 	for wrapsWhole(s) {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
@@ -97,7 +97,15 @@ func stripBooleanOperandParens(s string) string {
 			if (before == "" || before == "(" || boolKeywordRe.MatchString(before)) &&
 				(after == "" || after == ")" || (boolKeywordRe.MatchString(after) && !strings.EqualFold(after, "NOT"))) &&
 				!hasTopLevelAndOr(s[open+1:i]) {
-				return s[:open] + strings.TrimSpace(s[open+1:i]) + s[i+1:]
+				// Keep words apart where the parentheses were: "not(a)" is "not a", not "nota".
+				left, inner, right := s[:open], strings.TrimSpace(s[open+1:i]), s[i+1:]
+				if left != "" && isWordChar(left[len(left)-1]) {
+					left += " "
+				}
+				if right != "" && isWordChar(right[0]) {
+					right = " " + right
+				}
+				return left + inner + right
 			}
 		}
 	}
@@ -166,10 +174,100 @@ func hasTopLevelAndOr(s string) bool {
 }
 
 // ExprEqual reports whether two SQL expressions (check constraints, index predicates)
-// are the same after normalization. Case is ignored outside string literals, since
-// MySQL reports keywords in lower case.
+// are the same after normalization. Beyond NormalizeCheckExpr, it ignores case and
+// spacing outside string literals, and treats the spellings the databases rewrite to
+// as equal: != and <>, PostgreSQL's ~~ operators and LIKE, = ANY (ARRAY[...]) and IN.
 func ExprEqual(a, b string) bool {
-	return lowerOutsideQuotes(NormalizeCheckExpr(a)) == lowerOutsideQuotes(NormalizeCheckExpr(b))
+	return exprKey(a) == exprKey(b)
+}
+
+var (
+	// likeOperatorRe matches PostgreSQL's spellings of LIKE, NOT LIKE, ILIKE and NOT ILIKE.
+	likeOperatorRe = regexp.MustCompile(`!~~\*|~~\*|!~~|~~`)
+	likeWords      = map[string]string{"!~~*": " not ilike ", "~~*": " ilike ", "!~~": " not like ", "~~": " like "}
+	// anyArrayRe matches PostgreSQL's rendering of IN and NOT IN (in a key, without spaces).
+	anyArrayRe = regexp.MustCompile(`(=any|<>all)\(\(?array\[([^\]]*)\]\)?\)`)
+	// notLikeRe matches MySQL's rendering of NOT LIKE: not x like y.
+	notLikeRe = regexp.MustCompile(`(^|[(\s])not ([a-z_][a-z0-9_.]*) (like|ilike) `)
+)
+
+// exprKey returns the form of an expression that ExprEqual compares.
+func exprKey(expr string) string {
+	s := lowerOutsideQuotes(NormalizeCheckExpr(expr))
+	s = mapOutsideQuotes(s, func(part string) string {
+		part = strings.ReplaceAll(part, "!=", "<>")
+		return likeOperatorRe.ReplaceAllStringFunc(part, func(op string) string { return likeWords[op] })
+	})
+	s = mapOutsideQuotes(s, func(part string) string {
+		return notLikeRe.ReplaceAllString(spaceRe.ReplaceAllString(part, " "), "$1$2 not $3 ")
+	})
+	s = compactSpaces(s)
+	s = anyArrayRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := anyArrayRe.FindStringSubmatch(m)
+		if sub[1] == "=any" {
+			return " in(" + sub[2] + ")"
+		}
+		return " not in(" + sub[2] + ")"
+	})
+	return compactSpaces(s)
+}
+
+// mapOutsideQuotes applies f to the parts of s outside string literals.
+func mapOutsideQuotes(s string, f func(string) string) string {
+	var b strings.Builder
+	start := 0
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\'' {
+			continue
+		}
+		if !inQuote {
+			b.WriteString(f(s[start:i]))
+			start = i
+		} else {
+			b.WriteString(s[start : i+1])
+			start = i + 1
+		}
+		inQuote = !inQuote
+	}
+	if inQuote {
+		b.WriteString(s[start:])
+	} else {
+		b.WriteString(f(s[start:]))
+	}
+	return b.String()
+}
+
+// compactSpaces removes whitespace outside string literals except a single space
+// between two words, so "a > 0" and "a>0", or "f(a, b)" and "f(a,b)", are the same.
+func compactSpaces(s string) string {
+	var b strings.Builder
+	inQuote := false
+	pendingSpace := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\'':
+			if pendingSpace && b.Len() > 0 && isWordChar(b.String()[b.Len()-1]) {
+				// A literal after a word, e.g. the introducer-free 'x' after "like".
+				b.WriteByte(' ')
+			}
+			pendingSpace = false
+			inQuote = !inQuote
+			b.WriteByte(c)
+		case inQuote:
+			b.WriteByte(c)
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			pendingSpace = true
+		default:
+			if pendingSpace && b.Len() > 0 && isWordChar(b.String()[b.Len()-1]) && isWordChar(c) {
+				b.WriteByte(' ')
+			}
+			pendingSpace = false
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 func lowerOutsideQuotes(s string) string {

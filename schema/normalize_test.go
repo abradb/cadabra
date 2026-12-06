@@ -26,6 +26,8 @@ func TestNormalizeCheckExpr(t *testing.T) {
 		{"lower(email) = email", "lower(email) = email"},
 		{"(a > 0) = (b > 0)", "(a > 0) = (b > 0)"},
 		{"  age   >  0 ", "age > 0"},
+		{"note = 'a  b'", "note = 'a  b'"}, // spacing inside literals is kept
+		{"NOT (a IS NULL)", "NOT a IS NULL"},
 	}
 	for _, c := range cases {
 		if got := NormalizeCheckExpr(c.in); got != c.want {
@@ -96,5 +98,43 @@ func TestExprEqual(t *testing.T) {
 	}
 	if ExprEqual("status = 'A'", "status = 'a'") {
 		t.Error("case inside string literals matters")
+	}
+}
+
+func TestExprEqual_DatabaseRenderings(t *testing.T) {
+	equal := [][2]string{
+		// declared, as the database reports it
+		{"status IN ('open','pending')", "((status)::text = ANY ((ARRAY['open'::character varying, 'pending'::character varying])::text[]))"},
+		{"status IN ('a', 'b')", "(status = ANY (ARRAY['a'::text, 'b'::text]))"},
+		{"status NOT IN ('a', 'b')", "(status <> ALL (ARRAY['a'::text, 'b'::text]))"},
+		{"status IN ('a', 'b')", "(status in ('a','b'))"}, // MySQL, after backticks and introducers are removed
+		{"email LIKE '%@example.com'", "(email ~~ '%@example.com'::text)"},
+		{"email NOT LIKE 'test%'", "(email !~~ 'test%'::text)"},
+		{"email NOT LIKE 'test%'", "(not((email like 'test%')))"},
+		{"name ILIKE 'a%'", "(name ~~* 'a%'::text)"},
+		{"status != 'void'", "((status)::text <> 'void'::text)"},
+		{"amount>0", "(amount > (0)::numeric)"},
+		{"COALESCE(amount, 0)>=0", "(COALESCE(amount, (0)::numeric) >= (0)::numeric)"},
+		{"coalesce(amount,0) >= 0", "(coalesce(amount,0) >= 0)"},
+		{"amount BETWEEN 0 AND 10", "(amount between 0 and 10)"},
+	}
+	for _, c := range equal {
+		if !ExprEqual(c[0], c[1]) {
+			t.Errorf("%q should equal %q\n  keys %q\n       %q", c[0], c[1], exprKey(c[0]), exprKey(c[1]))
+		}
+	}
+
+	different := [][2]string{
+		{"status IN ('a', 'b')", "status IN ('a', 'c')"},
+		{"status IN ('a', 'b')", "status NOT IN ('a', 'b')"},
+		{"email LIKE 'A%'", "email LIKE 'a%'"},
+		{"a > 0 OR b > 0", "a > 0 AND b > 0"},
+		{"note = 'x != y'", "note = 'x <> y'"},
+		{"note = 'a  b'", "note = 'a b'"},
+	}
+	for _, c := range different {
+		if ExprEqual(c[0], c[1]) {
+			t.Errorf("%q should not equal %q (key %q)", c[0], c[1], exprKey(c[0]))
+		}
 	}
 }
