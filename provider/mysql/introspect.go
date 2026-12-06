@@ -560,3 +560,44 @@ func isForeignKeyIndex(table *schema.Table, idx *schema.Index) bool {
 	}
 	return false
 }
+
+// ColumnViews returns the views that use a column. information_schema has the tables a
+// view uses (VIEW_TABLE_USAGE) but not the columns, so a view counts when its
+// definition, in which MySQL quotes every name, has the column's quoted name. A view
+// whose definition the user can't read counts too.
+func (p *MySQLProvider) ColumnViews(schemaName, table, column string) ([]string, error) {
+	database := schemaName
+	if database == "" || database == "public" {
+		database = p.database
+	}
+	rows, err := p.db.Query(
+		`SELECT u.VIEW_SCHEMA, u.VIEW_NAME, COALESCE(v.VIEW_DEFINITION, '')
+		 FROM information_schema.VIEW_TABLE_USAGE u
+		 LEFT JOIN information_schema.VIEWS v ON v.TABLE_SCHEMA = u.VIEW_SCHEMA AND v.TABLE_NAME = u.VIEW_NAME
+		 WHERE u.TABLE_SCHEMA = ? AND u.TABLE_NAME = ?
+		 ORDER BY u.VIEW_SCHEMA, u.VIEW_NAME`, database, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var views []string
+	quoted := strings.ToLower(backtick(column)) // names are case-insensitive
+	for rows.Next() {
+		var viewSchema, view, definition string
+		if err := rows.Scan(&viewSchema, &view, &definition); err != nil {
+			return nil, err
+		}
+		if definition != "" && !strings.Contains(strings.ToLower(definition), quoted) {
+			continue
+		}
+		if viewSchema != database {
+			view = viewSchema + "." + view
+		}
+		views = append(views, view)
+	}
+	return views, rows.Err()
+}
+
+// ViewsBlockColumnChanges is false: MySQL drops a column a view uses, and the view fails
+// when it is read until a column of that name exists again.
+func (p *MySQLProvider) ViewsBlockColumnChanges() bool { return false }

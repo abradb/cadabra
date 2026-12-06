@@ -88,6 +88,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	// 2. Get current state
 	var current *schema.Schema
 	var warnings []string
+	var live provider.Provider // connected when the current state is read from the database
 
 	if p.SQLOnly {
 		// SQL-only mode: assume empty database
@@ -131,6 +132,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			}
 		} else {
 			defer prov.Close()
+			live = prov
 
 			// Determine which schemas to introspect
 			schemaNames := collectSchemaNames(desired)
@@ -151,6 +153,13 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		return nil, err
 	}
 	ops := schema.Diff(desired, current)
+	if r, ok := live.(provider.ViewReader); ok {
+		viewWarnings, err := checkViews(ops, r)
+		if err != nil {
+			return nil, err
+		}
+		warnings = append(warnings, viewWarnings...)
+	}
 	warnings = append(warnings, computedWarnings(ops)...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 
@@ -334,6 +343,73 @@ func computedWarnings(ops []schema.Operation) []string {
 		out = append(out, fmt.Sprintf("the computed expression of column %q of table %q differs from the database's (%s). "+
 			"If it is the same expression written differently, write it as stored, which is how cadabra inspect prints it, "+
 			"or every plan will change the column", new.Name, op.Table, *old.Computed))
+	}
+	return out
+}
+
+// checkViews finds the views that use a column the plan drops, drops and adds back, or
+// (where the database refuses it with views) changes the type of. cadabra doesn't manage
+// views, so where the database refuses the change (PostgreSQL), it returns an error
+// asking to drop the views around the change, rather than plan an apply that fails.
+// Elsewhere (MySQL) it returns warnings, as the views fail when read until the column
+// exists again. It runs catalog queries only.
+func checkViews(ops []schema.Operation, r provider.ViewReader) ([]string, error) {
+	blocks := r.ViewsBlockColumnChanges()
+	var warnings, problems []string
+	for _, op := range ops {
+		var column, change string
+		switch {
+		case op.Type == schema.OpDropColumn && op.Rebuild:
+			column, change = op.Column.Name, "is dropped and added back, because the database can't change it in place"
+		case op.Type == schema.OpDropColumn:
+			column, change = op.Column.Name, "is dropped"
+		case op.Type == schema.OpAlterColumn && blocks && !op.OldColumn.Type.Equal(op.NewColumn.Type):
+			column, change = op.NewColumn.Name, "changes type"
+		default:
+			continue
+		}
+		views, err := r.ColumnViews(orPublic(op.SchemaName), op.Table, column)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not check which views use column %q of table %s: %v",
+				column, tableLabel(op), err))
+			continue
+		}
+		if len(views) == 0 {
+			continue
+		}
+		used := fmt.Sprintf("column %q of table %s %s, and %s %s %s it", column, tableLabel(op), change,
+			plural(len(views), "view", "views"), strings.Join(quoteAll(views), ", "), plural(len(views), "uses", "use"))
+		them := plural(len(views), "it", "them")
+		switch {
+		case blocks:
+			problems = append(problems, used)
+		case op.Rebuild:
+			warnings = append(warnings, fmt.Sprintf("%s. MySQL allows this, and reading %s works again once the column is "+
+				"added back, but fails in between, and keeps failing if apply stops before the column is added back", used, them))
+		default:
+			warnings = append(warnings, fmt.Sprintf("%s. MySQL allows this, but reading %s fails afterwards. "+
+				"cadabra doesn't manage views: change or drop %s", used, them, them))
+		}
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("%s.\nThe database refuses to drop a column a view uses, or to change its type, and cadabra "+
+			"doesn't manage views. Drop the views (and any views that use them) before applying this plan, and create them "+
+			"again afterwards", strings.Join(problems, ".\n"))
+	}
+	return warnings, nil
+}
+
+func orPublic(schemaName string) string {
+	if schemaName == "" {
+		return "public"
+	}
+	return schemaName
+}
+
+func quoteAll(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = fmt.Sprintf("%q", n)
 	}
 	return out
 }

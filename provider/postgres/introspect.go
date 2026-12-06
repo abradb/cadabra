@@ -512,3 +512,41 @@ func fkActionName(code string) string {
 var _ interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 } = (*pgx.Conn)(nil)
+
+// ColumnViews returns the views and materialized views that use a column directly, read
+// from pg_depend: a view's rewrite rule depends on each column it uses. Views that use
+// those views depend on the column through them, and are not listed.
+func (p *PostgresProvider) ColumnViews(schemaName, table, column string) ([]string, error) {
+	rows, err := p.conn.Query(context.Background(),
+		`SELECT DISTINCT vn.nspname, v.relname
+		 FROM pg_depend d
+		 JOIN pg_rewrite r ON r.oid = d.objid
+		 JOIN pg_class v ON v.oid = r.ev_class
+		 JOIN pg_namespace vn ON vn.oid = v.relnamespace
+		 JOIN pg_class t ON t.oid = d.refobjid
+		 JOIN pg_namespace tn ON tn.oid = t.relnamespace
+		 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+		 WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass
+		   AND tn.nspname = $1 AND t.relname = $2 AND a.attname = $3 AND v.oid <> t.oid
+		 ORDER BY 1, 2`, schemaName, table, column)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var views []string
+	for rows.Next() {
+		var viewSchema, view string
+		if err := rows.Scan(&viewSchema, &view); err != nil {
+			return nil, err
+		}
+		if viewSchema != schemaName {
+			view = viewSchema + "." + view
+		}
+		views = append(views, view)
+	}
+	return views, rows.Err()
+}
+
+// ViewsBlockColumnChanges is true: PostgreSQL refuses to drop a column a view uses, or
+// to change its type.
+func (p *PostgresProvider) ViewsBlockColumnChanges() bool { return true }

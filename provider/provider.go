@@ -71,6 +71,21 @@ type ExprRenderer interface {
 	RenderExpressions(t *schema.Table, exprs []Expression) ([]Rendering, error)
 }
 
+// ViewReader is implemented by providers that can list the views that use a column,
+// with catalog queries only. The planner uses it for columns a plan drops or changes in
+// a way a view that uses them may not allow.
+type ViewReader interface {
+	// ColumnViews returns the views and materialized views that use a column of a
+	// table, by name, qualified with their schema (on MySQL, database) when it isn't
+	// the table's.
+	ColumnViews(schemaName, table, column string) ([]string, error)
+
+	// ViewsBlockColumnChanges reports whether the database refuses to drop a column a
+	// view uses, or to change its type, as PostgreSQL does. MySQL allows both, and a
+	// view that uses a dropped column fails when it is next read.
+	ViewsBlockColumnChanges() bool
+}
+
 // Rendering is the database's rendering of one Expression.
 type Rendering struct {
 	Expr string // as the database would store it; "" when Err is set
