@@ -201,8 +201,9 @@ func generateAlterColumn(op schema.Operation) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.HasPrefix(newCol.Type.Generic, "enum.") {
-			// Text columns have no implicit cast to an enum, so cast explicitly.
+		if strings.HasPrefix(newCol.Type.Generic, "enum.") || needsUsing(oldCol.Type, newCol.Type) {
+			// No implicit or assignment cast exists (e.g. text to integer, or to an
+			// enum), so convert explicitly. Rows whose value doesn't convert fail.
 			alter(fmt.Sprintf("TYPE %s USING %s::%s", newType, colName, newType))
 		} else {
 			alter("TYPE " + newType)
@@ -558,4 +559,30 @@ func ptrStr(p *string) string {
 // GenerateSQL.
 func IsAddEnumValue(stmt string) bool {
 	return strings.HasPrefix(stmt, "ALTER TYPE ") && strings.Contains(stmt, " ADD VALUE ")
+}
+
+var (
+	stringTypes  = map[string]bool{"text": true, "varchar": true, "char": true}
+	integerTypes = map[string]bool{"integer": true, "int": true, "bigint": true, "smallint": true, "serial": true, "bigserial": true}
+)
+
+// needsUsing reports whether PostgreSQL needs a USING clause to change a column from one
+// generic type to another: from a string type to any other type, and between integers
+// and booleans. Other changes use the assignment cast, which is stricter than an
+// explicit one: it rejects a value too long for a shorter varchar, where an explicit
+// cast would cut it short.
+func needsUsing(from, to schema.ColumnType) bool {
+	if from.Native != nil || to.Native != nil {
+		return false
+	}
+	f, t := strings.ToLower(from.Generic), strings.ToLower(to.Generic)
+	switch {
+	case stringTypes[f]:
+		return !stringTypes[t]
+	case integerTypes[f] && (t == "boolean" || t == "bool"):
+		return true
+	case (f == "boolean" || f == "bool") && integerTypes[t]:
+		return true
+	}
+	return false
 }

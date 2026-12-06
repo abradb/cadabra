@@ -448,3 +448,33 @@ func TestGenerateSQL_AddEnumValuesFirst(t *testing.T) {
 		t.Errorf("statements = %q", stmts)
 	}
 }
+
+func TestGenerateSQL_TypeChangeUsing(t *testing.T) {
+	g := func(generic string, params ...string) schema.ColumnType {
+		return schema.ColumnType{Generic: generic, Parameters: params}
+	}
+	tests := []struct {
+		from, to schema.ColumnType
+		want     string
+	}{
+		{g("text"), g("integer"), `TYPE INTEGER USING "c"::INTEGER;`},
+		{g("varchar", "20"), g("uuid"), `TYPE UUID USING "c"::UUID;`},
+		{g("integer"), g("boolean"), `TYPE BOOLEAN USING "c"::BOOLEAN;`},
+		{g("boolean"), g("smallint"), `TYPE SMALLINT USING "c"::SMALLINT;`},
+		// The assignment cast is used, which rejects values that don't fit instead of
+		// cutting them short.
+		{g("varchar", "255"), g("varchar", "50"), `TYPE VARCHAR(50);`},
+		{g("integer"), g("bigint"), `TYPE BIGINT;`},
+		{g("integer"), g("text"), `TYPE TEXT;`},
+	}
+	for _, tt := range tests {
+		stmts, err := GenerateSQL([]schema.Operation{{Type: schema.OpAlterColumn, Table: "t", SchemaName: "public",
+			OldColumn: &schema.Column{Name: "c", Type: tt.from}, NewColumn: &schema.Column{Name: "c", Type: tt.to}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stmts) != 1 || !strings.HasSuffix(stmts[0], tt.want) {
+			t.Errorf("%s -> %s: got %q, want suffix %q", tt.from.String(), tt.to.String(), stmts, tt.want)
+		}
+	}
+}
