@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/abradb/cadabra/compare/v0.8.0...v0.9.0) (2026-12-07)
+
+
+### Features
+
+* lint planned changes and the declared schema ([249791d](https://github.com/abradb/cadabra/commit/249791d5a023589cc305cd465019b8b6d5a106f6))
+* report MySQL primary key drops that copy the table ([063c449](https://github.com/abradb/cadabra/commit/063c449feb8e165ec07806b13e183b48ce771d09))
+
+
+### Bug Fixes
+
+* build INVALID PostgreSQL indexes again ([887f837](https://github.com/abradb/cadabra/commit/887f8371c8a8926708b34e0a881f6ec95a581557))
+* escape control characters in lint output ([8205dc5](https://github.com/abradb/cadabra/commit/8205dc54f9658e0cf67b60a00a8212a8461c72e2))
+* report a foreign key a column change leaves without an index ([49b488e](https://github.com/abradb/cadabra/commit/49b488eae9bf147e2ebfd0560bfddf4c665fce5a))
+* report MySQL computed expression changes as table copies ([50524d9](https://github.com/abradb/cadabra/commit/50524d9042dbb67260203722fcddb0a3e05db505))
+* report timestamp to timestamptz changes as table rewrites ([cd12305](https://github.com/abradb/cadabra/commit/cd12305756eeecf0bc371fac503665c4164445bb))
+
 ## [0.8.0](https://github.com/abradb/cadabra/compare/v0.7.0...v0.8.0) (2026-12-07)
 
 
