@@ -174,6 +174,17 @@ func (c *checker) addColumn(op schema.Operation) {
 	}
 }
 
+// timeZoneChange reports whether a type change is between timestamp and timestamptz,
+// in either direction, and whether either type has a precision. PostgreSQL rewrites the
+// table for such a change, except when neither has a precision and the session's
+// TimeZone is UTC, which plan doesn't know.
+func timeZoneChange(from, to schema.ColumnType) (change, precision bool) {
+	f, fp, ok1 := genericOf(from)
+	t, tp, ok2 := genericOf(to)
+	change = ok1 && ok2 && (f == "timestamp" && t == "timestamptz" || f == "timestamptz" && t == "timestamp")
+	return change, len(fp) > 0 || len(tp) > 0
+}
+
 func (c *checker) alterColumn(op schema.Operation, current *schema.Table, d schema.Dialect) {
 	old, new := op.OldColumn, op.NewColumn
 	k := qualifiedIdent(op.SchemaName, op.Table)
@@ -185,6 +196,11 @@ func (c *checker) alterColumn(op schema.Operation, current *schema.Table, d sche
 			f.Message = fmt.Sprintf("Changing the type from %s to %s makes PostgreSQL rewrite the table and rebuild "+
 				"its indexes, under an ACCESS EXCLUSIVE lock that blocks reads and writes until it is done.",
 				old.Type.String(), new.Type.String())
+			if tz, precision := timeZoneChange(old.Type, new.Type); tz && !precision {
+				f.Message = fmt.Sprintf("Changing the type from %s to %s makes PostgreSQL rewrite the table and "+
+					"rebuild its indexes, under an ACCESS EXCLUSIVE lock that blocks reads and writes until it is "+
+					"done, unless the TimeZone of the session that applies it is UTC.", old.Type.String(), new.Type.String())
+			}
 			f.Fix = "Add a new column of the new type, fill it in batches (and keep it filled, e.g. with a trigger), " +
 				"then switch to it; or apply in a maintenance window."
 			c.report(f)
@@ -400,9 +416,8 @@ func genericOf(ct schema.ColumnType) (name string, params []string, ok bool) {
 // rewriting the table: to the same type, a longer or unlimited varchar or text, a
 // numeric with more digits and the same scale or without limits, or a time or timestamp
 // with more fractional digits. A change of or to a native type isn't known, so it
-// counts as in place. Between timestamp and timestamptz, PostgreSQL rewrites the table
-// unless the session's TimeZone is UTC, which plan doesn't know, so that counts as in
-// place too.
+// counts as in place. A change between timestamp and timestamptz rewrites the table (see
+// timeZoneChange).
 func pgTypeChangeInPlace(from, to schema.ColumnType) bool {
 	f, fp, ok1 := genericOf(from)
 	t, tp, ok2 := genericOf(to)
@@ -426,8 +441,6 @@ func pgTypeChangeInPlace(from, to schema.ColumnType) bool {
 			return false
 		}
 		return scale(fp) == scale(tp) && atoi(tp[0]) >= atoi(fp[0])
-	case f == "timestamp" && t == "timestamptz", f == "timestamptz" && t == "timestamp":
-		return timeDigits(tp) >= timeDigits(fp)
 	case f == t && (f == "timestamp" || f == "timestamptz" || f == "time" || f == "timetz"):
 		return timeDigits(tp) >= timeDigits(fp)
 	}

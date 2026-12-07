@@ -418,7 +418,9 @@ func TestPgTypeChangeInPlace(t *testing.T) {
 		{"serial", "integer", true},
 		{"timestamp(3)", "timestamp(6)", true},
 		{"timestamp(6)", "timestamp(3)", false},
-		{"timestamp", "timestamptz", true}, // unless the session's TimeZone isn't UTC: not reported
+		{"timestamp", "timestamptz", false}, // rewrites unless the session's TimeZone is UTC
+		{"timestamptz", "timestamp", false},
+		{"timestamp(3)", "timestamptz(3)", false}, // rewrites even when it is UTC
 		{"json", "jsonb", false},
 		{`native("integer[]")`, `native("bigint[]")`, true}, // not known: not reported
 	} {

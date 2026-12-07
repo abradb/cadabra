@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -60,6 +61,8 @@ table "users" {
   column "price" { type = "numeric(10,2)" }
   column "seen" { type = "timestamp(3)" }
   column "code" { type = text }
+  column "ts_p" { type = "timestamp(3)" }
+  column "ts_n" { type = timestamp }
 }
 `
 
@@ -75,6 +78,8 @@ table "users" {
   column "price" { type = "numeric(12,2)" }
   column "seen" { type = "timestamp(6)" }
   column "code" { type = "varchar(10)" }
+  column "ts_p" { type = "timestamptz(3)" }
+  column "ts_n" { type = timestamp }
   column "token" {
     type = uuid
     default = "gen_random_uuid()"
@@ -111,15 +116,49 @@ func TestPostgres_Lint_RewritesMatchServer(t *testing.T) {
 
 	ctx := context.Background()
 	conn := pgConnect(t, cfg)
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, `INSERT INTO users VALUES (1, 'a@b.c', 30, 'ab', 9.5, now(), 'xy')`); err != nil {
+	if _, err := conn.Exec(ctx, `INSERT INTO users VALUES (1, 'a@b.c', 30, 'ab', 9.5, now(), 'xy', now(), now())`); err != nil {
 		t.Fatal(err)
 	}
+	conn.Close(ctx)
 
+	// The test server's TimeZone is UTC, where timestamp(3) to timestamptz(3) still
+	// rewrites the table.
 	writeProject(t, dir, "postgres", cfg, pgLintChanged)
-	change := plan(t, dir)
+	got := requireRewritesMatch(t, cfg, plan(t, dir))
+	if expected := "age,code,ident,nick,seq,token,total,ts_p"; got != expected {
+		t.Errorf("lint reports rewrites for %q, want %q", got, expected)
+	}
+	requireNoChanges(t, plan(t, dir))
 
-	// Run the statements one at a time, noting which rewrite the table.
+	// Without a precision, timestamp to timestamptz rewrites the table when the TimeZone
+	// isn't UTC.
+	admin := pgConnect(t, cfg)
+	if _, err := admin.Exec(ctx, fmt.Sprintf(`ALTER DATABASE %q SET TimeZone = 'America/New_York'`, cfg["name"])); err != nil {
+		t.Fatal(err)
+	}
+	admin.Close(ctx)
+	writeProject(t, dir, "postgres", cfg, strings.Replace(pgLintChanged, `column "ts_n" { type = timestamp }`,
+		`column "ts_n" { type = timestamptz }`, 1))
+	change := plan(t, dir)
+	if got := requireRewritesMatch(t, cfg, change); got != "ts_n" {
+		t.Errorf("lint reports rewrites for %q, want ts_n", got)
+	}
+	for _, f := range change.Lint {
+		if f.Rule == "lock/column-type-change" && !strings.Contains(f.Message, "unless the TimeZone of the session") {
+			t.Errorf("the finding should say when the change doesn't rewrite the table: %s", f.Message)
+		}
+	}
+	requireNoChanges(t, plan(t, dir))
+}
+
+// requireRewritesMatch runs a plan's statements one at a time on a new connection,
+// noting which rewrite the users table, and requires lint to report a rewrite for
+// exactly those columns. It returns them.
+func requireRewritesMatch(t *testing.T, cfg map[string]string, change *planner.Plan) string {
+	t.Helper()
+	ctx := context.Background()
+	conn := pgConnect(t, cfg)
+	defer conn.Close(ctx)
 	columnRe := regexp.MustCompile(`(?:ALTER COLUMN|ADD COLUMN) "([^"]+)"`)
 	rewritten := map[string]bool{}
 	relfile := func() uint32 {
@@ -143,10 +182,7 @@ func TestPostgres_Lint_RewritesMatchServer(t *testing.T) {
 		t.Errorf("lint reports rewrites for %q, PostgreSQL rewrote the table for %q\nSQL:\n%s", got, want,
 			strings.Join(change.SQL, "\n"))
 	}
-	if expected := "age,code,ident,nick,seq,token,total"; got != expected {
-		t.Errorf("lint reports rewrites for %q, want %q", got, expected)
-	}
-	requireNoChanges(t, plan(t, dir))
+	return got
 }
 
 // The fixes lint suggests on PostgreSQL work: an index created concurrently, and a check
