@@ -44,7 +44,7 @@ AS $$SELECT 1$$;`,
 RETURNS int
 LANGUAGE "plpython3u"
 AS $$return 1$$;`,
-		`SET LOCAL check_function_bodies TO DEFAULT;`,
+		`SET LOCAL check_function_bodies = on;`,
 		`SELECT pg_catalog.plpgsql_validator('"app"."a""b"(integer, text)'::pg_catalog.regprocedure::pg_catalog.oid);`,
 		`SELECT pg_catalog.fmgr_sql_validator('"s"()'::pg_catalog.regprocedure::pg_catalog.oid);`,
 	}

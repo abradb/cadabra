@@ -12,16 +12,20 @@ import (
 // functions it uses exist. A plan creates functions before the tables whose defaults,
 // checks and views may call them, so a function can't count on the tables it uses
 // existing yet. As pg_dump does, the plan turns check_function_bodies off for its
-// transaction, and once everything is created, turns it back to the session's setting
-// and runs the validator of each SQL and PL/pgSQL routine it created or replaced, so a
-// body that doesn't compile still fails the apply, which rolls back.
+// transaction, and once everything is created, turns it on and runs the validator of
+// each SQL and PL/pgSQL routine it created or replaced, so a body that doesn't compile
+// still fails the apply, which rolls back. It turns it on, rather than back to the
+// session's setting, so that the check runs also for a role or database whose default
+// is off. Other languages' validators are not run: those of untrusted languages compile
+// the body, which can run code (a Perl BEGIN block), so their bodies are checked when
+// they are first called, as after a pg_dump restore.
 const (
-	checkBodiesOff   = "SET LOCAL check_function_bodies = off;"
-	checkBodiesReset = "SET LOCAL check_function_bodies TO DEFAULT;"
+	checkBodiesOff = "SET LOCAL check_function_bodies = off;"
+	checkBodiesOn  = "SET LOCAL check_function_bodies = on;"
 )
 
 // validators are the languages whose bodies the plan checks after creating them, with
-// the function that checks one.
+// the function that checks one: the languages every database has.
 var validators = map[string]string{
 	"sql":     "pg_catalog.fmgr_sql_validator",
 	"plpgsql": "pg_catalog.plpgsql_validator",
@@ -43,7 +47,7 @@ func routineStatements(ops []schema.Operation) (before, after []string) {
 		}
 	}
 	if len(before) > 0 {
-		after = append([]string{checkBodiesReset}, after...)
+		after = append([]string{checkBodiesOn}, after...)
 	}
 	return before, after
 }

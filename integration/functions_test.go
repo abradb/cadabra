@@ -472,3 +472,22 @@ function "answer" {
 		t.Errorf("warnings: %v", result.Warnings)
 	}
 }
+
+// The apply checks the bodies it created also when the database turns
+// check_function_bodies off by default.
+func TestPostgres_FunctionBodiesCheckedWhenDefaultOff(t *testing.T) {
+	cfg := newPostgresDB(t)
+	pgExec(t, cfg, `ALTER DATABASE "`+cfg["name"]+`" SET check_function_bodies = off`)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, `
+function "broken" {
+  language = "plpgsql"
+  returns  = "integer"
+  body     = "BEGIN RETURN 1 END"
+}
+`)
+	if err := plannerFor(dir).ApplyPlan(plan(t, dir)); err == nil || !strings.Contains(err.Error(), "syntax error") {
+		t.Fatalf("apply: %v", err)
+	}
+	requireOps(t, plan(t, dir), schema.OpCreateFunction)
+}
