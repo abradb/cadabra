@@ -675,3 +675,20 @@ func TestCopyConstraintNames(t *testing.T) {
 		t.Errorf("collations not recorded: %q, %q", tbl.IntrospectedCollation, tbl.Columns[2].IntrospectedCollation)
 	}
 }
+
+// An INVALID index is built again, even when it is declared as it is.
+func TestDiff_InvalidIndexRebuilt(t *testing.T) {
+	cols := []*Column{{Name: "email", Type: ColumnType{Generic: "text"}}}
+	desired := &Schema{Database: DatabaseConfig{Type: "postgres"}, Tables: []*Table{{Name: "users", SchemaName: "public",
+		Columns: cols, Indexes: []*Index{{Name: "idx_email", Columns: []string{"email"}, Unique: true}}}}}
+	current := &Schema{Tables: []*Table{{Name: "users", SchemaName: "public", Columns: cols,
+		Indexes: []*Index{{Name: "idx_email", Columns: []string{"email"}, Unique: true, Invalid: true}}}}}
+	ops := Diff(desired, current)
+	if len(ops) != 2 || ops[0].Type != OpDropIndex || !ops[0].Index.Invalid || ops[1].Type != OpAddIndex {
+		t.Fatalf("ops: %+v", ops)
+	}
+	current.Tables[0].Indexes[0].Invalid = false
+	if ops := Diff(desired, current); len(ops) != 0 {
+		t.Errorf("a valid index planned changes: %+v", ops)
+	}
+}

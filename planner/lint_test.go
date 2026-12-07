@@ -65,3 +65,19 @@ func TestFormatPlan_Lint(t *testing.T) {
 		t.Errorf("lint should come before the SQL:\n%s", out)
 	}
 }
+
+func TestInvalidIndexWarnings(t *testing.T) {
+	invalid := &schema.Index{Name: "idx_email", Columns: []string{"email"}, Invalid: true}
+	other := &schema.Index{Name: "idx_x_ccnew", Columns: []string{"x"}, Invalid: true}
+	ops := []schema.Operation{
+		{Type: schema.OpDropIndex, Table: "users", SchemaName: "public", Index: invalid},
+		{Type: schema.OpDropIndex, Table: "users", SchemaName: "public", Index: other},
+		{Type: schema.OpDropIndex, Table: "users", SchemaName: "public", Index: &schema.Index{Name: "valid"}},
+		{Type: schema.OpAddIndex, Table: "users", SchemaName: "public", Index: &schema.Index{Name: "idx_email"}},
+	}
+	w := invalidIndexWarnings(ops)
+	if len(w) != 2 || !strings.Contains(w[0], `index "idx_email" of table "users" is INVALID`) ||
+		!strings.Contains(w[0], "builds it again") || !strings.Contains(w[1], "as your files don't declare it") {
+		t.Errorf("warnings:\n%s", strings.Join(w, "\n"))
+	}
+}

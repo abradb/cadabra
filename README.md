@@ -704,6 +704,8 @@ Types without a generic equivalent are written as `native("...")`, e.g. `native(
 
 `inspect` writes views, materialized views (with their indexes), sequences, extensions, functions, procedures and triggers too, each query and body as the database stores it (see [Functions and procedures](#functions-and-procedures) for what it leaves out). On PostgreSQL it writes a query in the form PostgreSQL stores unchanged, so `inspect` reads the same from a database built from its output: it asks the database for this the way `plan` compares queries, in a transaction it rolls back. On MySQL it leaves out the database name and backticks that aren't needed, so the output applies to a database of another name.
 
+An `INVALID` index on PostgreSQL, left by a failed `CREATE INDEX CONCURRENTLY` or `REINDEX CONCURRENTLY`, is written as declared, with a warning: `plan` drops it and builds it again (see [Indexes and CONCURRENTLY](#indexes-and-concurrently)).
+
 Some indexes can't be declared in an `index` block: indexes on expressions (e.g. `lower(email)`), non-B-tree indexes (GIN, GiST, FULLTEXT, ...), and indexes with `INCLUDE` columns, `DESC` columns, prefix lengths or non-default operator classes or collations. `inspect` leaves them out and prints a warning to stderr. `plan` and `apply` never drop or change them, and declaring an index with the same name is an error. Virtual computed columns on PostgreSQL 18 and later are written as plain columns, with a warning.
 
 ### `cadabra convert`
@@ -840,7 +842,7 @@ The `lint` block and `lint_ignore` blocks are in the schema files, so a pull req
 
 ### Indexes and CONCURRENTLY
 
-On PostgreSQL, `apply` runs the whole plan in one transaction, so that a failed apply changes nothing, and `CREATE INDEX CONCURRENTLY` can't run in a transaction. cadabra therefore builds indexes without `CONCURRENTLY`, and `lock/index-not-concurrent` reports each one on an existing table, with the statement to run by hand first. The next `plan` finds the index and plans nothing for it. If `CREATE INDEX CONCURRENTLY` fails, it leaves an `INVALID` index behind, which cadabra reads like any other index: drop it with `DROP INDEX CONCURRENTLY` and create it again before you plan. Checks and foreign keys work the same way, with `NOT VALID` and `VALIDATE CONSTRAINT`, which their findings show. An option for `apply` to build indexes concurrently itself, after the transaction, is not part of this version.
+On PostgreSQL, `apply` runs the whole plan in one transaction, so that a failed apply changes nothing, and `CREATE INDEX CONCURRENTLY` can't run in a transaction. cadabra therefore builds indexes without `CONCURRENTLY`, and `lock/index-not-concurrent` reports each one on an existing table, with the statement to run by hand first. The next `plan` finds the index and plans nothing for it. If `CREATE INDEX CONCURRENTLY` fails (for a unique index, on duplicate rows), it leaves an `INVALID` index behind, which PostgreSQL doesn't use for queries or to enforce uniqueness. `plan` warns about it, naming it, and plans to drop it and build it again in apply's transaction, which fails and changes nothing while the rows still break it; an `INVALID` index your files don't declare is dropped. To build it again without blocking writes, fix the rows, run `DROP INDEX CONCURRENTLY` and `CREATE INDEX CONCURRENTLY` by hand, and plan again. Checks and foreign keys work the same way, with `NOT VALID` and `VALIDATE CONSTRAINT`, which their findings show. An option for `apply` to build indexes concurrently itself, after the transaction, is not part of this version.
 
 ## Global Flags
 
@@ -868,6 +870,7 @@ Changes after 0.8 that can show up in your plans:
 
 - **Lint findings in plan output.** `plan` and `apply` lint the plan's changes (see [Linting](#linting)) and list the findings after the plan's summary and its destructive and privilege warnings, before the generated SQL, under a `Lint:` heading. A plan without changes shows none. Exit codes don't change: lint findings make `plan` or `apply` fail only with `--lint-fail-on`.
 - **JSON.** `plan --format-json` (and `--out`) has two new fields, `lint` and `lint_suppressed`, only when they aren't empty. The other fields are as before.
+- **INVALID indexes on PostgreSQL.** An index a failed `CREATE INDEX CONCURRENTLY` or `REINDEX CONCURRENTLY` left `INVALID` was read as a normal index, so `plan` planned nothing for it. `plan` now warns about it and drops it and, if your files declare it, builds it again (see [Indexes and CONCURRENTLY](#indexes-and-concurrently)).
 - **New blocks.** `lint` and `lint_ignore` blocks are new. Older versions of cadabra can't read files that have them.
 
 ## Upgrading from 0.7

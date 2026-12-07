@@ -452,7 +452,7 @@ func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table
 		if !exists {
 			continue
 		}
-		if indexesEqual(di, ci, d) && !usesAny(ci.Columns, rebuilt) && !exprUsesAny(ci.Where, rebuilt, d) {
+		if !ci.Invalid && indexesEqual(di, ci, d) && !usesAny(ci.Columns, rebuilt) && !exprUsesAny(ci.Where, rebuilt, d) {
 			continue
 		}
 		ops = append(ops, Operation{

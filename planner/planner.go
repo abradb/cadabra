@@ -226,6 +226,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.SQLMode))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 	warnings = append(warnings, sequenceWarnings(ops)...)
+	warnings = append(warnings, invalidIndexWarnings(ops)...)
 	warnings = append(warnings, definerWarnings(ops, current.User)...)
 	warnings = append(warnings, functionWarnings(ops, desired, current)...)
 	warnings = append(warnings, routineDefinerWarnings(ops, desired.Database.Type, current.User)...)
@@ -762,6 +763,40 @@ func constraintNameWarnings(ops []schema.Operation, dbType string) []string {
 			}
 			unknown(fmt.Sprintf("unique constraint on column %q", op.OldColumn.Name), op.Table, assumed)
 		}
+	}
+	return out
+}
+
+// invalidIndexWarnings names each INVALID index the plan drops, which a failed CREATE
+// INDEX CONCURRENTLY or REINDEX CONCURRENTLY left behind, and says how the plan
+// replaces it.
+func invalidIndexWarnings(ops []schema.Operation) []string {
+	var out []string
+	for _, op := range ops {
+		if op.Type != schema.OpDropIndex || !op.Index.Invalid {
+			continue
+		}
+		owner := "table " + tableLabel(op)
+		if op.View != nil {
+			owner = fmt.Sprintf("%s %q", op.View.Kind(), op.View.Label())
+		}
+		rebuilt := false
+		for _, other := range ops {
+			if other.Type == schema.OpAddIndex && other.Index.Name == op.Index.Name && other.Table == op.Table &&
+				orPublic(other.SchemaName) == orPublic(op.SchemaName) {
+				rebuilt = true
+			}
+		}
+		what := "This plan drops it, as your files don't declare it"
+		if rebuilt {
+			what = "This plan drops it and builds it again in apply's transaction, which blocks writes to the table " +
+				"while it is built, and fails, changing nothing, if the rows break a unique index. To build it again " +
+				"without blocking writes, run DROP INDEX CONCURRENTLY and CREATE INDEX CONCURRENTLY by hand, after " +
+				"fixing any duplicates, then plan again"
+		}
+		out = append(out, fmt.Sprintf("index %q of %s is INVALID: a CREATE INDEX CONCURRENTLY or REINDEX CONCURRENTLY "+
+			"failed and left it behind, and PostgreSQL doesn't use it for queries or to enforce uniqueness. %s",
+			op.Index.Name, owner, what))
 	}
 	return out
 }

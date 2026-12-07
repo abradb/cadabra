@@ -751,7 +751,8 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 		                JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = u.attnum
 		                WHERE u.coll <> a.attcollation),
 		        ix.indnullsnotdistinct,
-		        COALESCE(con.contype::text, '')
+		        COALESCE(con.contype::text, ''),
+		        ix.indisvalid
 		 FROM pg_index ix
 		 JOIN pg_class ic ON ic.oid = ix.indexrelid
 		 JOIN pg_am am ON am.oid = ic.relam
@@ -773,10 +774,10 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 			columns                                     []string
 			predicate                                   *string
 			expression, include, options, opclass, coll bool
-			nullsNotDistinct                            bool
+			nullsNotDistinct, valid                     bool
 		)
 		if err := rows.Scan(&indexName, &unique, &primary, &indexDef, &columns, &predicate,
-			&method, &expression, &include, &options, &opclass, &coll, &nullsNotDistinct, &constraint); err != nil {
+			&method, &expression, &include, &options, &opclass, &coll, &nullsNotDistinct, &constraint, &valid); err != nil {
 			return err
 		}
 
@@ -818,7 +819,14 @@ func (p *PostgresProvider) introspectIndexes(ctx context.Context, table *schema.
 			continue
 		}
 
-		idx := &schema.Index{Name: indexName, Unique: unique, Columns: columns, Constraint: constraint == "u"}
+		idx := &schema.Index{Name: indexName, Unique: unique, Columns: columns, Constraint: constraint == "u", Invalid: !valid}
+		if !valid {
+			*warnings = append(*warnings, fmt.Sprintf(
+				"index %q on table %q is INVALID: a CREATE INDEX CONCURRENTLY or REINDEX CONCURRENTLY failed and left "+
+					"it behind, and PostgreSQL doesn't use it for queries or to enforce uniqueness. It is written as "+
+					"declared, and plan drops it and builds it again. Definition: %s",
+				indexName, table.Name, indexDef))
+		}
 		if predicate != nil {
 			// pg_get_expr adds casts and parentheses, e.g. ((status)::text <> 'x'::text).
 			idx.Where = schema.NormalizeCheckExpr(*predicate)

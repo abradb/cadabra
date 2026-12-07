@@ -483,6 +483,11 @@ type Index struct {
 
 	// LintIgnores are the index's lint_ignore blocks. They are not compared.
 	LintIgnores []LintIgnore `json:"-"`
+
+	// Invalid is set by PostgreSQL introspection for an INVALID index, which a failed
+	// CREATE INDEX CONCURRENTLY or REINDEX CONCURRENTLY leaves behind: PostgreSQL doesn't
+	// use it for queries or to enforce uniqueness, so plan builds it again.
+	Invalid bool `json:"-"`
 }
 
 // ForeignKey represents a foreign key constraint.
