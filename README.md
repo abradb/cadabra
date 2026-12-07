@@ -16,6 +16,7 @@ Atlas paywalls views, triggers, functions, linting, and visualization behind $9/
 - **Terraform-style workflow** where `plan` shows a colored diff and `apply` executes it
 - **Reverse engineering** with `cadabra inspect` to introspect an existing database into `.cadabra` files
 - **SQL conversion** with `cadabra convert` to turn SQL DDL into `.cadabra` format
+- **ER diagrams** with `cadabra visualize`, as Mermaid (rendered by GitHub in Markdown), Graphviz DOT or SVG, of the schema files, the database, or what a plan changes (see [`cadabra visualize`](#cadabra-visualize))
 - **Migration linting** in every `plan`: changes that lock or rewrite a table, lose data or add a foreign key without an index, with what to do instead, and `--lint-fail-on` for CI (see [Linting](#linting))
 - **Two state modes** to introspect a live database (default) or use a local state file for offline/CI
 - **No Docker required** since it works offline with `--sql-only` and no dev database is needed
@@ -727,6 +728,97 @@ cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(
 
 `convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW` (with `REFRESH MATERIALIZED VIEW` and its indexes), `CREATE SEQUENCE` with `ALTER SEQUENCE ... OWNED BY`, `CREATE EXTENSION`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from a sequence they own become `serial` or `bigserial`, and the sequence is left out. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again; it reads the views mysqldump writes inside `/*!50001 ... */` comments. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. It reads `CREATE FUNCTION`, `CREATE PROCEDURE` and `CREATE TRIGGER` as `pg_dump` writes them, and from `mysqldump --routines` output the routines it writes between `DELIMITER` lines and the triggers it writes inside `/*!50003 ... */` comments; the routines and triggers cadabra can't declare (see [Functions and procedures](#functions-and-procedures)) are left out with a warning. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements, and a `DELIMITER` line changes what ends one, as in the `mysql` client. Constraint triggers, indexes on expressions, views with a column list or check option and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
 
+### `cadabra visualize`
+
+Draw an entity-relationship diagram of the schema: the tables, their columns and the foreign keys between them.
+
+```bash
+# The schema files as a Mermaid erDiagram, to stdout. No database needed
+cadabra visualize
+
+# Write a file: the format follows the extension (.mmd, .md, .dot, .gv, .svg)
+cadabra visualize -o docs/schema.md
+cadabra visualize -o schema.svg --columns keys
+
+# Graphviz DOT, rendered with Graphviz if you have it
+cadabra visualize --format dot | dot -Tpng > schema.png
+
+# The database in the db block, or any database
+cadabra visualize --from-db --schema public,billing
+cadabra visualize --url "postgres://user:pass@localhost:5432/mydb" --views
+
+# What plan would add, change or drop
+cadabra visualize --diff
+```
+
+For this schema of three tables, `cadabra visualize` prints:
+
+```
+erDiagram
+    "comments" {
+        bigint id PK
+        bigint post_id FK "not null"
+        bigint user_id FK
+    }
+    "posts" {
+        bigint id PK
+        bigint author_id FK "not null"
+        text title
+    }
+    "users" {
+        bigint id PK
+        varchar(255) email UK "not null"
+    }
+    "posts" ||..o{ "comments" : "post_id"
+    "users" |o..o{ "comments" : "user_id"
+    "users" ||..o{ "posts" : "author_id"
+```
+
+GitHub, GitLab and many Markdown viewers draw a Mermaid diagram in a `mermaid` code block, so `-o schema.md` writes a Markdown file you can commit, and a pull request that changes the schema shows the new diagram. To put one in a README or a pull request description, paste the output in a block:
+
+````markdown
+```mermaid
+erDiagram
+    "users" {
+        bigint id PK
+    }
+```
+````
+
+The output is the same for the same schema, whatever order the files declare it in: tables are sorted by schema and name, columns keep their order in the table, and relationships are sorted, so a diagram committed to the repository changes only where the schema does.
+
+What the diagram shows:
+
+- **Columns**, with their types and `PK` (primary key), `FK` (foreign key), `UK` (unique on its own) and not null. `--columns keys` shows only key columns, and `--columns none` only the tables.
+- **Relationships** for foreign keys, from the referenced table to the one with the foreign key, with the cardinality the schema allows: a nullable foreign key is "zero or one" on the referenced side and a `NOT NULL` one "exactly one"; a foreign key whose columns are unique (a primary key, a unique column or a unique index of some of its columns) is "zero or one" on the other side, and any other "zero or many". A foreign key that is part of its table's primary key is drawn as identifying (a solid line in Mermaid). The relationship is labelled with the foreign key's columns.
+- **Schemas**: when the tables are in more than one schema, each is named `schema.table` (on MySQL, `database.table`), and DOT groups them in a box per schema.
+- **Views** with `--views`: views and materialized views, with a relationship to each table and view they read. From the database, what they read comes from the catalog; from the files, from the table and view names that follow `FROM` and `JOIN` in the query. Their columns are known only from the database.
+- **Enums** with `--enums`, with their values and a relationship from each column that uses one.
+- **Changes** with `--diff`: plan's changes, marked new, changed or dropped, with dropped tables, columns and foreign keys taken from the database. In DOT and SVG they are colored and marked `+`, `~` and `-`, and Mermaid adds the words to the names and comments.
+
+Flags:
+
+- `--format mermaid|dot|svg`: the format (default: from the `-o` file's extension, else `mermaid`)
+- `-o, --output <file>`: write the diagram to this file instead of stdout. `.md` writes Markdown with the diagram in a `mermaid` block
+- `--from-db`: draw the database in the `db` block, reading the schemas the files use, instead of the files
+- `--url <url>`: draw the database at this connection URL, as `inspect` takes it, without schema files
+- `--diff`: draw the files with what `plan` would change marked; it reads the database as `plan` does, or `--state-file`
+- `--columns all|keys|none`: which columns to show (default `all`)
+- `--views`, `--enums`: also draw views and materialized views, and enums
+- `--schema <names>`: draw only these schemas, comma-separated or repeated. With `--from-db` and `--url`, the schemas read (default: those the files use, or `public`)
+- `--table <glob>`, `--exclude <glob>`: draw only, or leave out, the tables and views whose name or `schema.name` matches (`*`, `?` and `[...]`, comma-separated or repeated). A relationship to a table left out isn't drawn. An enum is drawn when a table drawn uses it
+- `--verbose`: print the database connected to and the schemas read, to stderr
+
+`visualize` never changes a database. `--from-db` and `--url` read it with the introspection `plan` uses, catalog queries only, on PostgreSQL in a read-only transaction with the same 5 second lock timeout, and never read functions, procedures or triggers; views only with `--views`. `--diff` runs `plan` itself, so it reads the database exactly as `plan` does. Drawing the files needs no database, but it reads the whole project, so like `validate` it needs the environment variables the `db` block reads with `env()` (any value will do).
+
+**Names are escaped.** A diagram drawn from schema files in a pull request, or from a database, can't inject anything into its output: every object gets an ID made only of ASCII letters, digits, `_` and `.`; in Mermaid, names are shown in quotes keeping only letters, digits and a few punctuation characters (`_ - . $ ( ) , : / + @`), so that no name can add a line, a directive (`%%{init: ...}%%`), a comment, HTML or a style; in DOT, names are in HTML-like labels escaped as XML; and the SVG is escaped as XML and has no scripts, styles, links or references to other files. A name that doesn't fit is shown with the other characters replaced by `_` (Mermaid shows the original in the column's comment, as far as it can), and names longer than 64 characters are cut short with `...`.
+
+Limits:
+
+- **Mermaid** needs version 10.5 or later for names that aren't plain identifiers (written as `id["name"]`), which GitHub and GitLab have. Column types and names are Mermaid words, so `numeric(10,2)` is shown as `numeric(10-2)`, `enum.status` as `enum-status`, and a name with spaces or non-ASCII letters with `_` (and its real name in the comment). Mermaid draws at most 50,000 characters and 500 relationships by default; `visualize` warns past either, so draw less with `--schema`, `--table`, `--exclude` or `--columns keys`, or use SVG.
+- **SVG** is laid out by cadabra itself, with no Graphviz needed: each table to the right of the tables it references, views to the right of what they read and enums on the left. It doesn't avoid crossings, and an edge between tables of the same column, or of a cycle, loops around the right side. For a large schema, `--format dot | dot -Tsvg` gives a better layout.
+- Comments, checks, indexes other than unique ones, defaults, functions, procedures, triggers, sequences and extensions aren't drawn. Drawing views from the files reads their query as text, so it can draw a relationship to a table of the same name in another schema, or miss one used only in a subquery's `WHERE`.
+
 ## Linting
 
 cadabra lints the changes a plan makes, in every `plan` and `apply`, and with `cadabra validate --lint`, the declared schema. Lint works only on what `plan` already has: your schema files, the schema `plan` read from the database (or the state file) and the plan's changes. It never runs anything on the database, not even `EXPLAIN`, and it doesn't know how many rows a table has.
@@ -851,7 +943,7 @@ On PostgreSQL, `apply` runs the whole plan in one transaction, so that a failed 
 
 - `--schema-dir <dir>` sets the directory containing `.cadabra` files (default: `.`)
 - `--state-file <path>` uses a JSON state file instead of live DB introspection
-- `--verbose` prints progress to stderr: the database `plan` and `apply` connect to (never the password), the schemas they read, and each SQL statement as `apply` runs it
+- `--verbose` prints progress to stderr: the database `plan`, `apply` and `visualize` connect to (never the password), the schemas they read, and each SQL statement as `apply` runs it
 
 ## State Management
 

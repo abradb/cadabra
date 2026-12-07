@@ -50,6 +50,7 @@ provider/     Database provider interface and implementations
 state/        State backends (live introspection, JSON file)
 planner/      Plan orchestration and terminal formatter
 lint/         Lint rules for a plan's changes and the declared schema
+visualize/    ER diagrams of a schema: Mermaid, Graphviz DOT and SVG
 examples/     Example .cadabra files
 integration/  Integration tests against real databases (build tag `integration`)
 npm/          npm package: a launcher plus an installer that downloads the release binary
