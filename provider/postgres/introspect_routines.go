@@ -99,7 +99,9 @@ func (p *PostgresProvider) introspectFunctions(ctx context.Context, schemaName s
 			}
 			f.Args = append(f.Args, a)
 		}
-		if !f.Procedure && !f.HasOutArgs() {
+		// A function with OUT arguments returns a record of them, which its result
+		// gives only as record, or SETOF record when it returns a set.
+		if !f.Procedure && (!f.HasOutArgs() || retset) {
 			f.Returns = result
 		}
 		for _, c := range config {

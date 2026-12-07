@@ -115,6 +115,20 @@ function "outs" {
   body = "SELECT 1, 'a'"
 }
 
+function "out_rows" {
+  language = "sql"
+  arg "q" {
+    type = "integer"
+    mode = "out"
+  }
+  arg "label" {
+    type = "text"
+    mode = "out"
+  }
+  returns = "SETOF record"
+  body    = "SELECT i, i::text FROM generate_series(1, 2) i"
+}
+
 function "pairs" {
   language = "sql"
   returns  = "TABLE(a int, b varchar)"
@@ -152,6 +166,7 @@ func TestPostgres_Functions(t *testing.T) {
 	}
 	requireValue(t, cfg, "SELECT add(1)::text || add('a'::varchar) || hostile() || (SELECT count(*) FROM pairs())::text", "2axit's \"quoted\" $$ ${x} %{y} \\n1")
 	requireValue(t, cfg, "INSERT INTO items (qty) VALUES (1) RETURNING code", "C0")
+	requireValue(t, cfg, "SELECT count(*)::text FROM out_rows()", "2")
 
 	// inspect writes them all, and applying its output to a fresh database plans no changes.
 	_, out := inspectRoundTrip(t, "postgres", cfg, newPostgresDB(t), []string{"public"})

@@ -476,10 +476,8 @@ func FunctionChanges(dbType string, d Dialect, old, new *Function) []string {
 	if !sameArgs(dbType, d, old.Args, new.Args) {
 		add("arguments", describeArgs(old.Args), describeArgs(new.Args))
 	}
-	if dbType == "mysql" || !old.HasOutArgs() && !new.HasOutArgs() {
-		if NormalizeReturns(dbType, old.Returns) != NormalizeReturns(dbType, new.Returns) {
-			add("returns", orDefault(old.Returns, "(none)"), orDefault(new.Returns, "(none)"))
-		}
+	if !sameReturns(dbType, old, new) {
+		add("returns", orDefault(old.Returns, "(none)"), orDefault(new.Returns, "(none)"))
 	}
 	if dbType == "mysql" {
 		add("deterministic", fmt.Sprint(old.Deterministic), fmt.Sprint(new.Deterministic))
@@ -556,6 +554,20 @@ func sameArgs(dbType string, d Dialect, a, b []FunctionArg) bool {
 	return true
 }
 
+// sameReturns reports whether two routines have the same result. A PostgreSQL function
+// with OUT arguments returns a record of them, so only whether it returns a set of them
+// (SETOF record) is compared.
+func sameReturns(dbType string, old, new *Function) bool {
+	if dbType != "mysql" && (old.HasOutArgs() || new.HasOutArgs()) {
+		return returnsSet(old.Returns) == returnsSet(new.Returns)
+	}
+	return NormalizeReturns(dbType, old.Returns) == NormalizeReturns(dbType, new.Returns)
+}
+
+func returnsSet(r string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(r)), "setof ")
+}
+
 // ReplaceableInPlace reports whether PostgreSQL's CREATE OR REPLACE can turn current
 // routine old into declared routine new: the same kind, the same result (and OUT
 // arguments), the same names for the input arguments, and no default removed. Otherwise
@@ -564,7 +576,7 @@ func ReplaceableInPlace(old, new *Function) bool {
 	if old.Procedure != new.Procedure || len(old.Args) != len(new.Args) {
 		return false
 	}
-	if !old.HasOutArgs() && !new.HasOutArgs() && NormalizeReturns("postgres", old.Returns) != NormalizeReturns("postgres", new.Returns) {
+	if !sameReturns("postgres", old, new) {
 		return false
 	}
 	for i := range old.Args {
