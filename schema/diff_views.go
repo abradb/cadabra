@@ -1,5 +1,10 @@
 package schema
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Ownership: cadabra drops a view that the files don't declare only in a schema where
 // they declare at least one view, and a materialized view only in a schema where they
 // declare at least one materialized view. Files written before cadabra managed views
@@ -109,7 +114,7 @@ func diffViews(desired, current *Schema, tableOps []Operation, d Dialect) []Oper
 				case viewRebuild, viewDrop:
 					continue
 				}
-				if viewUsesChanged(d, cv, changed) || usesDroppedView(d, cv, current.Views, actions) {
+				if viewUsesChanged(d, cv, changed) || usesRebuiltView(d, cv, current.Views, actions) {
 					actions[key] = viewRebuild
 					more = true
 				}
@@ -230,17 +235,82 @@ func viewUsesChanged(d Dialect, v *View, changed []changedColumn) bool {
 	return false
 }
 
-// usesDroppedView reports whether current view v uses a view the plan drops.
-func usesDroppedView(d Dialect, v *View, views []*View, actions map[string]viewAction) bool {
+// usesRebuiltView reports whether current view v uses a view the plan drops and
+// creates again. A view the plan drops for good can't be rebuilt around: a declared
+// view that uses it is reported by CheckDroppedViews.
+func usesRebuiltView(d Dialect, v *View, views []*View, actions map[string]viewAction) bool {
 	for _, other := range views {
-		switch actions[viewKey(other)] {
-		case viewRebuild, viewDrop:
-			if other != v && viewUses(d, v, other) {
-				return true
-			}
+		if actions[viewKey(other)] == viewRebuild && other != v && viewUses(d, v, other) {
+			return true
 		}
 	}
 	return false
+}
+
+// mentionsRelation reports whether a query names relation name where a table or view
+// goes: right after FROM or JOIN, qualified with a schema or not.
+func mentionsRelation(d Dialect, def, name string) bool {
+	var words []sqlToken
+	for _, t := range sqlTokens(d, def) {
+		if t.kind != sqlComment {
+			words = append(words, t)
+		}
+	}
+	isName := func(t sqlToken) bool {
+		switch t.kind {
+		case sqlWord:
+			return strings.EqualFold(t.text, name) && (d.mysql() || strings.ToLower(t.text) == name)
+		case sqlQuotedName:
+			return t.name() == name || (d.mysql() && strings.EqualFold(t.name(), name))
+		}
+		return false
+	}
+	relationStart := func(i int) bool {
+		return i >= 0 && words[i].kind == sqlWord && (strings.EqualFold(words[i].text, "from") || strings.EqualFold(words[i].text, "join"))
+	}
+	for i, t := range words {
+		if !isName(t) {
+			continue
+		}
+		if relationStart(i-1) || (i >= 3 && words[i-1].text == "." && relationStart(i-3)) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckDroppedViews returns an error if a declared view uses a view that the plan ops
+// drops for good: one that isn't declared any more. The plan can't create the declared
+// view after that, or keep it working (PostgreSQL refuses the drop), so the files
+// contradict themselves.
+func CheckDroppedViews(desired, current *Schema, ops []Operation) error {
+	d := DialectOf(desired.Database.Type, current.SQLMode)
+	currentViews := map[string]*View{}
+	for _, v := range current.Views {
+		currentViews[viewKey(v)] = v
+	}
+	var problems []string
+	for _, op := range ops {
+		if op.Type != OpDropView || op.Rebuild {
+			continue
+		}
+		gone := op.View
+		for _, dv := range desired.Views {
+			uses := mentionsRelation(d, dv.Definition, gone.Name)
+			if cv := currentViews[viewKey(dv)]; cv != nil && cv.Uses != nil && dv.SameDefinition(d, desired.Database.Config["name"], cv) {
+				uses = viewUses(d, cv, gone) // unchanged, so the catalog knows
+			}
+			if uses {
+				problems = append(problems, fmt.Sprintf("%s %q uses %s %q, which this plan drops because it isn't declared "+
+					"any more", dv.Kind(), dv.Label(), gone.Kind(), gone.Label()))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s.\nDeclare the dropped view again, or change the query of the view that uses it",
+			strings.Join(problems, ".\n"))
+	}
+	return nil
 }
 
 // viewUses reports whether current view a uses view b: by the catalog, where it was

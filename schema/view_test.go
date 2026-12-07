@@ -278,3 +278,31 @@ func TestValidate_MaterializedViews(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A view dropped for good can't be rebuilt around: a declared view that still uses it
+// isn't dropped and created again, and the plan is refused, naming both.
+func TestCheckDroppedViews(t *testing.T) {
+	current := &Schema{Views: []*View{
+		{Name: "base", SchemaName: "public", Definition: "SELECT 1 AS a"},
+		{Name: "top", SchemaName: "public", Definition: "SELECT a FROM base",
+			Uses: []ViewDependency{{SchemaName: "public", Name: "base", Columns: []string{"a"}}}},
+		{Name: "other", SchemaName: "public", Definition: "SELECT 2 AS base"},
+	}}
+	desired := viewSchema("postgres",
+		&View{Name: "top", SchemaName: "public", Definition: "SELECT a FROM base"},
+		&View{Name: "other", SchemaName: "public", Definition: "SELECT 2 AS base"})
+	ops := Diff(desired, current)
+	if got := opsOf(ops); got != "DropView base" {
+		t.Errorf("ops = %s", got)
+	}
+	err := CheckDroppedViews(desired, current, ops)
+	if err == nil || !strings.Contains(err.Error(), `view "top" uses view "base", which this plan drops`) ||
+		strings.Contains(err.Error(), `"other"`) {
+		t.Errorf("err = %v", err)
+	}
+	// Declared again, nothing is dropped.
+	desired.Views = append(desired.Views, &View{Name: "base", SchemaName: "public", Definition: "SELECT 1 AS a"})
+	if ops := Diff(desired, current); len(ops) != 0 || CheckDroppedViews(desired, current, ops) != nil {
+		t.Errorf("ops = %s", opsOf(ops))
+	}
+}

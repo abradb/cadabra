@@ -350,3 +350,20 @@ materialized_view "totals" {
 		t.Errorf("error:\n%s", err)
 	}
 }
+
+// Removing a view that a declared view still uses is refused at plan, rather than
+// planning to drop and create the declared view, which fails at apply.
+func TestPostgres_DroppedViewStillUsed(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, viewTables+pgViews)
+	applyAndConverge(t, dir)
+	writeProject(t, dir, "postgres", cfg, viewTables+`
+view "big_spenders" {
+  as = "SELECT u.id, u.email, sum(o.total) AS spent FROM active_users u JOIN orders o ON o.user_id = u.id GROUP BY u.id, u.email"
+}
+`)
+	if err := planError(t, dir).Error(); !strings.Contains(err, `view "big_spenders" uses view "active_users", which this plan drops`) {
+		t.Errorf("error:\n%s", err)
+	}
+}
