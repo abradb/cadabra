@@ -257,6 +257,11 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			return nil, err
 		}
 	}
+	if r, ok := live.(provider.TriggerReader); ok {
+		if err := checkViewTriggers(ops, desired, r); err != nil {
+			return nil, err
+		}
+	}
 
 	// 5. Build summary
 	summary := buildSummary(ops)

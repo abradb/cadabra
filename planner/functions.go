@@ -283,3 +283,41 @@ func triggerDefinerWarnings(ops []schema.Operation, dbType, user string) []strin
 	}
 	return out
 }
+
+// checkViewTriggers refuses a plan that drops and creates again a view with triggers
+// the files don't declare on it: dropping the view drops them, and they would not be
+// created again. It runs catalog queries only.
+func checkViewTriggers(ops []schema.Operation, desired *schema.Schema, r provider.TriggerReader) error {
+	declared := map[string]bool{}
+	for _, v := range desired.Views {
+		for _, t := range v.Triggers {
+			declared[orPublic(v.SchemaName)+"\x00"+v.Name+"\x00"+t.Name] = true
+		}
+	}
+	var problems []string
+	for _, op := range ops {
+		if op.Type != schema.OpDropView || !op.Rebuild || op.View.Materialized {
+			continue
+		}
+		v := op.View
+		names, err := r.RelationTriggers(orPublic(v.SchemaName), v.Name)
+		if err != nil {
+			return fmt.Errorf("could not check the triggers of view %q, which the plan drops and creates again: %w", v.Label(), err)
+		}
+		var lost []string
+		for _, n := range names {
+			if !declared[orPublic(v.SchemaName)+"\x00"+v.Name+"\x00"+n] {
+				lost = append(lost, fmt.Sprintf("%q", n))
+			}
+		}
+		if len(lost) > 0 {
+			problems = append(problems, fmt.Sprintf("view %q is dropped and created again, which drops its %s %s",
+				v.Label(), plural(len(lost), "trigger", "triggers"), strings.Join(lost, ", ")))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s.\nDeclare the triggers in the view's block, so that they are created again with it, or drop "+
+			"them first", strings.Join(problems, ".\n"))
+	}
+	return nil
+}

@@ -209,3 +209,34 @@ func TestMySQL_Triggers(t *testing.T) {
 		t.Errorf("email %q, n %d, %v", email, n, err)
 	}
 }
+
+// A view dropped and created again loses its triggers, so plan refuses to drop one with
+// triggers the files don't declare.
+func TestPostgres_ViewRebuildWithUndeclaredTriggers(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	files := func(query string) string {
+		return `
+table "items" {
+  column "id" {
+    type = integer
+  }
+  column "name" {
+    type = text
+  }
+}
+
+view "item_names" {
+  as = "` + query + `"
+}
+`
+	}
+	writeProject(t, dir, "postgres", cfg, files("SELECT id, name FROM items"))
+	applyAndConverge(t, dir)
+	pgExec(t, cfg, `CREATE FUNCTION ins() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$;
+		CREATE TRIGGER hand_made INSTEAD OF INSERT ON item_names FOR EACH ROW EXECUTE FUNCTION ins()`)
+	writeProject(t, dir, "postgres", cfg, files("SELECT name, id FROM items"))
+	if err := planError(t, dir); !strings.Contains(err.Error(), `view "item_names" is dropped and created again, which drops its trigger "hand_made"`) {
+		t.Errorf("err = %v", err)
+	}
+}

@@ -120,6 +120,15 @@ type FunctionReader interface {
 	FunctionDependents(f *schema.Function) ([]Dependent, error)
 }
 
+// TriggerReader is implemented by providers whose views can have triggers (PostgreSQL).
+// The planner uses it to refuse a plan that drops and creates again a view with
+// triggers the files don't declare, which dropping the view would drop. It runs catalog
+// queries only.
+type TriggerReader interface {
+	// RelationTriggers returns the names of the triggers on a table or view.
+	RelationTriggers(schemaName, name string) ([]string, error)
+}
+
 // ExtensionReader is implemented by providers with extensions (PostgreSQL). The planner
 // uses it to refuse a plan that drops an extension other objects still use, which
 // cadabra never drops with CASCADE. It runs catalog queries only.

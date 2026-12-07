@@ -394,3 +394,27 @@ func triggerWhen(def string) string {
 	}
 	return ""
 }
+
+// RelationTriggers returns the names of the triggers on a table or view, apart from
+// internal ones. It runs catalog queries only.
+func (p *PostgresProvider) RelationTriggers(schemaName, name string) ([]string, error) {
+	rows, err := p.conn.Query(context.Background(),
+		`SELECT t.tgname FROM pg_trigger t
+		 JOIN pg_class c ON c.oid = t.tgrelid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal
+		 ORDER BY 1`, schemaName, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
