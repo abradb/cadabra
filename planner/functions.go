@@ -152,6 +152,30 @@ func checkFunctionDrops(ops []schema.Operation, r provider.FunctionReader) error
 // function created again, which the user cadabra connects as then owns.
 func routinePrivilegeChanges(ops []schema.Operation, dbType, user string) []string {
 	var out []string
+	// A PostgreSQL routine whose argument types change is dropped and a new one created,
+	// as with a respelling (see functionWarnings). If the dropped one was SECURITY
+	// DEFINER owned by another role, the new one runs with the privileges of the user
+	// cadabra connects as instead.
+	dropped := map[string]*schema.Function{}
+	for _, op := range ops {
+		if op.Type == schema.OpDropFunction && !op.Rebuild {
+			dropped[schema.RoutineName(op.Function)+"\x00"+op.Function.Kind()] = op.Function
+		}
+	}
+	for _, op := range ops {
+		f := op.Function
+		if dbType == "mysql" || op.Type != schema.OpCreateFunction || op.Rebuild || f == nil {
+			continue
+		}
+		old := dropped[schema.RoutineName(f)+"\x00"+f.Kind()]
+		if old == nil || schema.RoutineSecurity(dbType, old) != "definer" || schema.RoutineSecurity(dbType, f) != "definer" ||
+			old.Owner == "" || user == "" || old.Owner == user {
+			continue
+		}
+		out = append(out, fmt.Sprintf("replaces SECURITY DEFINER %s %q, owned by %s, with %q, which the user cadabra "+
+			"connects as, %s, owns, so it runs with that user's privileges. Change its owner with ALTER %s ... OWNER TO "+
+			"after applying", f.Kind(), old.Label(dbType), old.Owner, f.Label(dbType), user, strings.ToUpper(f.Kind())))
+	}
 	for _, op := range ops {
 		f, old := op.Function, op.OldFunction
 		if f == nil || old == nil || (op.Type != schema.OpCreateFunction && op.Type != schema.OpReplaceFunction) {

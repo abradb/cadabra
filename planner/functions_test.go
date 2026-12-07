@@ -107,3 +107,25 @@ func TestTriggerPlanOutput(t *testing.T) {
 		}
 	}
 }
+
+// A SECURITY DEFINER function whose argument types change is dropped and created anew,
+// owned by the user cadabra connects as: a privilege change.
+func TestRoutinePrivilegeChanges_NewSignature(t *testing.T) {
+	old := &schema.Function{Name: "f", SchemaName: "public", Security: "definer", Owner: "admin",
+		Args: []schema.FunctionArg{{Name: "a", Type: "integer"}}}
+	new := &schema.Function{Name: "f", SchemaName: "public", Security: "definer",
+		Args: []schema.FunctionArg{{Name: "a", Type: "integer"}, {Name: "b", Type: "text"}}}
+	ops := []schema.Operation{{Type: schema.OpCreateFunction, Function: new}, {Type: schema.OpDropFunction, Function: old}}
+	got := strings.Join(routinePrivilegeChanges(ops, "postgres", "cadabra"), "\n")
+	if !strings.Contains(got, `replaces SECURITY DEFINER function "f(integer)", owned by admin, with "f(integer, text)", `+
+		`which the user cadabra connects as, cadabra, owns`) {
+		t.Errorf("changes = %q", got)
+	}
+	if got := routinePrivilegeChanges(ops, "postgres", "admin"); len(got) != 0 {
+		t.Errorf("same owner: %v", got)
+	}
+	new.Security = ""
+	if got := routinePrivilegeChanges(ops, "postgres", "cadabra"); len(got) != 0 {
+		t.Errorf("invoker: %v", got)
+	}
+}
