@@ -27,10 +27,10 @@ func schemaSet(schemas []string) map[string]bool {
 	return out
 }
 
-// routineKinds are the kinds of pg_proc rows Introspect reads: functions, and window
-// functions, which are skipped with a warning. Aggregates are not functions cadabra
-// manages.
-var routineKinds = []string{"f", "w"}
+// routineKinds are the kinds of pg_proc rows Introspect reads: functions, procedures,
+// and window functions, which are skipped with a warning. Aggregates are not functions
+// cadabra manages.
+var routineKinds = []string{"f", "p", "w"}
 
 // introspectFunctions reads the functions of a schema from the catalog: the body as
 // PostgreSQL stores it (prosrc, the text written), the arguments and result as

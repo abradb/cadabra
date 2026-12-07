@@ -175,7 +175,7 @@ func (p *PostgresProvider) Metadata() provider.DBMetadata {
 			"views":              true,
 			"materialized_views": true,
 			"functions":          true,
-			"procedures":         false,
+			"procedures":         true,
 			"triggers":           false,
 			"sequences":          true,
 			"extensions":         true,

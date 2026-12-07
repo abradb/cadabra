@@ -48,12 +48,13 @@ func routineStatements(ops []schema.Operation) (before, after []string) {
 	return before, after
 }
 
-// routineSignature returns a routine's name and identity types, as regprocedure reads
-// them.
+// routineSignature returns a routine's name and input types, as regprocedure reads
+// them: without the OUT arguments, which are part of a procedure's identity but not of
+// its regprocedure.
 func routineSignature(f *schema.Function) string {
 	var types []string
 	for _, a := range f.Args {
-		if a.Input(f.Procedure) {
+		if a.Mode != "out" {
 			types = append(types, a.Type)
 		}
 	}

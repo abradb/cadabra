@@ -26,9 +26,11 @@ type hclRoot struct {
 	Sequences         []hclSequence         `hcl:"sequence,block"`
 	Extensions        []hclExtension        `hcl:"extension,block"`
 	Functions         []hclFunction         `hcl:"function,block"`
+	Procedures        []hclFunction         `hcl:"procedure,block"`
 }
 
-// hclFunction is a function block. Its arguments, result and body are raw SQL.
+// hclFunction is a function or procedure block. Its arguments, result and body are raw
+// SQL.
 type hclFunction struct {
 	Name          string            `hcl:"name,label"`
 	SchemaName    *string           `hcl:"schema,optional"`
@@ -219,6 +221,7 @@ var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "sequence", LabelNames: []string{"name"}},
 	{Type: "extension", LabelNames: []string{"name"}},
 	{Type: "function", LabelNames: []string{"name"}},
+	{Type: "procedure", LabelNames: []string{"name"}},
 }}
 
 // setSources records the file and line each table, enum and view is declared at, for
@@ -237,7 +240,8 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 	}
 	tables, enums := sources["table"], sources["enum"]
-	if fns := sources["function"]; len(fns) == len(s.Functions) {
+	// Functions are decoded before procedures.
+	if fns := append(sources["function"], sources["procedure"]...); len(fns) == len(s.Functions) {
 		for i, f := range s.Functions {
 			f.Source = fns[i]
 		}
@@ -349,6 +353,9 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 	// Parse functions
 	for _, hf := range root.Functions {
 		result.Functions = append(result.Functions, decodeFunction(hf, false))
+	}
+	for _, hp := range root.Procedures {
+		result.Functions = append(result.Functions, decodeFunction(hp, true))
 	}
 
 	// Parse sequences

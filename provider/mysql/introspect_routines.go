@@ -30,7 +30,7 @@ func (p *MySQLProvider) labelSet(schemas []string) map[string]bool {
 }
 
 // routineKinds are the ROUTINE_TYPE values Introspect reads.
-var routineKinds = map[string]bool{"FUNCTION": true}
+var routineKinds = map[string]bool{"FUNCTION": true, "PROCEDURE": true}
 
 // introspectRoutines reads the functions and procedures of a database from
 // information_schema: the body as MySQL stores it (the text written), the parameters,

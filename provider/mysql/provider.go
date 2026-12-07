@@ -323,7 +323,7 @@ func (p *MySQLProvider) Metadata() provider.DBMetadata {
 			"views":              true,
 			"materialized_views": false,
 			"functions":          true,
-			"procedures":         false,
+			"procedures":         true,
 			"triggers":           false,
 			"sequences":          false,
 			"extensions":         false,

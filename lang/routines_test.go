@@ -93,3 +93,38 @@ func TestWriteFunction_HostileBodiesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestParse_Procedure(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+function "f" {
+  language = "sql"
+  returns  = "int"
+  body     = "SELECT 1"
+}
+
+procedure "cleanup" {
+  language = "plpgsql"
+  arg "days" {
+    type = integer
+  }
+  arg "removed" {
+    type = bigint
+    mode = "inout"
+  }
+  security = "definer"
+  body     = "BEGIN DELETE FROM sessions; END"
+}
+`), "s.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Functions[1]
+	if !p.Procedure || p.Name != "cleanup" || p.Source != "s.cadabra:8" || s.Functions[0].Source != "s.cadabra:2" ||
+		p.Label("postgres") != "cleanup(integer, bigint)" {
+		t.Errorf("procedure = %+v", p)
+	}
+	var b bytes.Buffer
+	if err := WriteSchema(s, &b); err != nil || !strings.Contains(b.String(), `procedure "cleanup" {`) {
+		t.Errorf("written: %v\n%s", err, b.String())
+	}
+}
