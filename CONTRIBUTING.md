@@ -71,7 +71,7 @@ docker-compose.yml  Test databases for the integration tests
 
 1. Add the struct to `schema/model.go` (or a file of its own, as `schema/view.go`, `schema/sequence.go` and `schema/extension.go` do) and a field for it to `Schema`
 2. Add operation types to `schema/operations.go`, with a priority that orders them around the objects they use, and a case in `Describe`
-3. Add diff logic to `schema/diff.go`. Decide which objects of the new kind cadabra manages: an object the files don't declare must be dropped only where the files declare one of its kind (see `diffViews` and `diffSequences`), so files written before the new kind existed plan no drops. Add an upgrade integration test for it. If the object lives in a schema, add the schema to `collectSchemaNames` in `planner/planner.go` and to `createSchemas`
+3. Add diff logic to `schema/diff.go`. Decide which objects of the new kind cadabra manages: an object the files don't declare must be dropped only where the files declare one of its kind (see `diffViews` and `diffSequences`), so files written before the new kind existed plan no drops. Add an upgrade integration test for it. If the object lives in a schema, add the schema to `collectSchemaNames` in `planner/planner.go` and to `createSchemas`. If reading the object can wait for locks or needs privileges, have `plan` read it only in the schemas where the files declare it, as `provider.ViewScope` and `provider.RoutineScope` do
 4. Add HCL block parsing to `lang/parser.go`
 5. Add HCL output to `lang/writer.go`
 6. Add SQL generation to both `provider/postgres/sqlgen.go` and `provider/mysql/sqlgen.go`
@@ -80,7 +80,7 @@ docker-compose.yml  Test databases for the integration tests
 9. Add checks for the new object to `schema/validate.go` (references to columns or tables that don't exist, invalid values, databases that don't support it)
 10. Add unit tests, and extend the integration tests so that applying a schema with the new object and planning again shows no changes, and `inspect` keeps the object
 
-Every operation must generate SQL: `GenerateSQL` fails on one that produces none, because it would stay in every later plan. Escape every name with `quoteIdent` (PostgreSQL) or `backtick` (MySQL) and every literal with `quoteLiteral` or `quoteString`, and write values in `lang/writer.go` with `hclString`. `plan` must stay read-only: catalog queries only, apart from the guarded rendering in `provider/postgres/render.go`. Step 7 is easy to miss. Without introspection, cadabra can create the object but can't see it afterwards, so every later `plan` tries to create it again.
+Every operation must generate SQL: `GenerateSQL` fails on one that produces none, because it would stay in every later plan. Escape every name with `quoteIdent` (PostgreSQL) or `backtick` (MySQL) and every literal with `quoteLiteral` or `quoteString`, and write values in `lang/writer.go` with `hclString`. `plan` must stay read-only: catalog queries only, apart from the guarded rendering in `provider/postgres/render.go`. Compare code objects (functions, procedures, triggers) with what the catalog stores, never by creating them, and when two forms can't be shown to be the same, plan the change with a warning that says why. Step 7 is easy to miss. Without introspection, cadabra can create the object but can't see it afterwards, so every later `plan` tries to create it again.
 
 ## Tests
 

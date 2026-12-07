@@ -11,7 +11,7 @@ Atlas paywalls views, triggers, functions, linting, and visualization behind $9/
 
 ## Features
 
-- **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, identity columns, computed columns, views, and on PostgreSQL materialized views, sequences and extensions
+- **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, identity columns, computed columns, views, functions, stored procedures, triggers, and on PostgreSQL materialized views, sequences and extensions
 - **Multi-database** support for PostgreSQL (15+) and MySQL (8.4+) with a generic type system, tested in CI against every supported version
 - **Terraform-style workflow** where `plan` shows a colored diff and `apply` executes it
 - **Reverse engineering** with `cadabra inspect` to introspect an existing database into `.cadabra` files
@@ -235,7 +235,7 @@ table "posts" {
 }
 ```
 
-Column `default` values, column `computed` expressions, check `expr` values, index `where` predicates, view and materialized view queries (`as`) and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
+Column `default` values, column `computed` expressions, check `expr` values, index `where` predicates, view and materialized view queries (`as`), function and procedure bodies, argument types and defaults and result types, trigger `when` conditions and bodies, and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
 
 Check `expr` values and index `where` predicates are compared with the database's own rendering of them, which differs from what you wrote (PostgreSQL stores `status IN ('a', 'b')` as `status = ANY (ARRAY['a', 'b'])`, MySQL lower-cases keywords). cadabra ignores differences in case, spacing and parentheses (but not inside string literals or quoted names such as `"Status"`; on MySQL, where double quotes delimit a string unless the server's `sql_mode` has `ANSI_QUOTES`, `"active"` is the string `'active'`, and with `NO_BACKSLASH_ESCAPES` a backslash in a string is a backslash), the usual rewrites (`!=`, `LIKE`, `IN`) and the casts PostgreSQL adds to literals and to text columns. Other casts, such as `price::integer`, are compared, and dollar-quoted (`$$...$$`) and escape (`E'...'`) strings are compared exactly, as plain strings are. On PostgreSQL, when the text still differs, `plan` asks the database how it would store the declared expression, on an empty temporary copy of the table in a transaction that is rolled back, and plans a change only if the two really differ. PostgreSQL evaluates the constant parts of an expression (immutable functions with constant arguments) when it stores it, so this runs with a 5 second statement timeout and a 2 second lock timeout. An expression whose parentheses don't balance, or that contains `;`, `--`, `/*` or `$` outside string literals, is not sent at all. If the database can't render an expression for any of these reasons, or another (for example on a read-only connection), `plan` warns and the difference is planned as a change. Writing expressions the way `cadabra inspect` prints them avoids all of this.
 
@@ -403,6 +403,107 @@ extension "uuid-ossp" {
 
 Dropping an extension drops the functions, types and other objects it installed, so `plan` flags it. cadabra never drops an extension with `CASCADE`: it drops it after the tables, columns and views the plan drops, and before the extensions it needs, and `plan` reads the catalog for other objects that still use it, failing and naming them if there are any. `inspect` leaves out `plpgsql`, which every database has. MySQL has no extensions, so `validate` rejects them there.
 
+#### Functions and procedures
+
+```hcl
+function "set_updated_at" {
+  language = "plpgsql"
+  returns  = "trigger"
+  body     = <<-EOT
+    BEGIN
+      NEW.updated_at := now();
+      RETURN NEW;
+    END;
+  EOT
+}
+
+function "add_tax" {
+  schema   = "billing"
+  language = "sql"
+  arg "amount" {
+    type = "numeric"
+  }
+  arg "rate" {
+    type    = "numeric"
+    default = "0.2"
+  }
+  returns    = "numeric"
+  volatility = "immutable"   # or "stable"; "volatile" is the default
+  strict     = true          # RETURNS NULL ON NULL INPUT
+  parallel   = "safe"        # or "restricted"; "unsafe" is the default
+  body       = "SELECT amount * (1 + rate)"
+}
+
+procedure "archive_orders" {
+  language = "plpgsql"
+  arg "days" {
+    type = "integer"
+  }
+  arg "moved" {
+    type = "bigint"
+    mode = "inout"           # "in" (the default), "out", "inout" or "variadic"
+  }
+  security = "definer"
+  set      = { search_path = "billing, pg_temp" }
+  body     = "BEGIN ... END"
+}
+```
+
+A `function` or `procedure` block declares a routine by its `body`, its `arg` blocks (in order, each with a `type`, and optionally a `mode` and a `default`; on PostgreSQL an argument may be unnamed, `arg ""`), and for a function its result, `returns` (e.g. `"integer"`, `"SETOF orders"`, `"TABLE(id integer, total numeric)"`; a PostgreSQL function whose OUT arguments give its result needs none). Types, defaults, the result and the body are raw SQL, like a `default`, written in the database's own terms: `type = "varchar(20)"`, not a generic type. A body is usually a heredoc (`<<-EOT`, which removes the indentation its lines share). HCL reads `${` and `%{` in strings and heredocs as templates, so write them `$${` and `%%{`; `cadabra inspect` does this for you.
+
+On **PostgreSQL**, `language` is required (`sql`, `plpgsql`, or another installed language; C functions are not supported), and a function also takes `volatility`, `strict`, `parallel` and `leakproof`; both take `security` (`"definer"` or `"invoker"`, the default) and `set`, settings the routine runs with, such as `search_path`. A function is identified by its schema, name and the types of its input arguments, so overloads are separate blocks: `add(integer, integer)` and `add(text, text)`. A procedure's OUT arguments are part of its identity too. Changing an argument's type therefore drops the old function and creates a new one, and `plan` warns when the two look like the same function with its types written differently.
+
+On **MySQL**, routines are written in SQL (leave `language` out), arguments have no defaults, and a function's arguments are all IN. A function or procedure takes `deterministic`, `data_access` (`"contains sql"`, the default, `"no sql"`, `"reads sql data"` or `"modifies sql data"`) and `security` (`"definer"`, MySQL's default, or `"invoker"`). A function and a procedure of one name are separate routines. With binary logging on (the default since MySQL 8.0), MySQL creates a function only if it declares `deterministic = true`, or `data_access = "no sql"` or `"reads sql data"`, unless the server sets `log_bin_trust_function_creators`, and it may refuse to create functions and triggers at all for a user without `SUPER`: `plan` warns about such a function, and a failed `apply` says what to do. Declare what the function really does: these declarations are promises MySQL relies on for replication.
+
+**How routines are compared.** `plan` never creates a routine to see how the database would store it. It compares what the catalog keeps: the body as written (PostgreSQL's `prosrc`, MySQL's `ROUTINE_DEFINITION`), ignoring trailing whitespace (and on MySQL, which stores a body from its first word, leading whitespace), the argument and result types as the catalog writes them, argument defaults as expressions, like a check's, and the attributes. Types are compared in the catalog's spelling, with the common aliases known (`int` is `integer`, `varchar(20)` is `character varying` on PostgreSQL, which keeps no length for an argument; `integer` is `int` on MySQL). A type it can't match, such as one qualified with a schema on the `search_path`, makes the declared routine look new, with a warning; write types as `cadabra inspect` prints them.
+
+**How routines change.** A changed routine is replaced in place where the database can: PostgreSQL's `CREATE OR REPLACE FUNCTION` (or `PROCEDURE`), which keeps its privileges and owner, works when its result type, argument names and defaults stay (defaults can be added). Otherwise `plan` drops the routine and creates it again, and says so. On PostgreSQL the views and triggers your files declare that use it are dropped and created again around it; anything else that uses it (a column default, a check, an index, an undeclared view or trigger) makes `plan` fail, naming it, as cadabra never drops with `CASCADE`. MySQL can't replace a routine in place at all, so every change drops it and creates it again, in two statements that MySQL commits one at a time. Privileges granted on a routine (`GRANT EXECUTE`) are not managed by cadabra, and a routine dropped and created again loses them: grant them again after applying.
+
+**Order.** On PostgreSQL, `apply` creates routines right after the schemas, extensions, enums and sequences, before the tables whose defaults, checks and computed columns, and the views and triggers, that call them. A routine whose arguments or result use a declared table's or view's row type comes after the tables and views instead. Creating an SQL function normally checks that the tables it reads exist, which would rule out a function a default calls that reads its own table, so `apply` turns `check_function_bodies` off for its transaction, as `pg_dump` does, and once everything is created, turns it back on and checks each `sql` and `plpgsql` routine it created or replaced with the language's validator: a body that doesn't compile still fails the apply, which rolls back. Bodies in other languages are checked when they run. Routines are dropped after what uses them is dropped or changed.
+
+**Security.** A PostgreSQL `SECURITY DEFINER` routine runs with its owner's privileges, so a caller who can create objects in a schema on its `search_path` can make it use theirs. `validate` and `plan` warn about one without `set = { search_path = "..." }`, or whose `search_path` doesn't end with `pg_temp` (PostgreSQL otherwise searches the temporary schema first for tables); qualify names in its body too. A routine created again on PostgreSQL is owned by the user cadabra connects as: `plan` lists this for a `SECURITY DEFINER` routine owned by another role. On MySQL a routine runs with its definer's privileges unless it declares `security = "invoker"`, and as with views, a routine cadabra creates again keeps its definer, comment and, unless declared, SQL SECURITY (keeping another account as definer needs `SET_ANY_DEFINER`). A routine that doesn't declare `security` keeps its own, a declared change of `security` is listed after the summary as a privilege change, and so is a routine created again whose definer a state file doesn't record. A MySQL routine runs with the `sql_mode` it was created with; one created again gets the `sql_mode` of cadabra's connection, and `plan` warns when that differs.
+
+`inspect` writes routines with only the attributes that aren't the defaults, and leaves out, with a warning, those it can't declare: functions of extensions, aggregates and window functions, C functions and functions with an SQL-standard body (`BEGIN ATOMIC` or `RETURN`). `plan` and `apply` never drop or change them, and declaring one is an error. It also warns about a `COST`, `ROWS`, `SUPPORT` or `TRANSFORM` it leaves out, which a replace resets.
+
+#### Triggers
+
+```hcl
+table "users" {
+  column "email" {
+    type = "varchar(255)"
+  }
+  column "updated_at" {
+    type = timestamptz
+  }
+
+  # PostgreSQL: executes a function
+  trigger "users_updated_at" {
+    timing   = "before"              # "before", "after" or (on views) "instead of"
+    events   = ["insert", "update"]  # also "delete" and "truncate"
+    columns  = ["email"]             # UPDATE OF email
+    for_each = "row"                 # or "statement"
+    when     = "NEW.email IS NOT NULL"
+    function = function.set_updated_at  # or "set_updated_at", "app.set_updated_at"
+    args     = ["optional", "arguments"]
+  }
+}
+
+table "orders" {
+  # MySQL: one event, and a body
+  trigger "orders_lower" {
+    timing = "before"
+    events = ["insert"]
+    body   = "SET NEW.code = LOWER(NEW.code)"
+  }
+}
+```
+
+Triggers are declared inside the block of the table they are on, as indexes and checks are, since a trigger belongs to its table: it is dropped with it, and its name is the table's (on MySQL, unique in the database). On PostgreSQL a `view` block can declare `instead of` triggers too. A PostgreSQL trigger names the function it executes either by reference to a `function` block, `function = function.set_updated_at`, which HCL checks, or as a string, `"name"` or `"schema.name"`; a name without a schema is the function of that name your files declare, if there is one, and otherwise the one the `search_path` finds, such as an extension's. It also takes `old_table` and `new_table` (`REFERENCING ... TABLE AS`). `for_each` is required on PostgreSQL; MySQL triggers run for each row, with one event, and their `body` is raw SQL.
+
+`plan` compares triggers as the catalog keeps them, without creating anything: the timing, events, level, columns, function and arguments, a MySQL trigger's body as written (ignoring surrounding whitespace), and a PostgreSQL `when` condition as an expression, like a check's (PostgreSQL stores `OLD.email IS DISTINCT FROM NEW.email` on a `varchar` column as `old.email::text IS DISTINCT FROM new.email::text`, which compares equal). A condition it still can't match is planned to be replaced, with a warning; write it as `cadabra inspect` prints it. A changed trigger is replaced with `CREATE OR REPLACE TRIGGER` on PostgreSQL. MySQL has none, so it is dropped and created again, in adjacent statements, keeping its definer (another account than cadabra's needs `SET_ANY_DEFINER`) and getting the `sql_mode` of cadabra's connection, which `plan` warns about when it differs. A replaced MySQL trigger also runs after the other triggers of its table with the same timing and event, as MySQL orders triggers by when they were created; `inspect` writes them in the order they run.
+
+Triggers are created after their tables, views, columns and functions, and dropped first. On PostgreSQL a trigger whose function is dropped and created again, or that uses (in `columns` or `when`) a column the plan drops or changes the type of, is dropped and created again around that change, and a view created again gets its triggers back. `inspect` writes the triggers of the tables (and on PostgreSQL views) it reads, and leaves out constraint triggers, which `plan` never touches, with a warning; it warns about a disabled trigger, which a replace enables.
+
 #### Which objects cadabra manages
 
 cadabra drops what your files don't declare only where they declare that kind of object, so that files written for older versions, and projects that manage only some objects, don't drop the rest:
@@ -411,8 +512,10 @@ cadabra drops what your files don't declare only where they declare that kind of
 - **Views** in the schemas your files declare a view in, and **materialized views** in the schemas they declare a materialized view in.
 - **Sequences** in the schemas your files declare a sequence in.
 - **Extensions** in the whole database, once your files declare one.
+- **Functions** in the schemas your files declare a function in, and **procedures** in the schemas they declare a procedure in.
+- **Triggers** on the tables and views of the schemas your files declare a trigger in (on a table or view of that schema).
 
-Other objects are left alone, and `plan` still reads the views it doesn't manage to stop a change they would block. The other side of this rule: removing the last view (or sequence) a schema declares leaves it in the database, as cadabra then no longer manages that schema's views. Drop it by hand, or keep declaring another one there.
+Other objects are left alone, and `plan` still reads the views it doesn't manage, and on PostgreSQL what uses a function it drops, to stop a change they would block. `plan` reads functions, procedures and triggers only in the schemas it manages them in. The other side of this rule: removing the last view (or sequence, function or trigger) a schema declares leaves it in the database, as cadabra then no longer manages that schema's views. Drop it by hand, or keep declaring another one there.
 
 #### Foreign keys
 
@@ -584,7 +687,7 @@ cadabra inspect --url "postgres://..." --schemas "public,analytics"
 
 Types without a generic equivalent are written as `native("...")`, e.g. `native("integer[]")` or `native("int unsigned")`.
 
-`inspect` writes views, materialized views (with their indexes), sequences and extensions too, each query as the database stores it. On PostgreSQL it writes a query in the form PostgreSQL stores unchanged, so `inspect` reads the same from a database built from its output: it asks the database for this the way `plan` compares queries, in a transaction it rolls back. On MySQL it leaves out the database name and backticks that aren't needed, so the output applies to a database of another name.
+`inspect` writes views, materialized views (with their indexes), sequences, extensions, functions, procedures and triggers too, each query and body as the database stores it (see [Functions and procedures](#functions-and-procedures) for what it leaves out). On PostgreSQL it writes a query in the form PostgreSQL stores unchanged, so `inspect` reads the same from a database built from its output: it asks the database for this the way `plan` compares queries, in a transaction it rolls back. On MySQL it leaves out the database name and backticks that aren't needed, so the output applies to a database of another name.
 
 Some indexes can't be declared in an `index` block: indexes on expressions (e.g. `lower(email)`), non-B-tree indexes (GIN, GiST, FULLTEXT, ...), and indexes with `INCLUDE` columns, `DESC` columns, prefix lengths or non-default operator classes or collations. `inspect` leaves them out and prints a warning to stderr. `plan` and `apply` never drop or change them, and declaring an index with the same name is an error. Virtual computed columns on PostgreSQL 18 and later are written as plain columns, with a warning.
 
@@ -603,7 +706,7 @@ pg_dump --schema-only mydb | cadabra convert -
 cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(255))"
 ```
 
-`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW` (with `REFRESH MATERIALIZED VIEW` and its indexes), `CREATE SEQUENCE` with `ALTER SEQUENCE ... OWNED BY`, `CREATE EXTENSION`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from a sequence they own become `serial` or `bigserial`, and the sequence is left out. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again; it reads the views mysqldump writes inside `/*!50001 ... */` comments. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements. Functions, triggers, indexes on expressions, views with a column list or check option and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
+`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW` (with `REFRESH MATERIALIZED VIEW` and its indexes), `CREATE SEQUENCE` with `ALTER SEQUENCE ... OWNED BY`, `CREATE EXTENSION`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from a sequence they own become `serial` or `bigserial`, and the sequence is left out. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again; it reads the views mysqldump writes inside `/*!50001 ... */` comments. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. It reads `CREATE FUNCTION`, `CREATE PROCEDURE` and `CREATE TRIGGER` as `pg_dump` writes them, and from `mysqldump --routines` output the routines it writes between `DELIMITER` lines and the triggers it writes inside `/*!50003 ... */` comments; the routines and triggers cadabra can't declare (see [Functions and procedures](#functions-and-procedures)) are left out with a warning. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements, and a `DELIMITER` line changes what ends one, as in the `mysql` client. Constraint triggers, indexes on expressions, views with a column list or check option and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
 
 ## Global Flags
 
@@ -624,6 +727,16 @@ The state file is automatically updated after `apply` when `--state-file` is set
 If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 
 Don't use `--state-file-fallback` in CI: the warning goes to stderr and `plan` still exits 0, so an unreachable database would give a passing plan against a state file that may be out of date.
+
+## Upgrading from 0.7
+
+Changes after 0.7 that can show up in your files or plans:
+
+- **Functions, procedures and triggers.** cadabra now manages them, but only where your files declare one (see [Which objects cadabra manages](#which-objects-cadabra-manages)). Files written for 0.7 declare none, so they plan no changes for the ones your database has, and `plan` doesn't read them. Once you declare a function in a schema, the functions of that schema that your files don't declare are planned to be dropped, and the same goes for procedures and for the triggers of a schema's tables and views: run `cadabra inspect` and copy the blocks of the ones you want to keep. Functions of extensions are never dropped.
+- **Apply on PostgreSQL.** A plan that creates or replaces a function or procedure starts with `SET LOCAL check_function_bodies = off` and ends by checking the bodies it created (see [Functions and procedures](#functions-and-procedures)). Both are part of the plan's transaction. If you run `--sql-only` output yourself, run it in one transaction (`psql --single-transaction`), or `SET LOCAL` has no effect.
+- **Expressions.** A cast PostgreSQL adds to a qualified column, as in `(old.status)::text`, and parentheses around one, are now ignored when comparing check expressions and index predicates, as they were for a plain column.
+- **Plan output.** Privilege changes are listed under "this plan changes whose privileges views or routines use", and `--format-json` output has counts of the functions, procedures and triggers a plan creates, modifies and destroys.
+- **State files** record functions, procedures and triggers. Older versions ignore them, and read the files as before.
 
 ## Upgrading from 0.6
 
