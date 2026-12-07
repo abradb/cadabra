@@ -170,7 +170,7 @@ func runVisualize(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", w)
 		}
 		opts.DatabaseName = declared.Database.Config["name"]
-		diagram = visualize.BuildDiff(declared, plan.Current, plan.Operations, opts)
+		diagram = visualize.BuildDiff(declared, plan.Operations, opts)
 	default:
 		declared, err := parseValid()
 		if err != nil {

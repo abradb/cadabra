@@ -406,9 +406,9 @@ table "comments" {
 }
 `)
 	ops := schema.Diff(desired, current)
-	golden(t, "blog_diff", render(t, BuildDiff(desired, current, ops, Options{Views: true})))
+	golden(t, "blog_diff", render(t, BuildDiff(desired, ops, Options{Views: true})))
 
-	d := BuildDiff(desired, current, ops, Options{})
+	d := BuildDiff(desired, ops, Options{})
 	status := map[string]Status{}
 	for _, n := range d.Nodes {
 		status[n.Name] = n.Status

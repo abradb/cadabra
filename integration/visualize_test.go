@@ -226,7 +226,7 @@ func TestPostgres_Visualize_Diff(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := plan(t, dir)
-	d := visualize.BuildDiff(declared, result.Current, result.Operations, visualize.Options{Views: true})
+	d := visualize.BuildDiff(declared, result.Operations, visualize.Options{Views: true})
 	var b bytes.Buffer
 	if err := visualize.WriteMermaid(&b, d); err != nil {
 		t.Fatal(err)

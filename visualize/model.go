@@ -186,15 +186,14 @@ func Build(s *schema.Schema, opts Options) *Diagram {
 
 // BuildDiff returns the diagram of declared schema desired with what plan operations
 // ops change marked, and the tables, columns, foreign keys, views and enums they drop
-// taken from current schema current.
-func BuildDiff(desired, current *schema.Schema, ops []schema.Operation, opts Options) *Diagram {
-	return build(desired, &changes{current: current, ops: ops}, opts)
+// taken from the operations, which hold them as the database has them.
+func BuildDiff(desired *schema.Schema, ops []schema.Operation, opts Options) *Diagram {
+	return build(desired, &changes{ops: ops}, opts)
 }
 
 // changes is what a plan changes, for BuildDiff.
 type changes struct {
-	current *schema.Schema
-	ops     []schema.Operation
+	ops []schema.Operation
 }
 
 func orPublic(s string) string {
