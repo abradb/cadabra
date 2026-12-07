@@ -225,6 +225,12 @@ func execOne(ctx context.Context, tx pgx.Tx, sql string) error {
 // renderView is the name of the temporary views queries are rendered as.
 const renderView = "cadabra_render_view"
 
+// renderViewStatement returns the statement that renders query as temporary view name.
+// Tests replace it to exercise the checks after it.
+var renderViewStatement = func(name, query string) string {
+	return fmt.Sprintf("CREATE TEMP VIEW %s AS %s", quoteIdent(name), query)
+}
+
 // RenderViews asks PostgreSQL how it would store each view query: it creates each as a
 // temporary view, reads back its definition and columns the way introspection does,
 // and rolls everything back. Creating a view checks its query but doesn't run it, and
@@ -285,7 +291,7 @@ func renderOneView(ctx context.Context, tx pgx.Tx, i int, query string) (provide
 		return provider.ViewRendering{}, err
 	}
 	name := fmt.Sprintf("%s_%d", renderView, i)
-	if err := execOne(ctx, tx, fmt.Sprintf("CREATE TEMP VIEW %s AS %s", quoteIdent(name), query)); err != nil {
+	if err := execOne(ctx, tx, renderViewStatement(name, query)); err != nil {
 		return provider.ViewRendering{}, err
 	}
 	if err := tx.QueryRow(ctx, countTemp).Scan(&after); err != nil {

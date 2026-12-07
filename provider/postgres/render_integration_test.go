@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -152,5 +153,34 @@ func TestRenderExpressions_ViewQueries(t *testing.T) {
 	var views int
 	if err := p.conn.QueryRow(ctx, "SELECT count(*) FROM pg_class WHERE relname LIKE 'cadabra_render_view%'").Scan(&views); err != nil || views != 0 {
 		t.Errorf("%d rendering views were left, %v", views, err)
+	}
+}
+
+// The check after rendering a view catches a statement that made anything but the one
+// temporary view, even if it got past the checks on the query: another kind of
+// relation, or more than one.
+func TestRenderExpressions_ViewShapeCheck(t *testing.T) {
+	p := testProvider(t)
+	defer func() {
+		renderViewStatement = func(name, query string) string {
+			return fmt.Sprintf("CREATE TEMP VIEW %s AS %s", quoteIdent(name), query)
+		}
+	}()
+	for _, stmt := range []func(name, query string) string{
+		func(name, query string) string {
+			return fmt.Sprintf("CREATE TEMP TABLE %s AS %s", quoteIdent(name), query)
+		},
+		func(name, query string) string {
+			return fmt.Sprintf("CREATE TEMP TABLE %s (id serial)", quoteIdent(name))
+		},
+	} {
+		renderViewStatement = stmt
+		got, err := p.RenderViews([]string{"SELECT 1 AS one"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[0].Err == nil || !strings.Contains(got[0].Err.Error(), "changed more than the one temporary view") {
+			t.Errorf("%s: got %+v", stmt("x", "SELECT 1"), got[0])
+		}
 	}
 }
