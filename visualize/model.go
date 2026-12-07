@@ -537,7 +537,6 @@ func build(s *schema.Schema, c *changes, opts Options) *Diagram {
 		schemas[n.Schema] = true
 	}
 	dg.MultiSchema = len(schemas) > 1
-	ids := newAllocator()
 	for _, n := range dg.Nodes {
 		n.SchemaLabel = n.Schema
 		if mysql && n.Schema == "public" && opts.DatabaseName != "" {
@@ -547,8 +546,8 @@ func build(s *schema.Schema, c *changes, opts Options) *Diagram {
 		if dg.MultiSchema {
 			n.Label = n.SchemaLabel + "." + n.Name
 		}
-		n.ID = ids.id(n.Schema, n.Name, dg.MultiSchema)
 	}
+	assignIDs(dg.Nodes, dg.MultiSchema)
 
 	// Foreign keys.
 	for n, t := range tableOf {

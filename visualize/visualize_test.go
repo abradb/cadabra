@@ -692,17 +692,26 @@ func TestEscapers(t *testing.T) {
 	if got := mermaidText(long); len([]rune(got)) != maxLabel || !strings.HasSuffix(got, "...") {
 		t.Errorf("long names should be cut to %d runes: %q", maxLabel, got)
 	}
-	a := newAllocator()
-	for _, tc := range []struct{ schema, name, want string }{
-		{"public", "users", "users"},
-		{"public", "Users", "Users_2"},
-		{"public", "users_2", "users_2_2"},
-		{"public", "a b", "a_b"},
-		{"public", "a\nb", "a_b_2"},
-		{"app", "users", "app.users"},
-	} {
-		if got := a.id(tc.schema, tc.name, tc.schema == "app"); got != tc.want {
-			t.Errorf("id(%q, %q) = %q, want %q", tc.schema, tc.name, got, tc.want)
-		}
+	// Nodes come sorted, so Users comes before users, but the lower-case spelling keeps
+	// the clean ID.
+	nodes := []*Node{
+		{Schema: "public", Name: "Users"},
+		{Schema: "public", Name: "a b"},
+		{Schema: "public", Name: "a\nb"},
+		{Schema: "public", Name: "users"},
+		{Schema: "public", Name: "users_2"},
+	}
+	assignIDs(nodes, false)
+	var got []string
+	for _, n := range nodes {
+		got = append(got, n.ID)
+	}
+	if want := "Users_3 a_b a_b_2 users users_2"; strings.Join(got, " ") != want {
+		t.Errorf("IDs %q, want %q", strings.Join(got, " "), want)
+	}
+	qualified := []*Node{{Schema: "app", Name: "users"}, {Schema: "public", Name: "Users"}}
+	assignIDs(qualified, true)
+	if qualified[0].ID != "app.users" || qualified[1].ID != "public.Users" {
+		t.Errorf("qualified IDs %q %q", qualified[0].ID, qualified[1].ID)
 	}
 }

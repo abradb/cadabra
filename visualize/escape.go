@@ -1,6 +1,7 @@
 package visualize
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -23,17 +24,39 @@ func truncate(s string) string {
 	return string(runes[:maxLabel-3]) + "..."
 }
 
-// allocator gives each node a unique ID made only of ASCII letters, digits, _ and ., so
-// that no name can be read as syntax in any output format.
-type allocator struct{ taken map[string]bool }
+// assignIDs gives each node a unique ID made only of ASCII letters, digits, _ and ., so
+// that no name can be read as syntax in any output format (see baseID). When several
+// nodes have the same base ID, ignoring case, the one whose base ID is all lower case
+// keeps it, as the common spelling of a name, else the first in node order; the others
+// get _2, _3, ... in node order. Nodes are sorted, so the IDs are stable.
+func assignIDs(nodes []*Node, qualified bool) {
+	bases := make([]string, len(nodes))
+	order := make([]int, len(nodes))
+	for i, n := range nodes {
+		bases[i] = baseID(n.Schema, n.Name, qualified)
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		la, lb := bases[order[a]] == strings.ToLower(bases[order[a]]), bases[order[b]] == strings.ToLower(bases[order[b]])
+		return la && !lb
+	})
+	taken := map[string]bool{}
+	for _, i := range order {
+		id := bases[i]
+		for k := 2; taken[strings.ToLower(id)]; k++ {
+			id = bases[i] + "_" + strconv.Itoa(k)
+		}
+		// Taken without regard to case, so IDs stay distinct in renderers that fold case.
+		taken[strings.ToLower(id)] = true
+		nodes[i].ID = id
+	}
+}
 
-func newAllocator() *allocator { return &allocator{taken: map[string]bool{}} }
-
-// id returns the ID of the node schemaName.name: the name, with the schema when
-// qualified, with every other character replaced by _, cut to maxID bytes, and with
-// _2, _3, ... added when an earlier node has it. A name that is already safe keeps its
-// spelling, so that the common case reads naturally.
-func (a *allocator) id(schemaName, name string, qualified bool) string {
+// baseID returns the ID a node schemaName.name would like: the name, with the schema
+// when qualified, with every character but ASCII letters, digits, _ and . replaced by
+// _, and cut to maxID bytes. A name that is already safe keeps its spelling, so that the
+// common case reads naturally.
+func baseID(schemaName, name string, qualified bool) string {
 	raw := name
 	if qualified {
 		raw = schemaName + "." + name
@@ -53,13 +76,7 @@ func (a *allocator) id(schemaName, name string, qualified bool) string {
 	if len(base) > maxID {
 		base = base[:maxID]
 	}
-	id := base
-	for i := 2; a.taken[strings.ToLower(id)]; i++ {
-		id = base + "_" + strconv.Itoa(i)
-	}
-	// Taken without regard to case, so IDs stay distinct in renderers that fold case.
-	a.taken[strings.ToLower(id)] = true
-	return id
+	return base
 }
 
 // mermaidText returns s as text for a Mermaid quoted string (an entity label, a
