@@ -240,3 +240,79 @@ view "item_names" {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A trigger on a partitioned table has a copy on each partition, which goes with it:
+// replacing the trigger, or dropping it and its function, isn't refused because of
+// the copies, and the copies are never read as triggers of the partition.
+func TestPostgres_PartitionedTableTriggers(t *testing.T) {
+	cfg := newPostgresDB(t)
+	pgExec(t, cfg, `CREATE TABLE m (id integer, v varchar(10)) PARTITION BY RANGE (id);
+		CREATE TABLE m1 PARTITION OF m FOR VALUES FROM (0) TO (100)`)
+	files := func(vType, triggers string) string {
+		return `
+function "keep" {
+  language = "plpgsql"
+  returns  = "trigger"
+  body     = "BEGIN RETURN NEW; END"
+}
+
+table "m" {
+  column "id" {
+    type = integer
+  }
+  column "v" {
+    type = "` + vType + `"
+  }
+` + triggers + `
+}
+
+table "m1" {
+  column "id" {
+    type = integer
+  }
+  column "v" {
+    type = "` + vType + `"
+  }
+}
+`
+	}
+	both := `
+  trigger "keep_m" {
+    timing   = "before"
+    events   = ["insert"]
+    for_each = "row"
+    function = "keep"
+  }
+  trigger "stamp_m" {
+    timing   = "before"
+    events   = ["update"]
+    columns  = ["v"]
+    for_each = "row"
+    function = "stamp"
+  }
+`
+	dir := t.TempDir()
+	stamp := `
+function "stamp" {
+  language = "plpgsql"
+  returns  = "trigger"
+  body     = "BEGIN RETURN NEW; END"
+}
+`
+	writeProject(t, dir, "postgres", cfg, files("varchar(10)", both)+stamp)
+	applyAndConverge(t, dir)
+
+	// Replaced in place, with its copy.
+	writeProject(t, dir, "postgres", cfg, files("varchar(10)", strings.Replace(both, `"update"`, `"update", "delete"`, 1))+stamp)
+	result := plan(t, dir)
+	requireOps(t, result, schema.OpReplaceTrigger)
+	apply(t, dir, result)
+	requireNoChanges(t, plan(t, dir))
+
+	// Dropping the trigger and its function is not refused because of the copy on m1.
+	writeProject(t, dir, "postgres", cfg, files("varchar(10)", both[:strings.Index(both, `  trigger "stamp_m"`)]))
+	result = plan(t, dir)
+	requireOps(t, result, schema.OpDropTrigger, schema.OpDropFunction)
+	apply(t, dir, result)
+	requireNoChanges(t, plan(t, dir))
+}

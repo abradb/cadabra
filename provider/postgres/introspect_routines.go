@@ -157,7 +157,9 @@ func (p *PostgresProvider) introspectFunctions(ctx context.Context, schemaName s
 
 // FunctionDependents returns the objects that depend on current function f, read from
 // pg_depend: triggers, views, column defaults, constraints, indexes and other
-// functions, each with the table or view it belongs to. It runs catalog queries only.
+// functions, each with the table or view it belongs to. The copy of a partitioned
+// table's trigger on each partition is left out, as it goes with the parent's trigger,
+// which is listed. It runs catalog queries only.
 func (p *PostgresProvider) FunctionDependents(f *schema.Function) ([]provider.Dependent, error) {
 	rows, err := p.conn.Query(context.Background(),
 		`WITH fn AS (
@@ -189,6 +191,9 @@ func (p *PostgresProvider) FunctionDependents(f *schema.Function) ([]provider.De
 		 LEFT JOIN pg_namespace rn ON rn.oid = r.relnamespace
 		 LEFT JOIN pg_attribute a ON a.attrelid = o.relid AND a.attnum = o.attnum AND o.attnum > 0
 		 WHERE NOT (d.classid = 'pg_proc'::regclass AND d.objid = fn.oid)
+		   AND NOT (tg.tgparentid <> 0 AND EXISTS (SELECT 1 FROM pg_depend pd
+		            WHERE pd.classid = 'pg_trigger'::regclass AND pd.objid = tg.tgparentid
+		              AND pd.refclassid = 'pg_proc'::regclass AND pd.refobjid = fn.oid))
 		 ORDER BY 1`, orPublicSchema(f.SchemaName), f.Name, f.IdentityArgs)
 	if err != nil {
 		return nil, err
