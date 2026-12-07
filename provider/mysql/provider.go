@@ -35,6 +35,25 @@ type MySQLProvider struct {
 	// NO_BACKSLASH_ESCAPES: the string literals of the expressions and defaults it reads
 	// are then written as the connection reads them, with a backslash as a backslash.
 	noBackslashEscapes bool
+
+	viewSchemas map[string]bool // see ReadViewsIn; nil reads all
+}
+
+// ReadViewsIn limits the views Introspect reads to those of the given schemas ("public"
+// for the db block's database); nil, the default, reads the views of every schema it
+// reads. plan reads only the schemas where the files declare views.
+func (p *MySQLProvider) ReadViewsIn(schemas []string) {
+	if schemas == nil {
+		p.viewSchemas = nil
+		return
+	}
+	p.viewSchemas = map[string]bool{}
+	for _, s := range schemas {
+		if s == p.database {
+			s = "public"
+		}
+		p.viewSchemas[s] = true
+	}
 }
 
 func (p *MySQLProvider) Name() string {
@@ -204,11 +223,13 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 			return nil, err
 		}
 		result.Tables = append(result.Tables, tables...)
-		views, err := p.introspectViews(p.db, database, label, &result.Warnings)
-		if err != nil {
-			return nil, fmt.Errorf("views of %s: %w", database, err)
+		if p.viewSchemas == nil || p.viewSchemas[label] {
+			views, err := p.introspectViews(p.db, database, label, &result.Warnings)
+			if err != nil {
+				return nil, fmt.Errorf("views of %s: %w", database, err)
+			}
+			result.Views = append(result.Views, views...)
 		}
-		result.Views = append(result.Views, views...)
 	}
 
 	return result, nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abradb/cadabra/planner"
 	"github.com/abradb/cadabra/schema"
@@ -364,6 +365,57 @@ view "big_spenders" {
 }
 `)
 	if err := planError(t, dir).Error(); !strings.Contains(err, `view "big_spenders" uses view "active_users", which this plan drops`) {
+		t.Errorf("error:\n%s", err)
+	}
+}
+
+// Reading a view's definition waits for a lock on the tables it uses. plan reads only
+// the views of schemas where the files declare views, so files without views don't
+// wait for a view's table, and others fail within the lock timeout, naming the locked
+// table, rather than hang.
+func TestPostgres_PlanDoesNotHangOnLockedTables(t *testing.T) {
+	cfg := newPostgresDB(t)
+	tablesOnly := t.TempDir()
+	writeProject(t, tablesOnly, "postgres", cfg, viewTables)
+	applyAndConverge(t, tablesOnly)
+	pgExec(t, cfg, `CREATE SCHEMA audit; CREATE TABLE audit.events (id integer);
+		CREATE VIEW event_ids AS SELECT id FROM audit.events`)
+	withViews := t.TempDir()
+	writeProject(t, withViews, "postgres", cfg, viewTables+`
+view "event_ids" {
+  as = "SELECT id FROM audit.events"
+}
+`)
+	requireNoChanges(t, plan(t, withViews))
+
+	locker := pgConnect(t, cfg)
+	defer locker.Close(context.Background())
+	if _, err := locker.Exec(context.Background(), "BEGIN; LOCK TABLE audit.events IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Exec(context.Background(), "ROLLBACK")
+
+	start := time.Now()
+	requireNoChanges(t, plan(t, tablesOnly))
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("a plan without views took %s with a view's table locked", elapsed)
+	}
+
+	start = time.Now()
+	err := planError(t, withViews).Error()
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("plan took %s", elapsed)
+	}
+	if !strings.Contains(err, `reading the definition of view "event_ids" waited more than 5s for a lock on "audit.events" (AccessExclusiveLock`) ||
+		!strings.Contains(err, "Try again once the other session's transaction ends") {
+		t.Errorf("error:\n%s", err)
+	}
+
+	// A declared table that is locked fails within the timeout too, where 0.6 waited.
+	if _, err := locker.Exec(context.Background(), "ROLLBACK; BEGIN; LOCK TABLE users IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := planError(t, tablesOnly).Error(); !strings.Contains(err, "Reading the schema waited more than 5s for a lock") {
 		t.Errorf("error:\n%s", err)
 	}
 }

@@ -164,6 +164,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			// Determine which schemas to introspect
 			schemaNames := collectSchemaNames(desired)
 			p.logf("Reading schemas: %s", strings.Join(schemaNames, ", "))
+			if vs, ok := prov.(provider.ViewScope); ok {
+				vs.ReadViewsIn(viewSchemaNames(desired))
+			}
 			ls := &state.LiveState{Provider: prov, Schemas: schemaNames}
 			current, err = ls.ReadState()
 			if err != nil {
@@ -278,6 +281,9 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 	if p.StateFile != "" {
 		// Record the names the database gave the primary keys and unique constraints,
 		// which a later plan needs to drop them.
+		if vs, ok := prov.(provider.ViewScope); ok {
+			vs.ReadViewsIn(viewSchemaNames(plan.Desired))
+		}
 		current, err := prov.Introspect(collectSchemaNames(plan.Desired))
 		switch {
 		case err == nil:
@@ -336,6 +342,20 @@ func collectSchemaNames(s *schema.Schema) []string {
 		return []string{"public"}
 	}
 	sort.Strings(names)
+	return names
+}
+
+// viewSchemaNames returns the schemas the declared views and materialized views are in:
+// the only schemas whose views plan manages, and so reads.
+func viewSchemaNames(s *schema.Schema) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, v := range s.Views {
+		if name := orPublic(v.SchemaName); !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
 	return names
 }
 

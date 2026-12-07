@@ -91,6 +91,15 @@ type ViewReader interface {
 	ViewsBlockColumnChanges() bool
 }
 
+// ViewScope is implemented by providers that can read the views of only some schemas.
+// plan reads only the views of schemas where the files declare views, as it manages no
+// others, so that it doesn't wait for locks to read their definitions.
+type ViewScope interface {
+	// ReadViewsIn limits the views Introspect reads to those of schemas; nil reads the
+	// views of every schema Introspect reads.
+	ReadViewsIn(schemas []string)
+}
+
 // ExtensionReader is implemented by providers with extensions (PostgreSQL). The planner
 // uses it to refuse a plan that drops an extension other objects still use, which
 // cadabra never drops with CASCADE. It runs catalog queries only.

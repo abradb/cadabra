@@ -2,18 +2,65 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abradb/cadabra/provider"
 	"github.com/abradb/cadabra/schema"
 )
 
-// Introspect reads the current database schema.
+// introspectLockTimeout limits how long introspection waits for a lock. Reading a
+// view's definition (pg_get_viewdef) takes an ACCESS SHARE lock on the tables and views
+// it uses, which waits behind a session holding an ACCESS EXCLUSIVE lock on one, such
+// as a running ALTER TABLE.
+const introspectLockTimeout = "5s"
+
+// ReadViewsIn limits the views Introspect reads to those of the given schemas; nil, the
+// default, reads the views of every schema it reads. plan reads only the schemas where
+// the files declare views, so that it neither needs nor waits for the definitions of
+// views it doesn't manage.
+func (p *PostgresProvider) ReadViewsIn(schemas []string) {
+	if schemas == nil {
+		p.viewSchemas = nil
+		return
+	}
+	p.viewSchemas = map[string]bool{}
+	for _, s := range schemas {
+		p.viewSchemas[s] = true
+	}
+}
+
+// Introspect reads the current database schema, in a read-only transaction with a lock
+// timeout (see introspectLockTimeout).
 func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, error) {
 	ctx := context.Background()
+	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err := execOne(ctx, tx, "SET LOCAL lock_timeout = '"+introspectLockTimeout+"'"); err != nil {
+		return nil, err
+	}
+	result, err := p.introspect(ctx, schemaNames)
+	var locked *viewLockError
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &locked):
+		tx.Rollback(ctx)
+		return nil, p.explainViewLock(ctx, locked)
+	case errors.As(err, &pgErr) && pgErr.Code == "55P03":
+		return nil, fmt.Errorf("%w. Reading the schema waited more than %s for a lock that another session holds, as a "+
+			"running ALTER TABLE does. Try again once the other session's transaction ends", err, introspectLockTimeout)
+	}
+	return result, err
+}
+
+func (p *PostgresProvider) introspect(ctx context.Context, schemaNames []string) (*schema.Schema, error) {
 	result := &schema.Schema{
 		Database: schema.DatabaseConfig{Type: "postgres"},
 	}
@@ -65,6 +112,9 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 	}
 
 	for _, schemaName := range schemaNames {
+		if p.viewSchemas != nil && !p.viewSchemas[schemaName] {
+			continue
+		}
 		views, err := p.introspectViews(ctx, schemaName, &result.Warnings)
 		if err != nil {
 			return nil, fmt.Errorf("introspect views in %q: %w", schemaName, err)
@@ -228,7 +278,7 @@ func (p *PostgresProvider) introspectSequences(ctx context.Context, schemaName s
 // extension are left out, as the extension manages them.
 func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName string, warnings *[]string) ([]*schema.View, error) {
 	rows, err := p.conn.Query(ctx,
-		`SELECT c.oid, c.relname, c.relkind = 'm', pg_get_viewdef(c.oid, true),
+		`SELECT c.oid, c.relname, c.relkind = 'm',
 		        COALESCE(array_to_string(c.reloptions, ', '), ''), c.relispopulated
 		 FROM pg_class c
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -247,17 +297,16 @@ func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName strin
 	for rows.Next() {
 		var (
 			oid          uint32
-			name, def    string
+			name         string
 			materialized bool
 			options      string
 			populated    bool
 		)
-		if err := rows.Scan(&oid, &name, &materialized, &def, &options, &populated); err != nil {
+		if err := rows.Scan(&oid, &name, &materialized, &options, &populated); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		v := &schema.View{Name: name, SchemaName: schemaName, Materialized: materialized,
-			Definition: schema.CleanViewDefinition(schema.DialectStandard, def)}
+		v := &schema.View{Name: name, SchemaName: schemaName, Materialized: materialized}
 		// Written by inspect, so that applying its output creates the view as empty, but
 		// not compared: refreshing the view fills it.
 		v.WithNoData = materialized && !populated
@@ -274,6 +323,16 @@ func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName strin
 
 	var out []*schema.View
 	for _, f := range views {
+		// One view at a time, so a lock timeout names the view.
+		var def string
+		if err := p.conn.QueryRow(ctx, "SELECT pg_get_viewdef($1::oid, true)", f.oid).Scan(&def); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+				return nil, &viewLockError{view: f.view, oid: f.oid, err: err}
+			}
+			return nil, fmt.Errorf("definition of %s: %w", f.view.Label(), err)
+		}
+		f.view.Definition = schema.CleanViewDefinition(schema.DialectStandard, def)
 		if err := p.introspectViewColumns(ctx, f.oid, f.view); err != nil {
 			return nil, fmt.Errorf("columns of %s: %w", f.view.Label(), err)
 		}
@@ -869,3 +928,53 @@ func (p *PostgresProvider) dependentViews(schemaName, table, column string) ([]s
 // ViewsBlockColumnChanges is true: PostgreSQL refuses to drop a table or column a view
 // uses, or to change a column's type.
 func (p *PostgresProvider) ViewsBlockColumnChanges() bool { return true }
+
+// viewLockError is a lock timeout while reading a view's definition.
+type viewLockError struct {
+	view *schema.View
+	oid  uint32
+	err  error
+}
+
+func (e *viewLockError) Error() string { return e.err.Error() }
+
+// explainViewLock turns a lock timeout reading a view into an error naming the tables
+// and views it uses that another session holds a lock on that blocks it. It runs after
+// introspection's transaction ends, with catalog queries only.
+func (p *PostgresProvider) explainViewLock(ctx context.Context, e *viewLockError) error {
+	rows, err := p.conn.Query(ctx,
+		`SELECT DISTINCT n.nspname, c.relname, l.mode, l.pid
+		 FROM pg_rewrite r
+		 JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
+		 JOIN pg_locks l ON l.relation = d.refobjid AND l.granted AND l.pid <> pg_backend_pid()
+		 JOIN pg_class c ON c.oid = d.refobjid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE r.ev_class = $1 AND l.mode = 'AccessExclusiveLock'
+		 ORDER BY 1, 2`, e.oid)
+	var holders []string
+	if err == nil {
+		for rows.Next() {
+			var schemaName, rel, mode string
+			var pid int
+			if rows.Scan(&schemaName, &rel, &mode, &pid) == nil {
+				holders = append(holders, fmt.Sprintf("%q (%s, held by process %d)", qualifiedName(schemaName, rel), mode, pid))
+			}
+		}
+		rows.Close()
+	}
+	what := "a table or view it uses"
+	if len(holders) > 0 {
+		what = strings.Join(holders, ", ")
+	}
+	return fmt.Errorf("reading the definition of %s %q waited more than %s for a lock on %s, which another session "+
+		"holds, as a running ALTER TABLE does. cadabra reads the definitions of views (only in the schemas where your "+
+		"files declare views, for plan), which takes a brief ACCESS SHARE lock on what they use. Try again once the "+
+		"other session's transaction ends", e.view.Kind(), e.view.Label(), introspectLockTimeout, what)
+}
+
+func qualifiedName(schemaName, name string) string {
+	if schemaName == "public" {
+		return name
+	}
+	return schemaName + "." + name
+}

@@ -23,6 +23,8 @@ func init() {
 type PostgresProvider struct {
 	conn   *pgx.Conn
 	config map[string]string
+
+	viewSchemas map[string]bool // see ReadViewsIn; nil reads all
 }
 
 func (p *PostgresProvider) Name() string {
