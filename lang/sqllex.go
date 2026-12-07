@@ -29,6 +29,10 @@ type token struct {
 type statement struct {
 	src  string
 	toks []token
+
+	// versioned is set for a statement read from a MySQL versioned comment
+	// (/*!50001 ... */), which convert warns about if it doesn't recognize it.
+	versioned bool
 }
 
 // lexStatements splits sql into statements at semicolons outside literals, quoted names,
@@ -38,15 +42,20 @@ type statement struct {
 func lexStatements(sql string, mysql bool) []statement {
 	var stmts []statement
 	var cur []token
+	var code [][2]int // the parts of versioned comments read as SQL
 	stmtStart := 0
 	flush := func(end int) {
 		if len(cur) > 0 {
 			src := sql[stmtStart:end]
+			versioned := false
 			for i := range cur {
+				for _, r := range code {
+					versioned = versioned || (cur[i].start >= r[0] && cur[i].start < r[1])
+				}
 				cur[i].start -= stmtStart
 				cur[i].end -= stmtStart
 			}
-			stmts = append(stmts, statement{src: src, toks: cur})
+			stmts = append(stmts, statement{src: src, toks: cur, versioned: versioned})
 		}
 		cur = nil
 	}
@@ -87,9 +96,14 @@ func lexStatements(sql string, mysql bool) []statement {
 			}
 		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
 			end := blockCommentEnd(sql, i)
+			if mysql && i+2 < len(sql) && sql[i+2] == '!' {
+				// A versioned comment holds SQL, whose strings may hold */.
+				end = versionedCommentEnd(sql, i)
+			}
 			if mysql && closeAt < 0 {
 				if start, ok := versionedViewCode(sql[i:end]); ok {
 					closeAt = end - 2
+					code = append(code, [2]int{i + start, closeAt})
 					i += start
 					continue
 				}
@@ -153,6 +167,39 @@ func lexStatements(sql string, mysql bool) []statement {
 	}
 	flush(len(sql))
 	return stmts
+}
+
+// versionedCommentEnd returns the index just past the MySQL versioned comment starting
+// at start (/*!...*/). The comment holds SQL, so a */ inside a string literal or quoted
+// name doesn't end it.
+func versionedCommentEnd(s string, start int) int {
+	for i := start + 3; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'' || c == '"':
+			i = stringEndQuote(s, i, c) - 1
+		case c == '`':
+			i = quotedEnd(s, i, '`', false) - 1
+		case c == '*' && i+1 < len(s) && s[i+1] == '/':
+			return i + 2
+		}
+	}
+	return len(s)
+}
+
+// stringEndQuote returns the index just past the MySQL string literal quoted with q
+// that starts at s[start], where a backslash or a doubled quote escapes a quote.
+func stringEndQuote(s string, start int, q byte) int {
+	for i := start + 1; i < len(s); i++ {
+		switch {
+		case s[i] == '\\':
+			i++
+		case s[i] == q && i+1 < len(s) && s[i+1] == q:
+			i++
+		case s[i] == q:
+			return i + 1
+		}
+	}
+	return len(s)
 }
 
 // versionedViewCode reports whether comment, a /* */ comment, is a MySQL versioned

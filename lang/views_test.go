@@ -199,3 +199,25 @@ extension "pgcrypto" {}
 		t.Errorf("round trip: %v\n%s", err, b.String())
 	}
 }
+
+// A view whose query has a comment terminator in a string is read whole, and the part
+// of a view statement found without the rest of it is skipped with a warning.
+func TestParseSQL_VersionedCommentEdges(t *testing.T) {
+	s, err := ParseSQL("CREATE TABLE `t` (`id` int) ENGINE=InnoDB;\n" +
+		"/*!50001 CREATE ALGORITHM=UNDEFINED */\n" +
+		"/*!50001 VIEW `v` AS select 'a*/b' AS `x`, \"c*/d\" AS `y` from `t` */;\n" +
+		"/*!50001 VIEW `orphan` AS select 1 AS `one` */;\n" +
+		"CREATE TABLE `after` (`id` int) ENGINE=InnoDB;\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Views) != 1 || s.Views[0].Definition != "select 'a*/b' AS `x`, \"c*/d\" AS `y` from `t`" {
+		t.Errorf("views = %+v", s.Views)
+	}
+	if len(s.Tables) != 2 {
+		t.Errorf("tables = %d, the statement after the comments is read too", len(s.Tables))
+	}
+	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "skipped VIEW `orphan`, read from a MySQL versioned comment") {
+		t.Errorf("warnings = %q", s.Warnings)
+	}
+}

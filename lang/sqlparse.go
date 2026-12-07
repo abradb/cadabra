@@ -138,6 +138,11 @@ func (c *sqlConverter) statement(p *sqlParser) error {
 			return nil
 		}
 	}
+	if p.st.versioned {
+		// Part of a view statement that mysqldump splits over several comments, without
+		// the rest of it.
+		c.warn("skipped %s, read from a MySQL versioned comment (/*!...*/): it isn't a statement cadabra reads", p.summary())
+	}
 	return nil
 }
 
