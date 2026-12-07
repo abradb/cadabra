@@ -49,6 +49,7 @@ schema/       Data model, diff engine, operations
 provider/     Database provider interface and implementations
 state/        State backends (live introspection, JSON file)
 planner/      Plan orchestration and terminal formatter
+lint/         Lint rules for a plan's changes and the declared schema
 examples/     Example .cadabra files
 integration/  Integration tests against real databases (build tag `integration`)
 npm/          npm package: a launcher plus an installer that downloads the release binary
@@ -81,6 +82,16 @@ docker-compose.yml  Test databases for the integration tests
 10. Add unit tests, and extend the integration tests so that applying a schema with the new object and planning again shows no changes, and `inspect` keeps the object
 
 Every operation must generate SQL: `GenerateSQL` fails on one that produces none, because it would stay in every later plan. Escape every name with `quoteIdent` (PostgreSQL) or `backtick` (MySQL) and every literal with `quoteLiteral` or `quoteString`, and write values in `lang/writer.go` with `hclString`. `plan` must stay read-only: catalog queries only, apart from the guarded rendering in `provider/postgres/render.go`. Compare code objects (functions, procedures, triggers) with what the catalog stores, never by creating them, and when two forms can't be shown to be the same, plan the change with a warning that says why. Step 7 is easy to miss. Without introspection, cadabra can create the object but can't see it afterwards, so every later `plan` tries to create it again.
+
+## Adding a Lint Rule
+
+Lint rules live in `lint/`. A rule about a plan's changes (locks, rewrites, lost data) goes in `lint/rules_plan.go` and looks at the operations; a rule about the declared schema (missing indexes, naming) goes in `lint/rules_schema.go` and looks at the declared tables.
+
+1. Add the rule to `Rules` in `lint/lint.go`: its ID (`category/name`, never renamed once released), default severity, database (`"postgres"`, `"mysql"` or `""` for both), whether it needs a plan, a one-line summary, and any settings with their defaults and checks. New rules that are a matter of taste default to `off`.
+2. Report findings with `c.report`. Start a finding about an operation with `c.opFinding`, which names the object and collects its `lint_ignore` blocks; a finding about the declared schema lists the objects it is about in `touches` (see `touchedBy`), so that `plan` reports it only when the plan creates or changes one of them. Give every finding a message that says what happens and a fix that says what to do instead.
+3. Be right for every supported database version, and prefer reporting nothing to a false alarm: when what you know (the declared and current schemas) can't tell, don't report it, and list the case in the README.
+4. Lint must never touch a database: it gets the schemas and operations `plan` already has, and must not import a provider or run SQL. `TestImports` checks its imports.
+5. Add unit tests to `lint/lint_test.go`, a row to the rule table in the README's [Rules](README.md#rules) section (`TestRulesDocumented` checks it), and for a rule about locks, a case to the integration tests in `integration/lint_test.go`, which check the rules against what each database version really does.
 
 ## Tests
 
