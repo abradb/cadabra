@@ -155,6 +155,22 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return nil, fmt.Errorf("MySQL can't replace a routine in place")
 	case schema.OpDropFunction:
 		return []string{dropRoutineStmt(op.Function)}, nil
+	case schema.OpCreateTrigger:
+		stmt, err := createTriggerStmt(op)
+		if err != nil {
+			return nil, err
+		}
+		return []string{stmt}, nil
+	case schema.OpReplaceTrigger:
+		// MySQL has no CREATE OR REPLACE TRIGGER: drop it and create it again, keeping
+		// its definer, in adjacent statements.
+		stmt, err := createTriggerStmt(op)
+		if err != nil {
+			return nil, err
+		}
+		return []string{dropTriggerStmt(op), stmt}, nil
+	case schema.OpDropTrigger:
+		return []string{dropTriggerStmt(op)}, nil
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}

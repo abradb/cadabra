@@ -243,6 +243,11 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 				return nil, fmt.Errorf("routines of %s: %w", database, err)
 			}
 		}
+		if p.triggerSchemas == nil || p.triggerSchemas[label] {
+			if err := p.introspectTriggers(p.db, database, label, result); err != nil {
+				return nil, fmt.Errorf("triggers of %s: %w", database, err)
+			}
+		}
 		if p.viewSchemas == nil || p.viewSchemas[label] {
 			views, err := p.introspectViews(p.db, database, label, &result.Warnings)
 			if err != nil {
@@ -324,7 +329,7 @@ func (p *MySQLProvider) Metadata() provider.DBMetadata {
 			"materialized_views": false,
 			"functions":          true,
 			"procedures":         true,
-			"triggers":           false,
+			"triggers":           true,
 			"sequences":          false,
 			"extensions":         false,
 		},

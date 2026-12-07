@@ -76,6 +76,9 @@ func Diff(desired, current *Schema) []Operation {
 	// Views, around the table changes on PostgreSQL (see diffViews).
 	ops = append(ops, diffViews(desired, current, ops, DialectOf(desired.Database.Type, current.SQLMode))...)
 
+	// Triggers, once it is known which tables, views, columns and functions change.
+	ops = append(ops, diffTriggers(desired, current, ops, DialectOf(desired.Database.Type, current.SQLMode))...)
+
 	// Sort by priority for correct execution order
 	sort.SliceStable(ops, func(i, j int) bool {
 		return ops[i].Priority() < ops[j].Priority()

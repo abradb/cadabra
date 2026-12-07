@@ -87,23 +87,27 @@ type PlanSummary struct {
 	ProceduresToCreate  int `json:"procedures_to_create"`
 	ProceduresToModify  int `json:"procedures_to_modify"`
 	ProceduresToDestroy int `json:"procedures_to_destroy"`
+
+	TriggersToCreate  int `json:"triggers_to_create"`
+	TriggersToModify  int `json:"triggers_to_modify"`
+	TriggersToDestroy int `json:"triggers_to_destroy"`
 }
 
 // Created, Modified and Destroyed count all the objects the plan creates, modifies and
 // destroys.
 func (s PlanSummary) Created() int {
 	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate + s.SequencesToCreate +
-		s.ExtensionsToCreate + s.FunctionsToCreate + s.ProceduresToCreate
+		s.ExtensionsToCreate + s.FunctionsToCreate + s.ProceduresToCreate + s.TriggersToCreate
 }
 
 func (s PlanSummary) Modified() int {
 	return s.TablesToModify + s.EnumsToModify + s.ViewsToModify + s.SequencesToModify + s.ExtensionsToModify +
-		s.FunctionsToModify + s.ProceduresToModify
+		s.FunctionsToModify + s.ProceduresToModify + s.TriggersToModify
 }
 
 func (s PlanSummary) Destroyed() int {
 	return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy + s.SequencesToDestroy + s.ExtensionsToDestroy +
-		s.FunctionsToDestroy + s.ProceduresToDestroy
+		s.FunctionsToDestroy + s.ProceduresToDestroy + s.TriggersToDestroy
 }
 
 // GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
@@ -214,6 +218,8 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	warnings = append(warnings, definerWarnings(ops, current.User)...)
 	warnings = append(warnings, functionWarnings(ops, desired, current)...)
 	warnings = append(warnings, routineDefinerWarnings(ops, desired.Database.Type, current.User)...)
+	warnings = append(warnings, triggerWarnings(ops, desired, current)...)
+	warnings = append(warnings, triggerDefinerWarnings(ops, desired.Database.Type, current.User)...)
 
 	// 4. Generate SQL
 	var sqlStmts []string
@@ -262,8 +268,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		Warnings:    warnings,
 		Destructive: destructiveChanges(ops, desired.Database.Type),
 
-		PrivilegeChanges: append(privilegeChanges(ops, desired.Database.Type),
+		PrivilegeChanges: append(append(privilegeChanges(ops, desired.Database.Type),
 			routinePrivilegeChanges(ops, desired.Database.Type, current.User)...),
+			triggerPrivilegeChanges(ops, desired.Database.Type)...),
 		Transactional: transactional,
 		Desired:       desired,
 		Current:       current,
@@ -467,6 +474,17 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			continue // counted with its CreateView
 		case op.View != nil:
 			modifyView(op.View) // an index of a materialized view
+			continue
+		}
+		if op.Trigger != nil {
+			switch {
+			case op.Type == schema.OpCreateTrigger && op.Rebuild, op.Type == schema.OpReplaceTrigger:
+				s.TriggersToModify++
+			case op.Type == schema.OpCreateTrigger:
+				s.TriggersToCreate++
+			case op.Type == schema.OpDropTrigger && !op.Rebuild:
+				s.TriggersToDestroy++
+			}
 			continue
 		}
 		if op.Function != nil {

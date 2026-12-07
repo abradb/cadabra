@@ -128,3 +128,98 @@ procedure "cleanup" {
 		t.Errorf("written: %v\n%s", err, b.String())
 	}
 }
+
+func TestParse_Triggers(t *testing.T) {
+	src := `
+function "stamp" {
+  schema   = "app"
+  language = "plpgsql"
+  returns  = "trigger"
+  body     = "BEGIN RETURN NEW; END"
+}
+
+table "users" {
+  column "id" {
+    type = integer
+  }
+  trigger "by_reference" {
+    timing   = "BEFORE"
+    events   = ["UPDATE", "insert"]
+    columns  = ["id"]
+    for_each = "row"
+    when     = "NEW.id > 0"
+    function = function.stamp
+    args     = ["it's", "${"]
+  }
+  trigger "by_name" {
+    timing    = "after"
+    events    = ["delete"]
+    for_each  = "statement"
+    function  = "other.f()"
+    old_table = "gone"
+  }
+}
+
+view "v" {
+  as = "SELECT 1 AS id"
+  trigger "ins" {
+    timing   = "instead_of"
+    events   = ["insert"]
+    for_each = "row"
+    function = "stamp"
+  }
+}
+`
+	src = strings.ReplaceAll(src, `"${"`, `"$${"`)
+	s, err := ParseBytes([]byte(src), "s.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, byName := s.Tables[0].Triggers[0], s.Tables[0].Triggers[1]
+	if ref.Timing != "before" || strings.Join(ref.Events, ",") != "update,insert" || ref.FunctionSchema != "app" ||
+		ref.FunctionName != "stamp" || ref.When != "NEW.id > 0" || ref.Args[1] != "${" {
+		t.Errorf("trigger = %+v", ref)
+	}
+	if byName.FunctionSchema != "other" || byName.FunctionName != "f" || byName.OldTable != "gone" {
+		t.Errorf("trigger = %+v", byName)
+	}
+	if v := s.Views[0].Triggers[0]; v.Timing != "instead of" || v.FunctionName != "stamp" || v.FunctionSchema != "" {
+		t.Errorf("view trigger = %+v", v)
+	}
+	if _, err := ParseBytes([]byte(strings.Replace(src, "function.stamp", "function.missing", 1)), "s.cadabra"); err == nil ||
+		!strings.Contains(err.Error(), "missing") {
+		t.Errorf("an unknown function reference: %v", err)
+	}
+
+	// Written and read back, a trigger is the same.
+	var b bytes.Buffer
+	if err := WriteSchema(s, &b); err != nil {
+		t.Fatal(err)
+	}
+	again, err := ParseBytes(b.Bytes(), "x.cadabra")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b.String())
+	}
+	got := again.Tables[0].Triggers[0]
+	if got.FunctionSchema != "app" || got.Args[1] != "${" || strings.Join(got.Events, ",") != "insert,update" {
+		t.Errorf("read back: %+v\n%s", got, b.String())
+	}
+}
+
+func TestWriteTrigger_HostileBodiesRoundTrip(t *testing.T) {
+	for _, body := range hostileBodies {
+		in := &schema.Schema{Tables: []*schema.Table{{Name: "t", SchemaName: "public",
+			Triggers: []*schema.Trigger{{Name: "x", Timing: "before", Events: []string{"insert"}, Body: body}}}}}
+		var b bytes.Buffer
+		if err := WriteSchema(in, &b); err != nil {
+			t.Fatal(err)
+		}
+		out, err := ParseBytes(b.Bytes(), "x.cadabra")
+		if err != nil {
+			t.Fatalf("body %q: %v\n%s", body, err, b.String())
+		}
+		if got := out.Tables[0].Triggers[0].Body; strings.TrimRight(got, "\n") != strings.TrimRight(body, "\n") {
+			t.Errorf("body %q came back as %q\n%s", body, got, b.String())
+		}
+	}
+}

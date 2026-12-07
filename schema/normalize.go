@@ -18,7 +18,7 @@ var (
 	// simpleOperandRe matches a single identifier or literal, e.g. email, 0 or 'x'. A
 	// name in double quotes is a placeholder by then (see protectLiterals); MySQL's
 	// backticks are kept.
-	simpleOperandRe = regexp.MustCompile("^(?:[A-Za-z_][A-Za-z0-9_]*|`(?:[^`]|``)+`|-?[0-9]+(?:\\.[0-9]+)?|'(?:[^']|'')*')$")
+	simpleOperandRe = regexp.MustCompile("^(?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)?|`(?:[^`]|``)+`|-?[0-9]+(?:\\.[0-9]+)?|'(?:[^']|'')*')$")
 
 	spaceRe = regexp.MustCompile(`\s+`)
 )
@@ -311,7 +311,8 @@ var (
 	numberBeforeRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])\(?-?[0-9]+(?:\.[0-9]+)?\)?$`)
 	// nameBeforeRe matches a name, or one in parentheses, at the end of the text before
 	// a cast: (status) in (status)::text.
-	nameBeforeRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_."])\(?(?:[A-Za-z_][A-Za-z0-9_]*|"[^"]+")\)?$`)
+	// The name may be qualified, as old.status in a trigger's WHEN condition.
+	nameBeforeRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_."])\(?(?:(?:[A-Za-z_][A-Za-z0-9_]*|"[^"]+")\.)?(?:[A-Za-z_][A-Za-z0-9_]*|"[^"]+")\)?$`)
 	nullBeforeRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])null$`)
 	textTypes    = map[string]bool{"text": true, "character varying": true, "varchar": true, "bpchar": true,
 		"character": true, "char": true, "name": true, "citext": true}

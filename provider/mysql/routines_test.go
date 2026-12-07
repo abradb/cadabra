@@ -35,3 +35,25 @@ func TestGenerateSQL_Routines(t *testing.T) {
 		t.Error("MySQL can't replace a routine in place")
 	}
 }
+
+func TestGenerateSQL_Triggers(t *testing.T) {
+	old := &schema.Trigger{Name: "t", Timing: "before", Events: []string{"insert"}, Body: "SET NEW.a = 1", Definer: "app@%"}
+	trig := &schema.Trigger{Name: "t`x", Timing: "before", Events: []string{"insert"}, Body: "BEGIN\n  SET NEW.a = 'it''s'; # done\nEND"}
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpReplaceTrigger, SchemaName: "app", Table: "users", Trigger: trig, OldTrigger: old},
+		{Type: schema.OpCreateTrigger, SchemaName: "public", Table: "users", Trigger: old},
+		{Type: schema.OpDropTrigger, SchemaName: "public", Table: "users", Trigger: old},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"DROP TRIGGER IF EXISTS `app`.`t``x`;",
+		"CREATE DEFINER = 'app'@'%' TRIGGER `app`.`t``x` BEFORE INSERT ON `app`.`users` FOR EACH ROW\nBEGIN\n  SET NEW.a = 'it''s'; # done\nEND;",
+		"CREATE TRIGGER `t` BEFORE INSERT ON `users` FOR EACH ROW\nSET NEW.a = 1;",
+		"DROP TRIGGER IF EXISTS `t`;",
+	}
+	if got := strings.Join(stmts, "\n"); got != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+}

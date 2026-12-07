@@ -83,10 +83,11 @@ type hclMaterializedView struct {
 }
 
 type hclView struct {
-	Name        string  `hcl:"name,label"`
-	SchemaName  *string `hcl:"schema,optional"`
-	As          string  `hcl:"as"`
-	SQLSecurity *string `hcl:"sql_security,optional"`
+	Name        string       `hcl:"name,label"`
+	SchemaName  *string      `hcl:"schema,optional"`
+	As          string       `hcl:"as"`
+	SQLSecurity *string      `hcl:"sql_security,optional"`
+	Triggers    []hclTrigger `hcl:"trigger,block"`
 }
 
 type hclDatabase struct {
@@ -110,6 +111,23 @@ type hclTable struct {
 	Indexes     []hclIndex      `hcl:"index,block"`
 	ForeignKeys []hclForeignKey `hcl:"foreign_key,block"`
 	Checks      []hclCheck      `hcl:"check,block"`
+	Triggers    []hclTrigger    `hcl:"trigger,block"`
+}
+
+// hclTrigger is a trigger block, in a table or view block. function is a string,
+// "name" or "schema.name", or a reference to a function block, function.name.
+type hclTrigger struct {
+	Name     string   `hcl:"name,label"`
+	Timing   string   `hcl:"timing"`
+	Events   []string `hcl:"events"`
+	ForEach  *string  `hcl:"for_each,optional"`
+	Columns  []string `hcl:"columns,optional"`
+	When     *string  `hcl:"when,optional"`
+	Function *string  `hcl:"function,optional"`
+	Args     []string `hcl:"args,optional"`
+	OldTable *string  `hcl:"old_table,optional"`
+	NewTable *string  `hcl:"new_table,optional"`
+	Body     *string  `hcl:"body,optional"`
 }
 
 type hclColumn struct {
@@ -295,6 +313,7 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 	var root hclRoot
 
 	evalCtx := buildEvalContext()
+	evalCtx.Variables["function"] = functionReferences(body)
 
 	diags := gohcl.DecodeBody(body, evalCtx, &root)
 	if diags.HasErrors() {
@@ -325,6 +344,9 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 		v := decodeView(hv.Name, hv.SchemaName, hv.As)
 		if hv.SQLSecurity != nil {
 			v.SQLSecurity = strings.ToLower(strings.TrimSpace(*hv.SQLSecurity))
+		}
+		for _, ht := range hv.Triggers {
+			v.Triggers = append(v.Triggers, decodeTrigger(ht))
 		}
 		result.Views = append(result.Views, v)
 	}
@@ -478,6 +500,76 @@ func decodeFunction(hf hclFunction, procedure bool) *schema.Function {
 	return f
 }
 
+// functionReferences returns the value of the variable function, an object with an
+// attribute for each function block, so that a trigger can refer to the function it
+// executes as function.name. Its value is the function's name, qualified with its
+// schema unless functions of that name are declared in several schemas.
+func functionReferences(body hcl.Body) cty.Value {
+	content, _, _ := body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
+		{Type: "function", LabelNames: []string{"name"}}}})
+	schemas := map[string]map[string]bool{}
+	if content != nil {
+		for _, b := range content.Blocks {
+			name := b.Labels[0]
+			schemaName := "public"
+			if attrs, _, _ := b.Body.PartialContent(&hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "schema"}}}); attrs != nil {
+				if a := attrs.Attributes["schema"]; a != nil {
+					if v, diags := a.Expr.Value(nil); !diags.HasErrors() && v.Type() == cty.String && v.IsKnown() && !v.IsNull() {
+						schemaName = v.AsString()
+					}
+				}
+			}
+			if schemas[name] == nil {
+				schemas[name] = map[string]bool{}
+			}
+			schemas[name][schemaName] = true
+		}
+	}
+	if len(schemas) == 0 {
+		return cty.EmptyObjectVal
+	}
+	refs := map[string]cty.Value{}
+	for name, in := range schemas {
+		ref := name
+		if len(in) == 1 {
+			for s := range in {
+				ref = s + "." + name
+			}
+		}
+		refs[name] = cty.StringVal(ref)
+	}
+	return cty.ObjectVal(refs)
+}
+
+// decodeTrigger returns a trigger, with its keywords in lower case.
+func decodeTrigger(ht hclTrigger) *schema.Trigger {
+	lower := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	t := &schema.Trigger{Name: ht.Name, Timing: lower(strings.ReplaceAll(ht.Timing, "_", " ")), Columns: ht.Columns,
+		Args: ht.Args}
+	for _, e := range ht.Events {
+		t.Events = append(t.Events, lower(e))
+	}
+	if ht.ForEach != nil {
+		t.ForEach = lower(*ht.ForEach)
+	}
+	if ht.When != nil {
+		t.When = strings.TrimSpace(*ht.When)
+	}
+	if ht.Function != nil {
+		t.FunctionSchema, t.FunctionName = schema.SplitFunctionName(strings.TrimSuffix(strings.TrimSpace(*ht.Function), "()"))
+	}
+	if ht.OldTable != nil {
+		t.OldTable = *ht.OldTable
+	}
+	if ht.NewTable != nil {
+		t.NewTable = *ht.NewTable
+	}
+	if ht.Body != nil {
+		t.Body = *ht.Body
+	}
+	return t
+}
+
 func decodeEnum(he hclEnum) *schema.Enum {
 	e := &schema.Enum{
 		Name:       he.Name,
@@ -574,6 +666,10 @@ func decodeTable(ht hclTable) (*schema.Table, error) {
 	// Parse check constraints
 	for _, hck := range ht.Checks {
 		table.Checks = append(table.Checks, decodeCheck(hck))
+	}
+
+	for _, htr := range ht.Triggers {
+		table.Triggers = append(table.Triggers, decodeTrigger(htr))
 	}
 
 	return table, nil

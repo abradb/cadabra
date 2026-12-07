@@ -182,3 +182,74 @@ func dropFunctionStmt(f *schema.Function) string {
 	return fmt.Sprintf("DROP %s IF EXISTS %s(%s);", strings.ToUpper(f.Kind()), qualifyTable(f.SchemaName, f.Name),
 		strings.Join(args, ", "))
 }
+
+// createTriggerStmt returns CREATE [OR REPLACE] TRIGGER. Names and arguments are
+// escaped; the WHEN condition is raw SQL.
+func createTriggerStmt(op schema.Operation) (string, error) {
+	t := op.Trigger
+	var b strings.Builder
+	b.WriteString("CREATE ")
+	if op.Type == schema.OpReplaceTrigger {
+		b.WriteString("OR REPLACE ")
+	}
+	b.WriteString("TRIGGER " + quoteIdent(t.Name) + " ")
+	switch t.Timing {
+	case "before", "after", "instead of":
+		b.WriteString(strings.ToUpper(t.Timing))
+	default:
+		return "", fmt.Errorf("trigger %q: timing %q is not valid", t.Name, t.Timing)
+	}
+	var events []string
+	for _, e := range schema.SortEvents(t.Events) {
+		switch e {
+		case "update":
+			if len(t.Columns) > 0 {
+				events = append(events, "UPDATE OF "+quoteCols(t.Columns))
+				continue
+			}
+			fallthrough
+		case "insert", "delete", "truncate":
+			events = append(events, strings.ToUpper(e))
+		default:
+			return "", fmt.Errorf("trigger %q: event %q is not valid", t.Name, e)
+		}
+	}
+	b.WriteString(" " + strings.Join(events, " OR ") + " ON " + qualifyTable(op.SchemaName, op.Table))
+	if t.OldTable != "" || t.NewTable != "" {
+		b.WriteString("\nREFERENCING")
+		if t.OldTable != "" {
+			b.WriteString(" OLD TABLE AS " + quoteIdent(t.OldTable))
+		}
+		if t.NewTable != "" {
+			b.WriteString(" NEW TABLE AS " + quoteIdent(t.NewTable))
+		}
+	}
+	switch t.ForEach {
+	case "row", "statement":
+		b.WriteString("\nFOR EACH " + strings.ToUpper(t.ForEach))
+	default:
+		return "", fmt.Errorf("trigger %q: for_each %q is not valid", t.Name, t.ForEach)
+	}
+	if t.When != "" {
+		closing := ")"
+		if strings.Contains(t.When, "--") {
+			closing = "\n)" // so a comment at its end can't swallow the parenthesis
+		}
+		b.WriteString("\nWHEN (" + t.When + closing)
+	}
+	fn := quoteIdent(t.FunctionName)
+	if t.FunctionSchema != "" {
+		fn = quoteIdent(t.FunctionSchema) + "." + fn
+	}
+	args := make([]string, len(t.Args))
+	for i, a := range t.Args {
+		args[i] = quoteLiteral(a)
+	}
+	b.WriteString("\nEXECUTE FUNCTION " + fn + "(" + strings.Join(args, ", ") + ");")
+	return b.String(), nil
+}
+
+// dropTriggerStmt drops a trigger. Nothing depends on a trigger, so it needs no CASCADE.
+func dropTriggerStmt(op schema.Operation) string {
+	return fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON %s;", quoteIdent(op.Trigger.Name), qualifyTable(op.SchemaName, op.Table))
+}

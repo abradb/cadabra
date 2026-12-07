@@ -91,3 +91,31 @@ func statementBody(body string) string {
 func dropRoutineStmt(f *schema.Function) string {
 	return fmt.Sprintf("DROP %s IF EXISTS %s;", strings.ToUpper(f.Kind()), qualified(f.SchemaName, f.Name))
 }
+
+// createTriggerStmt returns CREATE TRIGGER, keeping the definer of the trigger it
+// replaces. Names are escaped; the body is raw SQL.
+func createTriggerStmt(op schema.Operation) (string, error) {
+	t := op.Trigger
+	var b strings.Builder
+	b.WriteString("CREATE")
+	if old := op.OldTrigger; old != nil && old.Definer != "" {
+		definer, err := quoteAccount(old.Definer)
+		if err != nil {
+			return "", fmt.Errorf("trigger %q: %w", t.Name, err)
+		}
+		b.WriteString(" DEFINER = " + definer)
+	}
+	if t.Timing != "before" && t.Timing != "after" {
+		return "", fmt.Errorf("trigger %q: timing %q is not valid on MySQL", t.Name, t.Timing)
+	}
+	if len(t.Events) != 1 || (t.Events[0] != "insert" && t.Events[0] != "update" && t.Events[0] != "delete") {
+		return "", fmt.Errorf("trigger %q: a MySQL trigger has one event, insert, update or delete", t.Name)
+	}
+	fmt.Fprintf(&b, " TRIGGER %s %s %s ON %s FOR EACH ROW\n%s", qualified(op.SchemaName, t.Name), strings.ToUpper(t.Timing),
+		strings.ToUpper(t.Events[0]), qualified(op.SchemaName, op.Table), statementBody(t.Body))
+	return b.String(), nil
+}
+
+func dropTriggerStmt(op schema.Operation) string {
+	return fmt.Sprintf("DROP TRIGGER IF EXISTS %s;", qualified(op.SchemaName, op.Trigger.Name))
+}

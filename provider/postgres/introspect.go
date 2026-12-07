@@ -134,6 +134,16 @@ func (p *PostgresProvider) introspect(ctx context.Context, schemaNames []string)
 		result.Views = append(result.Views, views...)
 	}
 
+	// Triggers last, as they belong to the tables and views.
+	for _, schemaName := range schemaNames {
+		if p.triggerSchemas != nil && !p.triggerSchemas[schemaName] {
+			continue
+		}
+		if err := p.introspectTriggers(ctx, schemaName, result); err != nil {
+			return nil, fmt.Errorf("introspect triggers in %q: %w", schemaName, err)
+		}
+	}
+
 	return result, nil
 }
 

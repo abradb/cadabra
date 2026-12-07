@@ -49,6 +49,9 @@ type View struct {
 	// are used instead.
 	Functions []string `json:"-"`
 
+	// Triggers are a view's triggers (PostgreSQL).
+	Triggers []*Trigger `json:",omitempty"`
+
 	// SkippedIndexes are a materialized view's indexes that cadabra can't represent (see
 	// Table.SkippedIndexes).
 	SkippedIndexes map[string]string `json:"-"`

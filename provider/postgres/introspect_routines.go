@@ -252,3 +252,143 @@ func (p *PostgresProvider) introspectViewFunctions(ctx context.Context, oid uint
 	}
 	return rows.Err()
 }
+
+// Bits of pg_trigger.tgtype.
+const (
+	triggerRow      = 1
+	triggerBefore   = 2
+	triggerInsert   = 4
+	triggerDelete   = 8
+	triggerUpdate   = 16
+	triggerTruncate = 32
+	triggerInstead  = 64
+)
+
+// introspectTriggers reads the triggers of the tables and views of a schema from
+// pg_trigger, and adds them to those of s. The WHEN condition is read from
+// pg_get_triggerdef, which deparses what the catalog stores. Internal triggers (of
+// foreign keys), constraint triggers and the copies a partitioned table's trigger has
+// on its partitions are left out.
+func (p *PostgresProvider) introspectTriggers(ctx context.Context, schemaName string, s *schema.Schema) error {
+	tables := map[string]*[]*schema.Trigger{}
+	for _, t := range s.Tables {
+		if t.SchemaName == schemaName {
+			tables[t.Name] = &t.Triggers
+		}
+	}
+	for _, v := range s.Views {
+		if v.SchemaName == schemaName && !v.Materialized {
+			tables[v.Name] = &v.Triggers
+		}
+	}
+	rows, err := p.conn.Query(ctx,
+		`SELECT c.relname, t.tgname, t.tgtype, t.tgenabled::text, t.tgargs, t.tgnargs,
+		        ARRAY(SELECT a.attname FROM unnest(t.tgattr::int2[]) WITH ORDINALITY AS u(num, ord)
+		              JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = u.num ORDER BY u.ord),
+		        COALESCE(t.tgoldtable::text, ''), COALESCE(t.tgnewtable::text, ''), fn.nspname, f.proname,
+		        CASE WHEN t.tgqual IS NOT NULL THEN pg_get_triggerdef(t.oid, true) ELSE '' END,
+		        t.tgconstraint <> 0
+		 FROM pg_trigger t
+		 JOIN pg_class c ON c.oid = t.tgrelid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 JOIN pg_proc f ON f.oid = t.tgfoid
+		 JOIN pg_namespace fn ON fn.oid = f.pronamespace
+		 WHERE n.nspname = $1 AND NOT t.tgisinternal AND t.tgparentid = 0
+		 ORDER BY c.relname, t.tgname`, schemaName)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			relname, name, enabled, oldTable, newTable, fnSchema, fnName, def string
+			tgtype                                                            int16
+			args                                                              []byte
+			nargs                                                             int16
+			columns                                                           []string
+			constraint                                                        bool
+		)
+		if err := rows.Scan(&relname, &name, &tgtype, &enabled, &args, &nargs, &columns, &oldTable, &newTable,
+			&fnSchema, &fnName, &def, &constraint); err != nil {
+			return err
+		}
+		list := tables[relname]
+		label := fmt.Sprintf("trigger %q of %q", name, qualifiedName(schemaName, relname))
+		switch {
+		case list == nil:
+			continue // a table cadabra doesn't read, such as a partition
+		case constraint:
+			s.Warnings = append(s.Warnings, fmt.Sprintf("%s is a constraint trigger, which cadabra can't declare, so it is "+
+				"left out. plan and apply never drop or change it", label))
+			continue
+		}
+		t := &schema.Trigger{Name: name, ForEach: "statement", Columns: columns, OldTable: oldTable, NewTable: newTable,
+			FunctionSchema: fnSchema, FunctionName: fnName}
+		switch {
+		case tgtype&triggerInstead != 0:
+			t.Timing = "instead of"
+		case tgtype&triggerBefore != 0:
+			t.Timing = "before"
+		default:
+			t.Timing = "after"
+		}
+		if tgtype&triggerRow != 0 {
+			t.ForEach = "row"
+		}
+		for _, e := range []struct {
+			bit  int16
+			name string
+		}{{triggerInsert, "insert"}, {triggerDelete, "delete"}, {triggerUpdate, "update"}, {triggerTruncate, "truncate"}} {
+			if tgtype&e.bit != 0 {
+				t.Events = append(t.Events, e.name)
+			}
+		}
+		if len(t.Columns) == 0 {
+			t.Columns = nil
+		}
+		if nargs > 0 {
+			t.Args = strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00")
+		}
+		if def != "" {
+			t.When = triggerWhen(def)
+		}
+		if enabled == "D" {
+			s.Warnings = append(s.Warnings, fmt.Sprintf("%s is disabled, which cadabra can't declare. A plan that replaces "+
+				"it enables it", label))
+		}
+		*list = append(*list, t)
+	}
+	return rows.Err()
+}
+
+// triggerWhen returns the WHEN condition of a trigger definition as pg_get_triggerdef
+// writes it, without the parentheses around it: CREATE TRIGGER ... FOR EACH ROW WHEN
+// (cond) EXECUTE FUNCTION ...
+func triggerWhen(def string) string {
+	i := strings.Index(def, " WHEN (")
+	if i < 0 {
+		return ""
+	}
+	start := i + len(" WHEN (")
+	depth := 1
+	var quote byte
+	for j := start; j < len(def); j++ {
+		c := def[j]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(def[start:j])
+			}
+		}
+	}
+	return ""
+}

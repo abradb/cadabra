@@ -39,6 +39,9 @@ const (
 	OpCreateFunction
 	OpDropFunction
 	OpReplaceFunction
+	OpCreateTrigger
+	OpDropTrigger
+	OpReplaceTrigger
 )
 
 // String returns a human-readable name for the operation type.
@@ -104,6 +107,12 @@ func (ot OperationType) String() string {
 		return "DropFunction"
 	case OpReplaceFunction:
 		return "ReplaceFunction"
+	case OpCreateTrigger:
+		return "CreateTrigger"
+	case OpDropTrigger:
+		return "DropTrigger"
+	case OpReplaceTrigger:
+		return "ReplaceTrigger"
 	default:
 		return "Unknown"
 	}
@@ -148,6 +157,13 @@ type Operation struct {
 	Function    *Function `json:",omitempty"`
 	OldFunction *Function `json:",omitempty"`
 
+	// Trigger is the trigger of CreateTrigger, DropTrigger and ReplaceTrigger, on table
+	// (or with TriggerOnView, view) Table, and OldTrigger the current one that
+	// ReplaceTrigger replaces, or that a CreateTrigger with Rebuild creates again.
+	Trigger       *Trigger `json:",omitempty"`
+	OldTrigger    *Trigger `json:",omitempty"`
+	TriggerOnView bool     `json:",omitempty"`
+
 	// Late marks a CreateFunction or ReplaceFunction whose arguments or result use the
 	// row type of a table or view, so it comes after the tables and views are created.
 	Late bool `json:"-"`
@@ -167,6 +183,8 @@ func (o Operation) Priority() int {
 	switch o.Type {
 	case OpCreateSchema:
 		return -30 // first: everything created in the schema needs it
+	case OpDropTrigger:
+		return -15 // before the functions, columns and views it uses change
 	case OpCreateExtension, OpAlterExtension:
 		return -20 // before the types, tables and views that may use what it installs
 	case OpDropView:
@@ -224,6 +242,8 @@ func (o Operation) Priority() int {
 		return 40
 	case OpDropCheck:
 		return 0 // drop constraints early
+	case OpCreateTrigger, OpReplaceTrigger:
+		return 125 // once its table or view, columns and function exist
 	case OpDropExtension:
 		return 140 // last: after everything that used it is dropped or changed
 	default:
@@ -247,6 +267,12 @@ func (o Operation) Describe() string {
 		return fmt.Sprintf("%s on %s %q", o.Type, o.View.Kind(), o.View.Label())
 	case o.Extension != nil:
 		return fmt.Sprintf("%s on extension %q", o.Type, o.Extension.Name)
+	case o.Trigger != nil:
+		kind := "table"
+		if o.TriggerOnView {
+			kind = "view"
+		}
+		return fmt.Sprintf("%s on trigger %q of %s %s", o.Type, o.Trigger.Name, kind, table)
 	case o.Function != nil:
 		return fmt.Sprintf("%s on %s %q", o.Type, o.Function.Kind(), o.Function.Label(""))
 	case o.Sequence != nil:

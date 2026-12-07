@@ -67,3 +67,47 @@ func TestDollarQuote(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateSQL_Triggers(t *testing.T) {
+	trig := &schema.Trigger{Name: `t"x`, Timing: "before", Events: []string{"update", "insert"}, Columns: []string{"a", `b"`},
+		ForEach: "row", When: "OLD.a IS DISTINCT FROM NEW.a -- changed", FunctionSchema: "app", FunctionName: "stamp",
+		Args: []string{"it's", "$$"}}
+	view := &schema.Trigger{Name: "ins", Timing: "instead of", Events: []string{"insert"}, ForEach: "row", FunctionName: "f",
+		OldTable: "", NewTable: ""}
+	stmt := &schema.Trigger{Name: "s", Timing: "after", Events: []string{"delete"}, ForEach: "statement", FunctionName: "f",
+		OldTable: "gone"}
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpDropTrigger, SchemaName: "app", Table: "users", Trigger: trig},
+		{Type: schema.OpCreateTrigger, SchemaName: "app", Table: "users", Trigger: trig},
+		{Type: schema.OpReplaceTrigger, SchemaName: "public", Table: "v", Trigger: view, TriggerOnView: true},
+		{Type: schema.OpCreateTrigger, SchemaName: "public", Table: "users", Trigger: stmt},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`DROP TRIGGER IF EXISTS "t""x" ON "app"."users";`,
+		`CREATE TRIGGER "t""x" BEFORE INSERT OR UPDATE OF "a", "b""" ON "app"."users"
+FOR EACH ROW
+WHEN (OLD.a IS DISTINCT FROM NEW.a -- changed
+)
+EXECUTE FUNCTION "app"."stamp"('it''s', '$$');`,
+		`CREATE OR REPLACE TRIGGER "ins" INSTEAD OF INSERT ON "v"
+FOR EACH ROW
+EXECUTE FUNCTION "f"();`,
+		`CREATE TRIGGER "s" AFTER DELETE ON "users"
+REFERENCING OLD TABLE AS "gone"
+FOR EACH STATEMENT
+EXECUTE FUNCTION "f"();`,
+	}
+	if got := strings.Join(stmts, "\n"); got != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+}
+
+func TestTriggerWhen(t *testing.T) {
+	def := `CREATE TRIGGER tr1 BEFORE UPDATE OF v ON exp.t FOR EACH ROW WHEN (old.v::text IS DISTINCT FROM ')(' AND f(new.id) > 0) EXECUTE FUNCTION tf('a''b')`
+	if got := triggerWhen(def); got != `old.v::text IS DISTINCT FROM ')(' AND f(new.id) > 0` {
+		t.Errorf("when = %q", got)
+	}
+}

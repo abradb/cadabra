@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/abradb/cadabra/provider"
@@ -101,6 +102,8 @@ func checkFunctionDrops(ops []schema.Operation, r provider.FunctionReader) error
 			}
 		case schema.OpDropFunction:
 			dropped["fn\x00"+schema.RoutineName(op.Function)] = true
+		case schema.OpDropTrigger:
+			dropped["trg\x00"+orPublic(op.SchemaName)+"\x00"+op.Table+"\x00"+op.Trigger.Name] = true
 		}
 	}
 	var problems []string
@@ -117,6 +120,7 @@ func checkFunctionDrops(ops []schema.Operation, r provider.FunctionReader) error
 		for _, d := range deps {
 			switch {
 			case d.Function != "" && dropped["fn\x00"+d.Function]:
+			case d.Trigger != "" && dropped["trg\x00"+d.SchemaName+"\x00"+d.Relation+"\x00"+d.Trigger]:
 			case d.Relation != "" && dropped["rel\x00"+d.SchemaName+"\x00"+d.Relation]:
 			case d.Column != "" && dropped["col\x00"+d.SchemaName+"\x00"+d.Relation+"\x00"+d.Column]:
 			default:
@@ -202,5 +206,80 @@ func routineDefinerWarnings(ops []schema.Operation, dbType, user string) []strin
 // triggerSchemaNames returns the schemas of the tables and views the declared triggers
 // are on: the only schemas whose triggers plan manages, and so reads.
 func triggerSchemaNames(s *schema.Schema) []string {
-	return []string{}
+	names := []string{}
+	for name := range schema.TriggerSchemas(s) {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// triggerOwner names the table or view of a trigger operation, e.g. table "users".
+func triggerOwner(op schema.Operation) string {
+	if op.TriggerOnView {
+		return "view " + tableLabel(op)
+	}
+	return "table " + tableLabel(op)
+}
+
+// triggerWarnings explains trigger changes a user should know about: a PostgreSQL
+// trigger replaced only because its WHEN condition is written differently from how the
+// database stores it, which cadabra can't tell from a change, and a MySQL trigger
+// created again with another sql_mode than it has.
+func triggerWarnings(ops []schema.Operation, desired, current *schema.Schema) []string {
+	dbType := desired.Database.Type
+	d := schema.DialectOf(dbType, current.SQLMode)
+	var out []string
+	for _, op := range ops {
+		if op.Type != schema.OpReplaceTrigger || op.OldTrigger == nil {
+			continue
+		}
+		label := fmt.Sprintf("trigger %q of %s", op.Trigger.Name, triggerOwner(op))
+		changes := schema.TriggerChanges(dbType, d, op.OldTrigger, op.Trigger)
+		if len(changes) == 1 && strings.HasPrefix(changes[0], "when:") {
+			out = append(out, fmt.Sprintf("the when condition of %s is written differently from how PostgreSQL stores it "+
+				"(%s), so cadabra can't tell whether it changed, and plans to replace the trigger. If it is the same "+
+				"condition, write it as stored, which is how cadabra inspect prints it, or every plan replaces the trigger",
+				label, op.OldTrigger.When))
+		}
+		if dbType == "mysql" && op.OldTrigger.SQLMode != "" && current.SQLMode != "" && op.OldTrigger.SQLMode != current.SQLMode {
+			out = append(out, fmt.Sprintf("%s was created with sql_mode %s, and is created again with the sql_mode of "+
+				"cadabra's connection, %s, which can change how its body runs", label, op.OldTrigger.SQLMode, current.SQLMode))
+		}
+	}
+	return out
+}
+
+// triggerPrivilegeChanges describes MySQL trigger replacements whose definer isn't known
+// (from a state file written before cadabra recorded it): MySQL makes the user cadabra
+// connects as the definer, whose privileges the trigger's body then runs with.
+func triggerPrivilegeChanges(ops []schema.Operation, dbType string) []string {
+	var out []string
+	for _, op := range ops {
+		if dbType != "mysql" || op.Type != schema.OpReplaceTrigger || op.OldTrigger == nil || op.OldTrigger.Definer != "" {
+			continue
+		}
+		out = append(out, fmt.Sprintf("creates trigger %q of %s again, whose definer the state file doesn't record, so "+
+			"the user cadabra connects as becomes its definer. Plan against the database, without --state-file, to keep it",
+			op.Trigger.Name, triggerOwner(op)))
+	}
+	return out
+}
+
+// triggerDefinerWarnings says when creating a MySQL trigger again keeps a definer other
+// than the account cadabra connects as.
+func triggerDefinerWarnings(ops []schema.Operation, dbType, user string) []string {
+	var out []string
+	for _, op := range ops {
+		if dbType != "mysql" || op.Type != schema.OpReplaceTrigger || op.OldTrigger == nil {
+			continue
+		}
+		if definer := op.OldTrigger.Definer; definer != "" && user != "" && definer != user {
+			out = append(out, fmt.Sprintf("replacing trigger %q of %s keeps its definer %s, another account than the one "+
+				"cadabra connects as (%s), which needs the SET_ANY_DEFINER privilege (SET_USER_ID before MySQL 8.2, or "+
+				"SUPER). Without it, apply fails at that statement, after the trigger is dropped", op.Trigger.Name,
+				triggerOwner(op), definer, user))
+		}
+	}
+	return out
 }

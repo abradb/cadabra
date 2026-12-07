@@ -74,6 +74,7 @@ func (v *validator) run() {
 	v.sequences(tables)
 	v.extensions()
 	v.functions()
+	v.triggers()
 	mysqlConstraints := map[string]string{}
 
 	for _, t := range v.s.Tables {

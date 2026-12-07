@@ -311,7 +311,47 @@ func writeView(v *schema.View, w io.Writer) {
 	for _, idx := range v.Indexes {
 		writeIndex(idx, w)
 	}
+	for _, tr := range v.Triggers {
+		writeTrigger(tr, w)
+	}
 	fmt.Fprintln(w, "}")
+}
+
+// writeTrigger writes a trigger block. Its function is written with its schema unless
+// that is public.
+func writeTrigger(t *schema.Trigger, w io.Writer) {
+	fmt.Fprintf(w, "  trigger %s {\n", hclString(t.Name))
+	fmt.Fprintf(w, "    timing = %s\n", hclString(t.Timing))
+	fmt.Fprintf(w, "    events = [%s]\n", quoteList(schema.SortEvents(t.Events)))
+	if len(t.Columns) > 0 {
+		fmt.Fprintf(w, "    columns = [%s]\n", quoteList(t.Columns))
+	}
+	if t.ForEach != "" {
+		fmt.Fprintf(w, "    for_each = %s\n", hclString(t.ForEach))
+	}
+	if t.When != "" {
+		fmt.Fprintf(w, "    when = %s\n", hclString(t.When))
+	}
+	if t.FunctionName != "" {
+		fn := t.FunctionName
+		if t.FunctionSchema != "" && t.FunctionSchema != "public" {
+			fn = t.FunctionSchema + "." + fn
+		}
+		fmt.Fprintf(w, "    function = %s\n", hclString(fn))
+	}
+	if len(t.Args) > 0 {
+		fmt.Fprintf(w, "    args = [%s]\n", quoteList(t.Args))
+	}
+	if t.OldTable != "" {
+		fmt.Fprintf(w, "    old_table = %s\n", hclString(t.OldTable))
+	}
+	if t.NewTable != "" {
+		fmt.Fprintf(w, "    new_table = %s\n", hclString(t.NewTable))
+	}
+	if t.Body != "" {
+		fmt.Fprintf(w, "    body = %s\n", hclText(t.Body, "    "))
+	}
+	fmt.Fprintln(w, "  }")
 }
 
 func writeTable(s *schema.Schema, t *schema.Table, w io.Writer) error {
@@ -360,6 +400,10 @@ func writeTable(s *schema.Schema, t *schema.Table, w io.Writer) error {
 	// Check constraints
 	for _, ck := range t.Checks {
 		writeCheck(ck, w)
+	}
+
+	for _, tr := range t.Triggers {
+		writeTrigger(tr, w)
 	}
 
 	fmt.Fprintln(w, "}")

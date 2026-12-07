@@ -83,6 +83,9 @@ type Table struct {
 	// database, or recorded in the state file after an apply. Declared Charset and
 	// Collation are compared with it.
 	IntrospectedCollation string `json:",omitempty"`
+
+	// Triggers are the table's triggers.
+	Triggers []*Trigger `json:",omitempty"`
 }
 
 // ActualCollation returns the default collation a table has when read from a database,
@@ -615,12 +618,14 @@ func CopyConstraintNames(s, from *Schema) {
 				}
 			}
 		}
+		copyTriggerDefiners(t.Triggers, ft.Triggers)
 	}
 	// MySQL views' definers, which a later replace keeps.
 	for _, v := range s.Views {
 		for _, fv := range from.Views {
 			if viewKey(fv) == viewKey(v) {
 				v.Definer = fv.Definer
+				copyTriggerDefiners(v.Triggers, fv.Triggers)
 			}
 		}
 	}
@@ -630,6 +635,18 @@ func CopyConstraintNames(s, from *Schema) {
 		for _, ff := range from.Functions {
 			if FunctionKey(s.Database.Type, ff) == FunctionKey(s.Database.Type, f) {
 				f.Definer, f.Comment, f.SQLMode = ff.Definer, ff.Comment, ff.SQLMode
+			}
+		}
+	}
+}
+
+// copyTriggerDefiners records the definers and sql_modes of current MySQL triggers in
+// the declared ones of the same name, for the state file.
+func copyTriggerDefiners(triggers, from []*Trigger) {
+	for _, t := range triggers {
+		for _, ft := range from {
+			if ft.Name == t.Name {
+				t.Definer, t.SQLMode = ft.Definer, ft.SQLMode
 			}
 		}
 	}

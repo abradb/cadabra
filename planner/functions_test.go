@@ -79,3 +79,31 @@ func TestFunctionPlanOutput(t *testing.T) {
 		t.Errorf("summary = %+v", s)
 	}
 }
+
+func TestTriggerPlanOutput(t *testing.T) {
+	old := &schema.Trigger{Name: "t", Timing: "before", Events: []string{"insert"}, ForEach: "row", Body: "SET @a = 1", Definer: "o@%"}
+	new := &schema.Trigger{Name: "t", Timing: "before", Events: []string{"insert"}, Body: "SET @a = 2"}
+	ops := []schema.Operation{
+		{Type: schema.OpReplaceTrigger, SchemaName: "public", Table: "users", Trigger: new, OldTrigger: old},
+		{Type: schema.OpCreateTrigger, SchemaName: "public", Table: "users", Trigger: &schema.Trigger{Name: "u",
+			Timing: "after", Events: []string{"update"}}},
+		{Type: schema.OpDropTrigger, SchemaName: "public", Table: "users", Trigger: &schema.Trigger{Name: "v"}},
+	}
+	desired := &schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Desired: desired,
+		Warnings: triggerDefinerWarnings(ops, "mysql", "cadabra@%")}
+	var b bytes.Buffer
+	FormatPlan(plan, &b)
+	for _, want := range []string{
+		`~ trigger "t" on table "users" will be replaced, by dropping it and creating it again`,
+		"body changes", "keeps its definer o@%",
+		`+ trigger "u" on table "users" will be created (after update)`,
+		`- trigger "v" on table "users" will be dropped`,
+		`replacing trigger "t" of table "users" keeps its definer o@%`,
+		"Plan: 1 to create, 1 to modify, 1 to destroy.",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+}

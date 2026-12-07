@@ -127,6 +127,14 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return []string{stmt}, nil
 	case schema.OpDropFunction:
 		return []string{dropFunctionStmt(op.Function)}, nil
+	case schema.OpCreateTrigger, schema.OpReplaceTrigger:
+		stmt, err := createTriggerStmt(op)
+		if err != nil {
+			return nil, err
+		}
+		return []string{stmt}, nil
+	case schema.OpDropTrigger:
+		return []string{dropTriggerStmt(op)}, nil
 	case schema.OpCreateExtension:
 		stmt := "CREATE EXTENSION IF NOT EXISTS " + quoteIdent(op.Extension.Name)
 		if op.Extension.SchemaName != "" {

@@ -119,3 +119,38 @@ func (p *MySQLProvider) introspectRoutines(db *sql.DB, database, schemaLabel str
 	s.Functions = append(s.Functions, routines...)
 	return nil
 }
+
+// introspectTriggers reads the triggers of a database's tables from
+// information_schema, with the body as MySQL stores it (the text written), and adds them
+// to those tables of s. They are read in the order MySQL runs triggers of the same
+// timing and event (ACTION_ORDER), which creating them in that order keeps.
+func (p *MySQLProvider) introspectTriggers(db *sql.DB, database, schemaLabel string, s *schema.Schema) error {
+	tables := map[string]*schema.Table{}
+	for _, t := range s.Tables {
+		if t.SchemaName == schemaLabel {
+			tables[t.Name] = t
+		}
+	}
+	rows, err := db.Query(
+		`SELECT EVENT_OBJECT_TABLE, TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT, DEFINER, SQL_MODE
+		 FROM information_schema.TRIGGERS
+		 WHERE TRIGGER_SCHEMA = ?
+		 ORDER BY EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER`, database)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var table, name, timing, event, body, definer, mode string
+		if err := rows.Scan(&table, &name, &timing, &event, &body, &definer, &mode); err != nil {
+			return err
+		}
+		t := tables[table]
+		if t == nil {
+			continue
+		}
+		t.Triggers = append(t.Triggers, &schema.Trigger{Name: name, Timing: strings.ToLower(timing),
+			Events: []string{strings.ToLower(event)}, ForEach: "row", Body: body, Definer: definer, SQLMode: mode})
+	}
+	return rows.Err()
+}

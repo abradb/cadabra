@@ -93,6 +93,7 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	}
 
 	printViews(w, plan)
+	printTriggers(w, plan)
 
 	// Summary
 	// Schemas, tables and enums all count as objects, as in "Plan: 2 to create".
@@ -151,7 +152,8 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	for _, op := range ops {
 		// Skip schema, enum and view operations. they're printed separately
 		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum ||
-			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil || op.Extension != nil || op.Function != nil {
+			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil || op.Extension != nil || op.Function != nil ||
+			op.Trigger != nil {
 			continue
 		}
 		k := key{op.SchemaName, op.Table}
@@ -594,6 +596,65 @@ func printFunctionChanges(w io.Writer, dbType string, d schema.Dialect, op schem
 	if dbType == "mysql" && old.Definer != "" {
 		yellow.Fprintf(w, "      keeps its definer %s\n", old.Definer)
 	}
+}
+
+// printTriggers prints the plan's trigger operations, after the tables and views they
+// are on.
+func printTriggers(w io.Writer, plan *Plan) {
+	dbType := dbTypeOf(plan)
+	d := planDialect(plan)
+	for _, op := range plan.Operations {
+		t := op.Trigger
+		if t == nil {
+			continue
+		}
+		label := fmt.Sprintf("trigger %q on %s", t.Name, triggerOwner(op))
+		switch {
+		case op.Type == schema.OpCreateTrigger && op.Rebuild:
+			red.Fprintf(w, "  -/+ %s will be dropped and created again, because it uses a function or column this plan "+
+				"drops and creates again or changes, which PostgreSQL refuses while the trigger exists\n", label)
+		case op.Type == schema.OpCreateTrigger:
+			green.Fprintf(w, "  + %s will be created (%s)\n", label, describeTrigger(t))
+		case op.Type == schema.OpReplaceTrigger:
+			how := "with CREATE OR REPLACE TRIGGER"
+			if dbType == "mysql" {
+				how = "by dropping it and creating it again, as MySQL has no CREATE OR REPLACE TRIGGER"
+			}
+			yellow.Fprintf(w, "  ~ %s will be replaced, %s\n", label, how)
+			if op.OldTrigger != nil {
+				for _, c := range schema.TriggerChanges(dbType, d, op.OldTrigger, t) {
+					yellow.Fprintf(w, "        %s\n", c)
+				}
+				if dbType == "mysql" && op.OldTrigger.Definer != "" {
+					yellow.Fprintf(w, "      keeps its definer %s\n", op.OldTrigger.Definer)
+				}
+			}
+		case op.Type == schema.OpDropTrigger && !op.Rebuild:
+			red.Fprintf(w, "  - %s will be dropped\n", label)
+		default:
+			continue
+		}
+		fmt.Fprintln(w, "")
+	}
+}
+
+// describeTrigger says when a trigger runs and what, e.g. "before insert or update for
+// each row, executes set_updated_at()".
+func describeTrigger(t *schema.Trigger) string {
+	s := t.Timing + " " + strings.Join(schema.SortEvents(t.Events), " or ")
+	if len(t.Columns) > 0 {
+		s += " of " + strings.Join(t.Columns, ", ")
+	}
+	if t.ForEach != "" {
+		s += " for each " + t.ForEach
+	}
+	if t.When != "" {
+		s += " when " + t.When
+	}
+	if t.FunctionName != "" {
+		s += ", executes " + t.Function() + "()"
+	}
+	return s
 }
 
 // describeFunction lists a new routine's language and result, e.g. " (plpgsql,
