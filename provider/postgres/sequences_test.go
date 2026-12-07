@@ -41,3 +41,11 @@ func TestGenerateSQL_Sequences(t *testing.T) {
 		t.Errorf("got %s", stmts[0])
 	}
 }
+
+func TestGenerateSQL_SequenceTypeIsChecked(t *testing.T) {
+	_, err := GenerateSQL([]schema.Operation{{Type: schema.OpCreateSequence,
+		Sequence: &schema.Sequence{Name: "s", Type: "bigint; DROP TABLE users"}}})
+	if err == nil {
+		t.Error("an unknown type is written into the statement and must be refused")
+	}
+}

@@ -139,7 +139,11 @@ func generateOp(op schema.Operation) ([]string, error) {
 		// it. plan checks for them first, and the apply fails if any are left.
 		return []string{"DROP EXTENSION IF EXISTS " + quoteIdent(op.Extension.Name) + ";"}, nil
 	case schema.OpCreateSequence:
-		return []string{"CREATE SEQUENCE " + qualifyTable(op.SchemaName, op.Sequence.Name) + sequenceOptions(nil, op.Sequence) + ";"}, nil
+		options, err := sequenceOptions(nil, op.Sequence)
+		if err != nil {
+			return nil, err
+		}
+		return []string{"CREATE SEQUENCE " + qualifyTable(op.SchemaName, op.Sequence.Name) + options + ";"}, nil
 	case schema.OpAlterSequence:
 		return generateAlterSequence(op)
 	case schema.OpDropSequence:
@@ -176,7 +180,13 @@ func generateCreateView(v *schema.View) ([]string, error) {
 // sequenceOptions returns the options of CREATE SEQUENCE or ALTER SEQUENCE that set
 // sequence new: for a new sequence (old nil), the settings it declares, and for an
 // existing one, those that differ from old's. Never RESTART: the current value stays.
-func sequenceOptions(old, new *schema.Sequence) string {
+func sequenceOptions(old, new *schema.Sequence) (string, error) {
+	// The type is written into the statement, so only a known one (validation rejects
+	// others).
+	typ, ok := schema.NormalizeSequenceType(new.Type)
+	if !ok {
+		return "", fmt.Errorf("sequence %q: %q is not a sequence type", new.Name, new.Type)
+	}
 	n := new.Settings()
 	var o schema.SequenceSettings
 	if old != nil {
@@ -189,7 +199,6 @@ func sequenceOptions(old, new *schema.Sequence) string {
 		return differs
 	}
 	var b strings.Builder
-	typ, _ := schema.NormalizeSequenceType(new.Type)
 	if changed(new.Type != "", n.Type != o.Type) {
 		b.WriteString(" AS " + typ)
 	}
@@ -218,7 +227,7 @@ func sequenceOptions(old, new *schema.Sequence) string {
 			b.WriteString(" NO CYCLE")
 		}
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // generateAlterSequence changes a sequence's settings, keeping its current value. A
@@ -227,7 +236,10 @@ func sequenceOptions(old, new *schema.Sequence) string {
 // the end of the plan (see sequenceOwnerStmt).
 func generateAlterSequence(op schema.Operation) ([]string, error) {
 	name := qualifyTable(op.SchemaName, op.Sequence.Name)
-	options := sequenceOptions(op.OldSequence, op.Sequence)
+	options, err := sequenceOptions(op.OldSequence, op.Sequence)
+	if err != nil {
+		return nil, err
+	}
 	if op.OldSequence.OwnedBy != "" && op.OldSequence.OwnedBy != op.Sequence.OwnedBy {
 		options += " OWNED BY NONE"
 	}
