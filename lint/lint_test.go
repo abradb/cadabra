@@ -790,3 +790,38 @@ table "profiles" {
 		t.Errorf("moving the primary key off the foreign key column: %v", rules(res.Findings))
 	}
 }
+
+// MySQL copies the table to drop a primary key alone, but not to replace one.
+func TestCheckPlan_MySQLDropPrimaryKey(t *testing.T) {
+	keyed := func(on string) string {
+		return `
+table "t" {
+  column "id" {
+    type = bigint
+    not_null = true
+` + map[bool]string{true: "    primary_key = true\n"}[on == "id"] + `  }
+  column "code" {
+    type = bigint
+    not_null = true
+` + map[bool]string{true: "    primary_key = true\n"}[on == "code"] + `  }
+}
+`
+	}
+	has := func(res Result) bool {
+		for _, f := range res.Findings {
+			if f.Rule == "lock/drop-primary-key" {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(planLint(t, "mysql", keyed("id"), keyed(""))) {
+		t.Error("dropping the primary key alone should be reported")
+	}
+	if has(planLint(t, "mysql", keyed("id"), keyed("code"))) {
+		t.Error("replacing the primary key should not be reported")
+	}
+	if has(planLint(t, "postgres", keyed("id"), keyed(""))) {
+		t.Error("PostgreSQL drops a primary key quickly")
+	}
+}

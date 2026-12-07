@@ -136,6 +136,8 @@ var Rules = []Rule{
 		Summary: "a new foreign key on an existing table checks every row while writes are blocked"},
 	{ID: "lock/index-not-concurrent", Default: Warning, Plan: true, Database: "postgres",
 		Summary: "an index, unique constraint or primary key built on an existing table without CONCURRENTLY blocks writes"},
+	{ID: "lock/drop-primary-key", Default: Warning, Plan: true, Database: "mysql",
+		Summary: "a primary key dropped without adding another in the same statement copies the table"},
 	{ID: "safety/not-null-without-default", Default: Warning, Plan: true,
 		Summary: "a NOT NULL column without a default added to an existing table"},
 	{ID: "schema/missing-fk-index", Default: Warning, Database: "postgres",

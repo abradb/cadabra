@@ -17,10 +17,13 @@ import (
 
 // planRules runs the rules about a plan's changes on its operations.
 func (c *checker) planRules(ops []schema.Operation, current *schema.Schema, destructive func(schema.Operation) string) {
-	created := map[string]bool{}
+	created, addsKey := map[string]bool{}, map[string]bool{}
 	for _, op := range ops {
-		if op.Type == schema.OpCreateTable {
+		switch op.Type {
+		case schema.OpCreateTable:
 			created[tableKey(op.SchemaName, op.Table)] = true
+		case schema.OpAddPrimaryKey:
+			addsKey[tableKey(op.SchemaName, op.Table)] = true
 		}
 	}
 	currentTables := map[string]*schema.Table{}
@@ -56,6 +59,17 @@ func (c *checker) planRules(ops []schema.Operation, current *schema.Schema, dest
 				f.Fix = fmt.Sprintf("Create it by hand first, outside a transaction: %s Then plan again: cadabra "+
 					"finds the index and plans nothing for it. If CREATE INDEX CONCURRENTLY fails, it leaves an INVALID "+
 					"index: drop it with DROP INDEX CONCURRENTLY and try again.", concurrentIndex(op.SchemaName, op.Table, op.Index))
+				c.report(f)
+			}
+		case schema.OpDropPrimaryKey:
+			// cadabra drops and adds a MySQL primary key in one ALTER TABLE, which MySQL
+			// does in place. Dropping one alone copies the table.
+			if c.dbType == "mysql" && !addsKey[k] {
+				f := c.opFinding("lock/drop-primary-key", op)
+				f.Message = "MySQL drops a primary key without adding another by copying the table (ALGORITHM=COPY), " +
+					"which blocks writes to it until the copy is done."
+				f.Fix = "Replace the key in the same change, declaring the new primary key, which MySQL does in place; " +
+					"or apply in a maintenance window."
 				c.report(f)
 			}
 		case schema.OpAddPrimaryKey:

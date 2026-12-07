@@ -455,3 +455,66 @@ func TestMySQL_Lint_AlgorithmsMatchServer(t *testing.T) {
 	}
 	requireNoChanges(t, plan(t, dir))
 }
+
+// lint reports a MySQL primary key drop exactly when the server refuses it with
+// ALGORITHM=INPLACE, LOCK=NONE: when no other key replaces it in the same statement.
+func TestMySQL_Lint_DropPrimaryKeyMatchesServer(t *testing.T) {
+	keyed := func(on string) string {
+		key := func(col string) string {
+			if col == on {
+				return "    primary_key = true\n"
+			}
+			return ""
+		}
+		return `
+table "t" {
+  column "id" {
+    type = bigint
+    not_null = true
+` + key("id") + `  }
+  column "code" {
+    type = bigint
+    not_null = true
+` + key("code") + `  }
+}
+`
+	}
+	cfg := newMySQLDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", cfg, keyed("id"))
+	apply(t, dir, plan(t, dir))
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO t VALUES (1, 10), (2, 20)"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, next := range []string{"code", ""} {
+		writeProject(t, dir, "mysql", cfg, keyed(next))
+		change := plan(t, dir)
+		reported := false
+		for _, f := range change.Lint {
+			reported = reported || f.Rule == "lock/drop-primary-key"
+		}
+		refused := false
+		for _, stmt := range change.SQL {
+			_, err := db.Exec(strings.TrimSuffix(stmt, ";") + ", ALGORITHM=INPLACE, LOCK=NONE")
+			var me *mysql.MySQLError
+			switch {
+			case err == nil:
+			case errors.As(err, &me) && (me.Number == 1845 || me.Number == 1846):
+				refused = true
+				if _, err := db.Exec(stmt); err != nil {
+					t.Fatalf("%s: %v", stmt, err)
+				}
+			default:
+				t.Fatalf("%s: %v", stmt, err)
+			}
+		}
+		if reported != refused || reported != (next == "") {
+			t.Errorf("primary key on %q: lint reported %v, MySQL refused INPLACE %v\nSQL:\n%s", next, reported, refused,
+				strings.Join(change.SQL, "\n"))
+		}
+		requireNoChanges(t, plan(t, dir))
+	}
+}
