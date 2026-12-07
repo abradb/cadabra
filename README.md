@@ -702,6 +702,8 @@ cadabra inspect --url "postgres://..." --schemas "public,analytics"
 
 Types without a generic equivalent are written as `native("...")`, e.g. `native("integer[]")` or `native("int unsigned")`.
 
+`inspect` writes what the database has, so it can't write what only your files have: HCL comments, the `lint` block and `lint_ignore` blocks. Redirecting its output over an existing file (`cadabra inspect ... > schema.cadabra`), or writing it with `--output` to a directory whose `main.cadabra` holds them, loses them; write it elsewhere and copy the blocks you need.
+
 `inspect` writes views, materialized views (with their indexes), sequences, extensions, functions, procedures and triggers too, each query and body as the database stores it (see [Functions and procedures](#functions-and-procedures) for what it leaves out). On PostgreSQL it writes a query in the form PostgreSQL stores unchanged, so `inspect` reads the same from a database built from its output: it asks the database for this the way `plan` compares queries, in a transaction it rolls back. On MySQL it leaves out the database name and backticks that aren't needed, so the output applies to a database of another name.
 
 An `INVALID` index on PostgreSQL, left by a failed `CREATE INDEX CONCURRENTLY` or `REINDEX CONCURRENTLY`, is written as declared, with a warning: `plan` drops it and builds it again (see [Indexes and CONCURRENTLY](#indexes-and-concurrently)).
@@ -824,7 +826,7 @@ table "events" {
 }
 ```
 
-Suppressed findings don't count for `--lint-fail-on`, and are listed with their reasons under "Suppressed by lint_ignore" and in `lint_suppressed`, so a reviewer sees them. A finding about an object your files no longer declare, such as a table the plan drops, can only be turned off in the `lint` block; for a dropped column, use a `lint_ignore` in its table.
+`cadabra inspect` doesn't write `lint_ignore` blocks, so writing its output over your files loses them (see [`cadabra inspect`](#cadabra-inspect)). Suppressed findings don't count for `--lint-fail-on`, and are listed with their reasons under "Suppressed by lint_ignore" and in `lint_suppressed`, so a reviewer sees them. A finding about an object your files no longer declare, such as a table the plan drops, can only be turned off in the `lint` block; for a dropped column, use a `lint_ignore` in its table.
 
 ### In CI
 
