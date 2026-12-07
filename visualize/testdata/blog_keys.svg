@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="943" height="216" viewBox="0 0 943 216" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+<title>Schema diagram</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="none" stroke-width="1.2">
+<path d="M643.1 62C598.1 62 598.1 62 553.1 62" stroke="#57606a"/>
+<path d="M559.1 57v10" stroke="#57606a"/>
+<path d="M564.1 57v10" stroke="#57606a"/>
+<path d="M643.1 57L633.1 62L643.1 67" stroke="#57606a"/>
+<circle cx="627.1" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M359.1 82C314.1 82 314.1 62 269.1 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M275.1 57v10" stroke="#57606a"/>
+<path d="M280.1 57v10" stroke="#57606a"/>
+<path d="M359.1 77L349.1 82L359.1 87" stroke="#57606a"/>
+<circle cx="343.1" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M359.1 102C314.1 102 314.1 62 269.1 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M275.1 57v10" stroke="#57606a"/>
+<circle cx="285.1" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M359.1 97L349.1 102L359.1 107" stroke="#57606a"/>
+<circle cx="343.1" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M359.1 180C314.1 180 314.1 62 269.1 62" stroke="#57606a"/>
+<path d="M275.1 57v10" stroke="#57606a"/>
+<path d="M280.1 57v10" stroke="#57606a"/>
+<path d="M353.1 175v10" stroke="#57606a"/>
+<circle cx="343.1" cy="180" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M269.1 102C309.1 102 309.1 62 269.1 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M275.1 57v10" stroke="#57606a"/>
+<circle cx="285.1" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M269.1 97L279.1 102L269.1 107" stroke="#57606a"/>
+<circle cx="285.1" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+</g>
+<g>
+<rect x="643.1" y="24" width="215.9" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M643.6 24.5h214.9v25.5h-214.9z" fill="#ddf4ff"/>
+<text x="651.1" y="41" font-weight="bold" fill="#24292f">post_tags</text>
+<text x="651.1" y="66" fill="#24292f" font-weight="bold">post_id</text>
+<text x="718.2" y="66" fill="#57606a">integer</text>
+<text x="814.5" y="66" fill="#57606a">PK FK</text>
+<text x="651.1" y="86" fill="#24292f" font-weight="bold">tag</text>
+<text x="718.2" y="86" fill="#57606a">varchar(50)</text>
+<text x="814.5" y="86" fill="#57606a">PK</text>
+</g>
+<g>
+<rect x="359.1" y="24" width="194" height="90" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M359.6 24.5h193v25.5h-193z" fill="#ddf4ff"/>
+<text x="367.1" y="41" font-weight="bold" fill="#24292f">posts</text>
+<text x="367.1" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="448.8" y="66" fill="#57606a">serial</text>
+<text x="508.6" y="66" fill="#57606a">PK</text>
+<text x="367.1" y="86" fill="#24292f">author_id</text>
+<text x="448.8" y="86" fill="#57606a">bigint</text>
+<text x="508.6" y="86" fill="#57606a">FK NN</text>
+<text x="367.1" y="106" fill="#24292f">editor_id</text>
+<text x="448.8" y="106" fill="#57606a">bigint</text>
+<text x="508.6" y="106" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="359.1" y="142" width="179.4" height="50" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M359.6 142.5h178.4v25.5h-178.4z" fill="#ddf4ff"/>
+<text x="367.1" y="159" font-weight="bold" fill="#24292f">profiles</text>
+<text x="367.1" y="184" fill="#24292f" font-weight="bold">user_id</text>
+<text x="434.2" y="184" fill="#57606a">bigint</text>
+<text x="494" y="184" fill="#57606a">PK FK</text>
+</g>
+<g>
+<rect x="24" y="24" width="245.1" height="90" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 24.5h244.1v25.5h-244.1z" fill="#ddf4ff"/>
+<text x="32" y="41" font-weight="bold" fill="#24292f">users</text>
+<text x="32" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="121" y="66" fill="#57606a">bigint</text>
+<text x="224.6" y="66" fill="#57606a">PK</text>
+<text x="32" y="86" fill="#24292f">email</text>
+<text x="121" y="86" fill="#57606a">varchar(255)</text>
+<text x="224.6" y="86" fill="#57606a">UK NN</text>
+<text x="32" y="106" fill="#24292f">invited_by</text>
+<text x="121" y="106" fill="#57606a">bigint</text>
+<text x="224.6" y="106" fill="#57606a">FK</text>
+</g>
+</svg>

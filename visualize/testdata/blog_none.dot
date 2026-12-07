@@ -1,0 +1,37 @@
+digraph schema {
+  graph [rankdir=LR, nodesep=0.4, ranksep=1.0, fontname="Helvetica"];
+  node [shape=plain, fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#57606a"];
+  "author_stats" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f" STYLE="dashed">
+    <TR><TD COLSPAN="3" BGCOLOR="#fbefff"><FONT COLOR="#24292f"><B>author_stats (view)</B></FONT></TD></TR>
+    </TABLE>
+  >];
+  "post_tags" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>post_tags</B></FONT></TD></TR>
+    </TABLE>
+  >];
+  "posts" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>posts</B></FONT></TD></TR>
+    </TABLE>
+  >];
+  "profiles" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>profiles</B></FONT></TD></TR>
+    </TABLE>
+  >];
+  "users" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>users</B></FONT></TD></TR>
+    </TABLE>
+  >];
+  "author_stats" -> "posts" [style=dashed, arrowhead=vee];
+  "author_stats" -> "users" [style=dashed, arrowhead=vee];
+  "post_tags" -> "posts" [dir=both, arrowtail=crowodot, arrowhead=teetee];
+  "posts" -> "users" [dir=both, arrowtail=crowodot, arrowhead=teetee, style=dashed];
+  "posts" -> "users" [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "profiles" -> "users" [dir=both, arrowtail=teeodot, arrowhead=teetee];
+  "users" -> "users" [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+}

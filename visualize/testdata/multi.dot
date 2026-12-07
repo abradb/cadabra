@@ -1,0 +1,37 @@
+digraph schema {
+  graph [rankdir=LR, nodesep=0.4, ranksep=1.0, fontname="Helvetica"];
+  node [shape=plain, fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#57606a"];
+  subgraph "cluster_0" {
+    label=<<B>billing</B>>;
+    style=dashed;
+    color="#8c959f";
+    "billing.invoices" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>billing.invoices</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">order_id</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK UK NN</FONT></TD></TR>
+      </TABLE>
+    >];
+    "billing.orders" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>billing.orders</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">customer_id</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK NN</FONT></TD></TR>
+      </TABLE>
+    >];
+  }
+  subgraph "cluster_1" {
+    label=<<B>public</B>>;
+    style=dashed;
+    color="#8c959f";
+    "public.customers" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.customers</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      </TABLE>
+    >];
+  }
+  "billing.invoices":r1 -> "billing.orders":r0 [dir=both, arrowtail=teeodot, arrowhead=teetee, style=dashed];
+  "billing.orders":r1 -> "public.customers":r0 [dir=both, arrowtail=crowodot, arrowhead=teetee, style=dashed];
+}

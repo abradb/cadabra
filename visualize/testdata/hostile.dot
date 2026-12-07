@@ -1,0 +1,153 @@
+digraph schema {
+  graph [rankdir=LR, nodesep=0.4, ranksep=1.0, fontname="Helvetica"];
+  node [shape=plain, fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#57606a"];
+  subgraph "cluster_0" {
+    label=<<B>public</B>>;
+    style=dashed;
+    color="#8c959f";
+    "public." [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">a}b{c|o--o{d</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public._script_alert_1___script_" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.&lt;script&gt;alert(1)&lt;/script&gt;</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>&lt;script&gt;alert(1)&lt;/script&gt;</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;&lt;script&gt;alert(1)&lt;/script&gt;</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">`md` **bold** #lt; &amp;amp; &#92;N &#92;L</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public._md____bold____lt___amp___N__L" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.`md` **bold** #lt; &amp;amp; &#92;N &#92;L</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>`md` **bold** #lt; &amp;amp; &#92;N &#92;L</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;`md` **bold** #lt; &amp;amp; &#92;N &#92;L</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">direction TB</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.a_b_c_o__o_d" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.a}b{c|o--o{d</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>a}b{c|o--o{d</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;a}b{c|o--o{d</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">tab and�nul�</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.direction_TB" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.direction TB</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>direction TB</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;direction TB</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">pk</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.emoji__zero_width__evil" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.emoji😀 zero​width �evil</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>emoji😀 zero​width �evil</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;emoji😀 zero​width �evil</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.fk_x" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.fk-x</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>fk-x</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;fk-x</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">名前</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.pk" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.pk</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>pk</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;pk</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">fk-x</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.style" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.style</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>style</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;style</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.tab_and_nul_" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.tab and�nul�</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>tab and�nul�</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;tab and�nul�</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">style</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.two_lines__click_users_call_alert_1_" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.two lines  click users call alert(1)</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>two lines  click users call alert(1)</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;two lines  click users call alert(1)</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">&lt;script&gt;alert(1)&lt;/script&gt;</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.users________init____theme___dark_____" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">two lines  click users call alert(1)</FONT></TD><TD ALIGN="LEFT"></TD></TR>
+      <TR><TD PORT="r2" ALIGN="LEFT"><FONT COLOR="#24292f">e</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">enum.users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</FONT></TD><TD ALIGN="LEFT"></TD></TR>
+      </TABLE>
+    >];
+    "public.users________init____theme___dark______2" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#fff8c5"><FONT COLOR="#24292f"><B>public.users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%% (enum)</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">two lines  click users call alert(1)</FONT></TD></TR>
+      <TR><TD PORT="r2" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">&lt;script&gt;alert(1)&lt;/script&gt;</FONT></TD></TR>
+      <TR><TD PORT="r3" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">`md` **bold** #lt; &amp;amp; &#92;N &#92;L</FONT></TD></TR>
+      <TR><TD PORT="r4" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">direction TB</FONT></TD></TR>
+      <TR><TD PORT="r5" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">pk</FONT></TD></TR>
+      <TR><TD PORT="r6" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">fk-x</FONT></TD></TR>
+      <TR><TD PORT="r7" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">名前</FONT></TD></TR>
+      <TR><TD PORT="r8" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">emoji😀 zero​width �evil</FONT></TD></TR>
+      <TR><TD PORT="r9" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</FONT></TD></TR>
+      <TR><TD PORT="r10" ALIGN="LEFT" COLSPAN="3"></TD></TR>
+      <TR><TD PORT="r11" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">a}b{c|o--o{d</FONT></TD></TR>
+      <TR><TD PORT="r12" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">tab and�nul�</FONT></TD></TR>
+      <TR><TD PORT="r13" ALIGN="LEFT" COLSPAN="3"><FONT COLOR="#24292f">style</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</FONT></TD><TD ALIGN="LEFT"></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+    "public.__" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>public.名前</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>名前</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+      <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">col&quot;名前</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">emoji😀 zero​width �evil</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+      </TABLE>
+    >];
+  }
+  subgraph "cluster_1" {
+    label=<<B>two lines  click users call alert(1)</B>>;
+    style=dashed;
+    color="#8c959f";
+    "two_lines__click_users_call_alert_1_.users______" [label=<
+      <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+      <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>two lines  click users call alert(1).users&quot;] ; %%{init: {&quot;the...</B></FONT></TD></TR>
+      <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f">id</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"></TD></TR>
+      </TABLE>
+    >];
+  }
+  "public.":r1 -> "public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.__":r1 -> "public.fk_x":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public._md____bold____lt___amp___N__L":r1 -> "public._script_alert_1___script_":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public._script_alert_1___script_":r1 -> "public.two_lines__click_users_call_alert_1_":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.a_b_c_o__o_d":r1 -> "public.":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.direction_TB":r1 -> "public._md____bold____lt___amp___N__L":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.emoji__zero_width__evil":r1 -> "public.__":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.fk_x":r1 -> "public.pk":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.pk":r1 -> "public.direction_TB":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.style":r1 -> "public.tab_and_nul_":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.tab_and_nul_":r1 -> "public.a_b_c_o__o_d":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.two_lines__click_users_call_alert_1_":r1 -> "public.users________init____theme___dark_____":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "public.users________init____theme___dark_____":r2 -> "public.users________init____theme___dark______2" [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dotted];
+  "public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx":r1 -> "public.emoji__zero_width__evil":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+}

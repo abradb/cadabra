@@ -1,0 +1,256 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="7202.5" height="436" viewBox="0 0 7202.5 436" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+<title>Schema diagram</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="none" stroke-width="1.2">
+<path d="M5765.9 82C5720.9 82 5720.9 62 5675.9 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M5681.9 57v10" stroke="#57606a"/>
+<circle cx="5691.9" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M5765.9 77L5755.9 82L5765.9 87" stroke="#57606a"/>
+<circle cx="5749.9" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3899.2 82C3854.2 82 3854.2 62 3809.2 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M3815.2 57v10" stroke="#57606a"/>
+<circle cx="3825.2" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3899.2 77L3889.2 82L3899.2 87" stroke="#57606a"/>
+<circle cx="3883.2" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M2580.7 82C2535.7 82 2535.7 62 2490.7 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M2496.7 57v10" stroke="#57606a"/>
+<circle cx="2506.7" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M2580.7 77L2570.7 82L2580.7 87" stroke="#57606a"/>
+<circle cx="2564.7" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M1997.4 82C1952.4 82 1952.4 62 1907.4 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M1913.4 57v10" stroke="#57606a"/>
+<circle cx="1923.4" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M1997.4 77L1987.4 82L1997.4 87" stroke="#57606a"/>
+<circle cx="1981.4" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M6035.3 82C5990.3 82 5990.3 62 5945.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M5951.3 57v10" stroke="#57606a"/>
+<circle cx="5961.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M6035.3 77L6025.3 82L6035.3 87" stroke="#57606a"/>
+<circle cx="6019.3" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3069.1 82C3024.1 82 3024.1 62 2979.1 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M2985.1 57v10" stroke="#57606a"/>
+<circle cx="2995.1" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3069.1 77L3059.1 82L3069.1 87" stroke="#57606a"/>
+<circle cx="3053.1" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M4278.1 82C4233.1 82 4233.1 62 4188.1 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M4194.1 57v10" stroke="#57606a"/>
+<circle cx="4204.1" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M4278.1 77L4268.1 82L4278.1 87" stroke="#57606a"/>
+<circle cx="4262.1" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3637.1 82C3592.1 82 3592.1 62 3547.1 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M3553.1 57v10" stroke="#57606a"/>
+<circle cx="3563.1" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3637.1 77L3627.1 82L3637.1 87" stroke="#57606a"/>
+<circle cx="3621.1" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3389.6 82C3344.6 82 3344.6 62 3299.6 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M3305.6 57v10" stroke="#57606a"/>
+<circle cx="3315.6" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M3389.6 77L3379.6 82L3389.6 87" stroke="#57606a"/>
+<circle cx="3373.6" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M6712.8 82C6667.8 82 6667.8 62 6622.8 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M6628.8 57v10" stroke="#57606a"/>
+<circle cx="6638.8" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M6712.8 77L6702.8 82L6712.8 87" stroke="#57606a"/>
+<circle cx="6696.8" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M6392.3 82C6347.3 82 6347.3 62 6302.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M6308.3 57v10" stroke="#57606a"/>
+<circle cx="6318.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M6392.3 77L6382.3 82L6392.3 87" stroke="#57606a"/>
+<circle cx="6376.3" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M1370.3 82C1325.3 82 1325.3 62 1280.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M1286.3 57v10" stroke="#57606a"/>
+<circle cx="1296.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M1370.3 77L1360.3 82L1370.3 87" stroke="#57606a"/>
+<circle cx="1354.3" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M597.2 102C552.2 102 552.2 37 507.2 37" stroke="#57606a" stroke-dasharray="2 3"/>
+<path d="M513.2 32v10" stroke="#57606a"/>
+<circle cx="523.2" cy="37" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M597.2 97L587.2 102L597.2 107" stroke="#57606a"/>
+<circle cx="581.2" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M5095 82C5050 82 5050 62 5005 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M5011 57v10" stroke="#57606a"/>
+<circle cx="5021" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M5095 77L5085 82L5095 87" stroke="#57606a"/>
+<circle cx="5079" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+</g>
+<g>
+<rect x="5765.9" y="24" width="179.4" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M5766.4 24.5h178.4v25.5h-178.4z" fill="#ddf4ff"/>
+<text x="5773.9" y="41" font-weight="bold" fill="#24292f">public.</text>
+<text x="5773.9" y="66" fill="#24292f" font-weight="bold"></text>
+<text x="5819.1" y="66" fill="#57606a">integer</text>
+<text x="5922.7" y="66" fill="#57606a">PK</text>
+<text x="5773.9" y="86" fill="#24292f">col&quot;</text>
+<text x="5819.1" y="86" fill="#57606a">a}b{c|o--o{d</text>
+<text x="5922.7" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="1997.4" y="24" width="493.3" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M1997.9 24.5h492.3v25.5h-492.3z" fill="#ddf4ff"/>
+<text x="2005.4" y="41" font-weight="bold" fill="#24292f">public.&lt;script&gt;alert(1)&lt;/script&gt;</text>
+<text x="2005.4" y="66" fill="#24292f" font-weight="bold">&lt;script&gt;alert(1)&lt;/script&gt;</text>
+<text x="2233.1" y="66" fill="#57606a">integer</text>
+<text x="2468.1" y="66" fill="#57606a">PK</text>
+<text x="2005.4" y="86" fill="#24292f">col&quot;&lt;script&gt;alert(1)&lt;/script&gt;</text>
+<text x="2233.1" y="86" fill="#57606a">`md` **bold** #lt; &amp;amp; &#92;N &#92;L</text>
+<text x="2468.1" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="2580.7" y="24" width="398.4" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M2581.2 24.5h397.4v25.5h-397.4z" fill="#ddf4ff"/>
+<text x="2588.7" y="41" font-weight="bold" fill="#24292f">public.`md` **bold** #lt; &amp;amp; &#92;N &#92;L</text>
+<text x="2588.7" y="66" fill="#24292f" font-weight="bold">`md` **bold** #lt; &amp;amp; &#92;N &#92;L</text>
+<text x="2852.9" y="66" fill="#57606a">integer</text>
+<text x="2956.5" y="66" fill="#57606a">PK</text>
+<text x="2588.7" y="86" fill="#24292f">col&quot;`md` **bold** #lt; &amp;amp; &#92;N &#92;L</text>
+<text x="2852.9" y="86" fill="#57606a">direction TB</text>
+<text x="2956.5" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="6035.3" y="24" width="267" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M6035.8 24.5h266v25.5h-266z" fill="#ddf4ff"/>
+<text x="6043.3" y="41" font-weight="bold" fill="#24292f">public.a}b{c|o--o{d</text>
+<text x="6043.3" y="66" fill="#24292f" font-weight="bold">a}b{c|o--o{d</text>
+<text x="6176.1" y="66" fill="#57606a">integer</text>
+<text x="6279.7" y="66" fill="#57606a">PK</text>
+<text x="6043.3" y="86" fill="#24292f">col&quot;a}b{c|o--o{d</text>
+<text x="6176.1" y="86" fill="#57606a">tab and�nul�</text>
+<text x="6279.7" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="3069.1" y="24" width="230.5" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M3069.6 24.5h229.5v25.5h-229.5z" fill="#ddf4ff"/>
+<text x="3077.1" y="41" font-weight="bold" fill="#24292f">public.direction TB</text>
+<text x="3077.1" y="66" fill="#24292f" font-weight="bold">direction TB</text>
+<text x="3209.9" y="66" fill="#57606a">integer</text>
+<text x="3277" y="66" fill="#57606a">PK</text>
+<text x="3077.1" y="86" fill="#24292f">col&quot;direction TB</text>
+<text x="3209.9" y="86" fill="#57606a">pk</text>
+<text x="3277" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="4278.1" y="24" width="726.9" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M4278.6 24.5h725.9v25.5h-725.9z" fill="#ddf4ff"/>
+<text x="4286.1" y="41" font-weight="bold" fill="#24292f">public.emoji😀 zero​width �evil</text>
+<text x="4286.1" y="66" fill="#24292f" font-weight="bold">emoji😀 zero​width �evil</text>
+<text x="4499.2" y="66" fill="#57606a">integer</text>
+<text x="4982.4" y="66" fill="#57606a">PK</text>
+<text x="4286.1" y="86" fill="#24292f">col&quot;emoji😀 zero​width �evil</text>
+<text x="4499.2" y="86" fill="#57606a">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</text>
+<text x="4982.4" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="3637.1" y="24" width="172.1" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M3637.6 24.5h171.1v25.5h-171.1z" fill="#ddf4ff"/>
+<text x="3645.1" y="41" font-weight="bold" fill="#24292f">public.fk-x</text>
+<text x="3645.1" y="66" fill="#24292f" font-weight="bold">fk-x</text>
+<text x="3719.5" y="66" fill="#57606a">integer</text>
+<text x="3786.6" y="66" fill="#57606a">PK</text>
+<text x="3645.1" y="86" fill="#24292f">col&quot;fk-x</text>
+<text x="3719.5" y="86" fill="#57606a">名前</text>
+<text x="3786.6" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="3389.6" y="24" width="157.5" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M3390.1 24.5h156.5v25.5h-156.5z" fill="#ddf4ff"/>
+<text x="3397.6" y="41" font-weight="bold" fill="#24292f">public.pk</text>
+<text x="3397.6" y="66" fill="#24292f" font-weight="bold">pk</text>
+<text x="3457.4" y="66" fill="#57606a">integer</text>
+<text x="3524.5" y="66" fill="#57606a">PK</text>
+<text x="3397.6" y="86" fill="#24292f">col&quot;pk</text>
+<text x="3457.4" y="86" fill="#57606a">fk-x</text>
+<text x="3524.5" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="6712.8" y="24" width="405.7" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M6713.3 24.5h404.7v25.5h-404.7z" fill="#ddf4ff"/>
+<text x="6720.8" y="41" font-weight="bold" fill="#24292f">public.style</text>
+<text x="6720.8" y="66" fill="#24292f" font-weight="bold">style</text>
+<text x="6802.5" y="66" fill="#57606a">integer</text>
+<text x="7095.9" y="66" fill="#57606a">PK</text>
+<text x="6720.8" y="86" fill="#24292f">col&quot;style</text>
+<text x="6802.5" y="86" fill="#57606a">users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</text>
+<text x="7095.9" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="6392.3" y="24" width="230.5" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M6392.8 24.5h229.5v25.5h-229.5z" fill="#ddf4ff"/>
+<text x="6400.3" y="41" font-weight="bold" fill="#24292f">public.tab and�nul�</text>
+<text x="6400.3" y="66" fill="#24292f" font-weight="bold">tab and�nul�</text>
+<text x="6533.1" y="66" fill="#57606a">integer</text>
+<text x="6600.2" y="66" fill="#57606a">PK</text>
+<text x="6400.3" y="86" fill="#24292f">col&quot;tab and�nul�</text>
+<text x="6533.1" y="86" fill="#57606a">style</text>
+<text x="6600.2" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="1370.3" y="24" width="537.1" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M1370.8 24.5h536.1v25.5h-536.1z" fill="#ddf4ff"/>
+<text x="1378.3" y="41" font-weight="bold" fill="#24292f">public.two lines  click users call alert(1)</text>
+<text x="1378.3" y="66" fill="#24292f" font-weight="bold">two lines  click users call alert(1)</text>
+<text x="1686.3" y="66" fill="#57606a">integer</text>
+<text x="1884.8" y="66" fill="#57606a">PK</text>
+<text x="1378.3" y="86" fill="#24292f">col&quot;two lines  click users call alert(1)</text>
+<text x="1686.3" y="86" fill="#57606a">&lt;script&gt;alert(1)&lt;/script&gt;</text>
+<text x="1884.8" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="597.2" y="24" width="683.1" height="90" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M597.7 24.5h682.1v25.5h-682.1z" fill="#ddf4ff"/>
+<text x="605.2" y="41" font-weight="bold" fill="#24292f">public.users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</text>
+<text x="605.2" y="66" fill="#24292f" font-weight="bold">users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</text>
+<text x="927.8" y="66" fill="#57606a">integer</text>
+<text x="1257.7" y="66" fill="#57606a">PK</text>
+<text x="605.2" y="86" fill="#24292f">col&quot;users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</text>
+<text x="927.8" y="86" fill="#57606a">two lines  click users call alert(1)</text>
+<text x="605.2" y="106" fill="#24292f">e</text>
+<text x="927.8" y="106" fill="#57606a">enum.users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</text>
+</g>
+<g>
+<rect x="24" y="24" width="483.2" height="310" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 24.5h482.2v25.5h-482.2z" fill="#fff8c5"/>
+<text x="32" y="41" font-weight="bold" fill="#24292f">public.users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%% (enum)</text>
+<text x="32" y="66" fill="#24292f">users&quot;] ; %%{init: {&quot;theme&quot;:&quot;dark&quot;}}%%</text>
+<text x="32" y="86" fill="#24292f">two lines  click users call alert(1)</text>
+<text x="32" y="106" fill="#24292f">&lt;script&gt;alert(1)&lt;/script&gt;</text>
+<text x="32" y="126" fill="#24292f">`md` **bold** #lt; &amp;amp; &#92;N &#92;L</text>
+<text x="32" y="146" fill="#24292f">direction TB</text>
+<text x="32" y="166" fill="#24292f">pk</text>
+<text x="32" y="186" fill="#24292f">fk-x</text>
+<text x="32" y="206" fill="#24292f">名前</text>
+<text x="32" y="226" fill="#24292f">emoji😀 zero​width �evil</text>
+<text x="32" y="246" fill="#24292f">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</text>
+<text x="32" y="266" fill="#24292f"></text>
+<text x="32" y="286" fill="#24292f">a}b{c|o--o{d</text>
+<text x="32" y="306" fill="#24292f">tab and�nul�</text>
+<text x="32" y="326" fill="#24292f">style</text>
+</g>
+<g>
+<rect x="5095" y="24" width="580.9" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M5095.5 24.5h579.9v25.5h-579.9z" fill="#ddf4ff"/>
+<text x="5103" y="41" font-weight="bold" fill="#24292f">public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</text>
+<text x="5103" y="66" fill="#24292f" font-weight="bold">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</text>
+<text x="5586.2" y="66" fill="#57606a">integer</text>
+<text x="5653.3" y="66" fill="#57606a">PK</text>
+<text x="5103" y="86" fill="#24292f">col&quot;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...</text>
+<text x="5653.3" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="3899.2" y="24" width="288.9" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M3899.7 24.5h287.9v25.5h-287.9z" fill="#ddf4ff"/>
+<text x="3907.2" y="41" font-weight="bold" fill="#24292f">public.名前</text>
+<text x="3907.2" y="66" fill="#24292f" font-weight="bold">名前</text>
+<text x="3981.6" y="66" fill="#57606a">integer</text>
+<text x="4165.5" y="66" fill="#57606a">PK</text>
+<text x="3907.2" y="86" fill="#24292f">col&quot;名前</text>
+<text x="3981.6" y="86" fill="#57606a">emoji😀 zero​width �evil</text>
+<text x="4165.5" y="86" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="24" y="362" width="483.2" height="50" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 362.5h482.2v25.5h-482.2z" fill="#ddf4ff"/>
+<text x="32" y="379" font-weight="bold" fill="#24292f">two lines  click users call alert(1).users&quot;] ; %%{init: {&quot;the...</text>
+<text x="32" y="404" fill="#24292f">id</text>
+<text x="62.6" y="404" fill="#57606a">integer</text>
+</g>
+</svg>

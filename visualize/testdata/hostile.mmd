@@ -1,0 +1,91 @@
+erDiagram
+    "public." {
+        integer _ PK "name: _"
+        a_b_c_o--o_d col_ FK "name: col_"
+    }
+    "public._script_alert_1___script_"["public._script_alert(1)_/script_"] {
+        integer _script_alert(1)__script_ PK "name: _script_alert(1)_/script_"
+        _md____bold____lt___amp___N__L col__script_alert(1)__script_ FK "name: col__script_alert(1)_/script_"
+    }
+    "public._md____bold____lt___amp___N__L" {
+        integer _md____bold____lt___amp___N__L PK "name: _md____bold____lt___amp___N__L"
+        direction_TB col__md____bold____lt___amp___N__L FK "name: col__md____bold____lt___amp___N__L"
+    }
+    "public.a_b_c_o__o_d"["public.a_b_c_o--o_d"] {
+        integer a_b_c_o--o_d PK "name: a_b_c_o--o_d"
+        tab_and_nul_ col_a_b_c_o--o_d FK "name: col_a_b_c_o--o_d"
+    }
+    "public.direction_TB" {
+        integer direction_TB PK "name: direction_TB"
+        _pk col_direction_TB FK "name: col_direction_TB"
+    }
+    "public.emoji__zero_width__evil" {
+        integer emoji__zero_width__evil PK "name: emoji__zero_width__evil"
+        xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--- col_emoji__zero_width__evil FK "name: col_emoji__zero_width__evil"
+    }
+    "public.fk_x"["public.fk-x"] {
+        integer _fk-x PK "name: fk-x"
+        __ col_fk-x FK "name: col_fk-x"
+    }
+    "public.pk" {
+        integer _pk PK "name: pk"
+        _fk-x col_pk FK "name: col_pk"
+    }
+    "public.style" {
+        integer style PK
+        users_]______init____theme___dark_____ col_style FK "name: col_style"
+    }
+    "public.tab_and_nul_" {
+        integer tab_and_nul_ PK "name: tab_and_nul_"
+        style col_tab_and_nul_ FK "name: col_tab_and_nul_"
+    }
+    "public.two_lines__click_users_call_alert_1_"["public.two_lines__click_users_call_alert(1)"] {
+        integer two_lines__click_users_call_alert(1) PK "name: two_lines__click_users_call_alert(1)"
+        _script_alert(1)__script_ col_two_lines__click_users_call_alert(1) FK "name: col_two_lines__click_users_call_alert(1)"
+    }
+    "public.users________init____theme___dark_____"["public.users________init:___theme_:_dark_____"] {
+        integer users_]______init____theme___dark_____ PK "name: users________init:___theme_:_dark_____"
+        two_lines__click_users_call_alert(1) col_users_]______init____theme___dark_____ "name: col_users________init:___theme_:_dark_____"
+        enum-users_]______init____theme___dark_____ e
+    }
+    "public.users________init____theme___dark______2"["public.users________init:___theme_:_dark_____ (enum)"] {
+        value users_]______init____theme___dark_____ "name: users________init:___theme_:_dark_____"
+        value two_lines__click_users_call_alert(1) "name: two_lines__click_users_call_alert(1)"
+        value _script_alert(1)__script_ "name: _script_alert(1)_/script_"
+        value _md____bold____lt___amp___N__L "name: _md____bold____lt___amp___N__L"
+        value direction_TB "name: direction_TB"
+        value _pk "name: pk"
+        value _fk-x "name: fk-x"
+        value __ "name: 名前"
+        value emoji__zero_width__evil "name: emoji__zero_width__evil"
+        value xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--- "name: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+        value _ "name: _"
+        value a_b_c_o--o_d "name: a_b_c_o--o_d"
+        value tab_and_nul_ "name: tab_and_nul_"
+        value style
+    }
+    "public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"["public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."] {
+        integer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--- PK "name: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+        unknown col_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--- FK "name: col_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+    }
+    "public.__"["public.名前"] {
+        integer __ PK "name: 名前"
+        emoji__zero_width__evil col___ FK "name: col_名前"
+    }
+    "two_lines__click_users_call_alert_1_.users______"["two_lines__click_users_call_alert(1).users________init:___the..."] {
+        integer id
+    }
+    "public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" |o..o{ "public." : "col_"
+    "public.fk_x" |o..o{ "public.__" : "col_名前"
+    "public._script_alert_1___script_" |o..o{ "public._md____bold____lt___amp___N__L" : "col__md____bold____lt___amp___N__L"
+    "public.two_lines__click_users_call_alert_1_" |o..o{ "public._script_alert_1___script_" : "col__script_alert(1)_/script_"
+    "public." |o..o{ "public.a_b_c_o__o_d" : "col_a_b_c_o--o_d"
+    "public._md____bold____lt___amp___N__L" |o..o{ "public.direction_TB" : "col_direction_TB"
+    "public.__" |o..o{ "public.emoji__zero_width__evil" : "col_emoji__zero_width__evil"
+    "public.pk" |o..o{ "public.fk_x" : "col_fk-x"
+    "public.direction_TB" |o..o{ "public.pk" : "col_pk"
+    "public.tab_and_nul_" |o..o{ "public.style" : "col_style"
+    "public.a_b_c_o__o_d" |o..o{ "public.tab_and_nul_" : "col_tab_and_nul_"
+    "public.users________init____theme___dark_____" |o..o{ "public.two_lines__click_users_call_alert_1_" : "col_two_lines__click_users_call_alert(1)"
+    "public.users________init____theme___dark______2" |o..o{ "public.users________init____theme___dark_____" : "e"
+    "public.emoji__zero_width__evil" |o..o{ "public.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" : "col_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."

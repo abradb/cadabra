@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="602.7" height="128" viewBox="0 0 602.7 128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+<title>Schema diagram</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="none" stroke-width="1.2">
+<path d="M364 37C319 37 319 37 274 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M274 37l8 -4M274 37l8 4" stroke="#57606a"/>
+<path d="M364 37C234 37 234 37 104 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M104 37l8 -4M104 37l8 4" stroke="#57606a"/>
+<path d="M364 91C319 91 319 37 274 37" stroke="#57606a"/>
+<path d="M280 32v10" stroke="#57606a"/>
+<path d="M285 32v10" stroke="#57606a"/>
+<path d="M364 86L354 91L364 96" stroke="#57606a"/>
+<circle cx="348" cy="91" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M194 37C149 37 149 37 104 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M110 32v10" stroke="#57606a"/>
+<path d="M115 32v10" stroke="#57606a"/>
+<path d="M194 32L184 37L194 42" stroke="#57606a"/>
+<circle cx="178" cy="37" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M194 37C149 37 149 37 104 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M110 32v10" stroke="#57606a"/>
+<circle cx="120" cy="37" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M194 32L184 37L194 42" stroke="#57606a"/>
+<circle cx="178" cy="37" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M194 91C149 91 149 37 104 37" stroke="#57606a"/>
+<path d="M110 32v10" stroke="#57606a"/>
+<path d="M115 32v10" stroke="#57606a"/>
+<path d="M188 86v10" stroke="#57606a"/>
+<circle cx="178" cy="91" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M104 37C144 37 144 43 104 43" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M110 38v10" stroke="#57606a"/>
+<circle cx="120" cy="43" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M104 32L114 37L104 42" stroke="#57606a"/>
+<circle cx="120" cy="37" r="4" fill="#ffffff" stroke="#57606a"/>
+</g>
+<g>
+<rect x="364" y="24" width="154.7" height="26" rx="4" fill="#ffffff" stroke="#8c959f" stroke-dasharray="5 3"/>
+<path d="M364.5 24.5h153.7v25.5h-153.7z" fill="#fbefff"/>
+<text x="372" y="41" font-weight="bold" fill="#24292f">author_stats (view)</text>
+</g>
+<g>
+<rect x="364" y="78" width="81.7" height="26" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M364.5 78.5h80.7v25.5h-80.7z" fill="#ddf4ff"/>
+<text x="372" y="95" font-weight="bold" fill="#24292f">post_tags</text>
+</g>
+<g>
+<rect x="194" y="24" width="80" height="26" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M194.5 24.5h79v25.5h-79z" fill="#ddf4ff"/>
+<text x="202" y="41" font-weight="bold" fill="#24292f">posts</text>
+</g>
+<g>
+<rect x="194" y="78" width="80" height="26" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M194.5 78.5h79v25.5h-79z" fill="#ddf4ff"/>
+<text x="202" y="95" font-weight="bold" fill="#24292f">profiles</text>
+</g>
+<g>
+<rect x="24" y="24" width="80" height="26" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 24.5h79v25.5h-79z" fill="#ddf4ff"/>
+<text x="32" y="41" font-weight="bold" fill="#24292f">users</text>
+</g>
+</svg>

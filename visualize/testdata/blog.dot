@@ -1,0 +1,43 @@
+digraph schema {
+  graph [rankdir=LR, nodesep=0.4, ranksep=1.0, fontname="Helvetica"];
+  node [shape=plain, fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#57606a"];
+  "post_tags" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>post_tags</B></FONT></TD></TR>
+    <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>post_id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">integer</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK FK</FONT></TD></TR>
+    <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f"><B>tag</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">varchar(50)</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+    </TABLE>
+  >];
+  "posts" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>posts</B></FONT></TD></TR>
+    <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">serial</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+    <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">author_id</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">bigint</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK NN</FONT></TD></TR>
+    <TR><TD PORT="r2" ALIGN="LEFT"><FONT COLOR="#24292f">editor_id</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">bigint</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+    <TR><TD PORT="r3" ALIGN="LEFT"><FONT COLOR="#24292f">price</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">numeric(10,2)</FONT></TD><TD ALIGN="LEFT"></TD></TR>
+    <TR><TD PORT="r4" ALIGN="LEFT"><FONT COLOR="#24292f">title</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">varchar(200)</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">NN</FONT></TD></TR>
+    </TABLE>
+  >];
+  "profiles" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>profiles</B></FONT></TD></TR>
+    <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>user_id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">bigint</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK FK</FONT></TD></TR>
+    <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">bio</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">text</FONT></TD><TD ALIGN="LEFT"></TD></TR>
+    </TABLE>
+  >];
+  "users" [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" COLOR="#8c959f">
+    <TR><TD COLSPAN="3" BGCOLOR="#ddf4ff"><FONT COLOR="#24292f"><B>users</B></FONT></TD></TR>
+    <TR><TD PORT="r0" ALIGN="LEFT"><FONT COLOR="#24292f"><B>id</B></FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">bigint</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">PK</FONT></TD></TR>
+    <TR><TD PORT="r1" ALIGN="LEFT"><FONT COLOR="#24292f">email</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">varchar(255)</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">UK NN</FONT></TD></TR>
+    <TR><TD PORT="r2" ALIGN="LEFT"><FONT COLOR="#24292f">status</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">enum.user_status</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">NN</FONT></TD></TR>
+    <TR><TD PORT="r3" ALIGN="LEFT"><FONT COLOR="#24292f">invited_by</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">bigint</FONT></TD><TD ALIGN="LEFT"><FONT COLOR="#57606a">FK</FONT></TD></TR>
+    </TABLE>
+  >];
+  "post_tags":r0 -> "posts":r0 [dir=both, arrowtail=crowodot, arrowhead=teetee];
+  "posts":r1 -> "users":r0 [dir=both, arrowtail=crowodot, arrowhead=teetee, style=dashed];
+  "posts":r2 -> "users":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+  "profiles":r0 -> "users":r0 [dir=both, arrowtail=teeodot, arrowhead=teetee];
+  "users":r3 -> "users":r0 [dir=both, arrowtail=crowodot, arrowhead=teeodot, style=dashed];
+}

@@ -1,0 +1,14 @@
+erDiagram
+    "billing.invoices" {
+        integer id PK
+        integer order_id FK,UK "not null"
+    }
+    "billing.orders" {
+        integer id PK
+        integer customer_id FK "not null"
+    }
+    "public.customers" {
+        integer id PK
+    }
+    "billing.orders" ||..o| "billing.invoices" : "order_id"
+    "public.customers" ||..o{ "billing.orders" : "customer_id"

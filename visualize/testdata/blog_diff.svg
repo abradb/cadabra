@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1147.4" height="368" viewBox="0 0 1147.4 368" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+<title>Schema diagram</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="none" stroke-width="1.2">
+<path d="M847.5 37C802.5 37 802.5 37 757.5 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M757.5 37l8 -4M757.5 37l8 4" stroke="#57606a"/>
+<path d="M847.5 37C572.9 37 572.9 37 298.3 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M298.3 37l8 -4M298.3 37l8 4" stroke="#57606a"/>
+<path d="M847.5 136C802.5 136 802.5 62 757.5 62" stroke="#1a7f37" stroke-dasharray="6 4" stroke-width="2"/>
+<path d="M763.5 57v10" stroke="#1a7f37"/>
+<circle cx="773.5" cy="62" r="4" fill="#ffffff" stroke="#1a7f37"/>
+<path d="M847.5 131L837.5 136L847.5 141" stroke="#1a7f37"/>
+<circle cx="831.5" cy="136" r="4" fill="#ffffff" stroke="#1a7f37"/>
+<path d="M847.5 214C802.5 214 802.5 62 757.5 62" stroke="#1a7f37" stroke-width="2"/>
+<path d="M763.5 57v10" stroke="#1a7f37"/>
+<path d="M768.5 57v10" stroke="#1a7f37"/>
+<path d="M847.5 209L837.5 214L847.5 219" stroke="#1a7f37"/>
+<circle cx="831.5" cy="214" r="4" fill="#ffffff" stroke="#1a7f37"/>
+<path d="M847.5 312C802.5 312 802.5 62 757.5 62" stroke="#cf222e" stroke-width="2"/>
+<path d="M763.5 57v10" stroke="#cf222e"/>
+<path d="M768.5 57v10" stroke="#cf222e"/>
+<path d="M847.5 307L837.5 312L847.5 317" stroke="#cf222e"/>
+<circle cx="831.5" cy="312" r="4" fill="#ffffff" stroke="#cf222e"/>
+<path d="M388.3 82C343.3 82 343.3 62 298.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<path d="M309.3 57v10" stroke="#57606a"/>
+<path d="M388.3 77L378.3 82L388.3 87" stroke="#57606a"/>
+<circle cx="372.3" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 102C343.3 102 343.3 62 298.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<circle cx="314.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 97L378.3 102L388.3 107" stroke="#57606a"/>
+<circle cx="372.3" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 220C343.3 220 343.3 62 298.3 62" stroke="#57606a"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<path d="M309.3 57v10" stroke="#57606a"/>
+<path d="M382.3 215v10" stroke="#57606a"/>
+<circle cx="372.3" cy="220" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M298.3 122C338.3 122 338.3 62 298.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<circle cx="314.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M298.3 117L308.3 122L298.3 127" stroke="#57606a"/>
+<circle cx="314.3" cy="122" r="4" fill="#ffffff" stroke="#57606a"/>
+</g>
+<g>
+<rect x="847.5" y="24" width="154.7" height="26" rx="4" fill="#ffffff" stroke="#8c959f" stroke-dasharray="5 3"/>
+<path d="M848 24.5h153.7v25.5h-153.7z" fill="#fbefff"/>
+<text x="855.5" y="41" font-weight="bold" fill="#24292f">author_stats (view)</text>
+</g>
+<g>
+<rect x="847.5" y="78" width="164.8" height="70" rx="4" fill="#ffffff" stroke="#1a7f37"/>
+<path d="M848 78.5h163.8v25.5h-163.8z" fill="#ddf4ff"/>
+<text x="855.5" y="95" font-weight="bold" fill="#1a7f37">+ comments</text>
+<text x="855.5" y="120" fill="#24292f" font-weight="bold">id</text>
+<text x="922.6" y="120" fill="#57606a">integer</text>
+<text x="989.7" y="120" fill="#57606a">PK</text>
+<text x="855.5" y="140" fill="#24292f">post_id</text>
+<text x="922.6" y="140" fill="#57606a">integer</text>
+<text x="989.7" y="140" fill="#57606a">FK</text>
+</g>
+<g>
+<rect x="847.5" y="176" width="215.9" height="70" rx="4" fill="#ffffff" stroke="#1a7f37"/>
+<path d="M848 176.5h214.9v25.5h-214.9z" fill="#ddf4ff"/>
+<text x="855.5" y="193" font-weight="bold" fill="#1a7f37">+ old_post_tags</text>
+<text x="855.5" y="218" fill="#24292f" font-weight="bold">post_id</text>
+<text x="922.6" y="218" fill="#57606a">integer</text>
+<text x="1018.9" y="218" fill="#57606a">PK FK</text>
+<text x="855.5" y="238" fill="#24292f" font-weight="bold">tag</text>
+<text x="922.6" y="238" fill="#57606a">varchar(50)</text>
+<text x="1018.9" y="238" fill="#57606a">PK</text>
+</g>
+<g>
+<rect x="847.5" y="274" width="215.9" height="70" rx="4" fill="#ffffff" stroke="#cf222e"/>
+<path d="M848 274.5h214.9v25.5h-214.9z" fill="#ddf4ff"/>
+<text x="855.5" y="291" font-weight="bold" fill="#cf222e" text-decoration="line-through">- post_tags</text>
+<text x="855.5" y="316" fill="#24292f" font-weight="bold">post_id</text>
+<text x="922.6" y="316" fill="#57606a">integer</text>
+<text x="1018.9" y="316" fill="#57606a">PK FK</text>
+<text x="855.5" y="336" fill="#24292f" font-weight="bold">tag</text>
+<text x="922.6" y="336" fill="#57606a">varchar(50)</text>
+<text x="1018.9" y="336" fill="#57606a">PK</text>
+</g>
+<g>
+<rect x="388.3" y="24" width="369.2" height="130" rx="4" fill="#ffffff" stroke="#9a6700"/>
+<path d="M388.8 24.5h368.2v25.5h-368.2z" fill="#ddf4ff"/>
+<text x="396.3" y="41" font-weight="bold" fill="#9a6700">~ posts</text>
+<text x="396.3" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="478" y="66" fill="#57606a">serial</text>
+<text x="713" y="66" fill="#57606a">PK</text>
+<text x="396.3" y="86" fill="#24292f">author_id</text>
+<text x="478" y="86" fill="#57606a">bigint</text>
+<text x="713" y="86" fill="#57606a">FK NN</text>
+<text x="396.3" y="106" fill="#24292f">editor_id</text>
+<text x="478" y="106" fill="#57606a">bigint</text>
+<text x="713" y="106" fill="#57606a">FK</text>
+<text x="396.3" y="126" fill="#9a6700">~ price</text>
+<text x="478" y="126" fill="#57606a">numeric(10,2) -&gt; numeric(12,2)</text>
+<text x="396.3" y="146" fill="#24292f">title</text>
+<text x="478" y="146" fill="#57606a">varchar(200)</text>
+<text x="713" y="146" fill="#57606a">NN</text>
+</g>
+<g>
+<rect x="388.3" y="182" width="194" height="90" rx="4" fill="#ffffff" stroke="#9a6700"/>
+<path d="M388.8 182.5h193v25.5h-193z" fill="#ddf4ff"/>
+<text x="396.3" y="199" font-weight="bold" fill="#9a6700">~ profiles</text>
+<text x="396.3" y="224" fill="#24292f" font-weight="bold">user_id</text>
+<text x="478" y="224" fill="#57606a">bigint</text>
+<text x="537.8" y="224" fill="#57606a">PK FK</text>
+<text x="396.3" y="244" fill="#1a7f37">+ website</text>
+<text x="478" y="244" fill="#57606a">text</text>
+<text x="396.3" y="264" fill="#cf222e" text-decoration="line-through">- bio</text>
+<text x="478" y="264" fill="#57606a">text</text>
+</g>
+<g>
+<rect x="24" y="24" width="274.3" height="110" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 24.5h273.3v25.5h-273.3z" fill="#ddf4ff"/>
+<text x="32" y="41" font-weight="bold" fill="#24292f">users</text>
+<text x="32" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="121" y="66" fill="#57606a">bigint</text>
+<text x="253.8" y="66" fill="#57606a">PK</text>
+<text x="32" y="86" fill="#24292f">email</text>
+<text x="121" y="86" fill="#57606a">varchar(255)</text>
+<text x="253.8" y="86" fill="#57606a">UK NN</text>
+<text x="32" y="106" fill="#24292f">status</text>
+<text x="121" y="106" fill="#57606a">enum.user_status</text>
+<text x="253.8" y="106" fill="#57606a">NN</text>
+<text x="32" y="126" fill="#24292f">invited_by</text>
+<text x="121" y="126" fill="#57606a">bigint</text>
+<text x="253.8" y="126" fill="#57606a">FK</text>
+</g>
+</svg>

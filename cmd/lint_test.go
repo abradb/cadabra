@@ -54,9 +54,13 @@ func runWithOutput(t *testing.T, args ...string) (int, string, string) {
 		rootCmd.SetOut(nil)
 		rootCmd.SetErr(nil)
 		schemaDir = "."
-		for _, c := range []*cobra.Command{validateCmd, planCmd, applyCmd} {
+		for _, c := range []*cobra.Command{validateCmd, planCmd, applyCmd, visualizeCmd} {
 			c.Flags().VisitAll(func(f *pflag.Flag) {
-				_ = f.Value.Set(f.DefValue)
+				if sv, ok := f.Value.(pflag.SliceValue); ok {
+					_ = sv.Replace(nil)
+				} else {
+					_ = f.Value.Set(f.DefValue)
+				}
 				f.Changed = false
 			})
 		}

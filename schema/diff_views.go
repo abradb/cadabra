@@ -279,6 +279,13 @@ func usesRebuiltView(d Dialect, v *View, views []*View, actions map[string]viewA
 	return false
 }
 
+// MentionsRelation reports whether view query def, in dialect d, names relation name
+// where a table or view goes: right after FROM or JOIN, qualified with a schema or not.
+// It reads the query as text, so the schema of the relation is not known.
+func MentionsRelation(d Dialect, def, name string) bool {
+	return mentionsRelation(d, def, name)
+}
+
 // mentionsRelation reports whether a query names relation name where a table or view
 // goes: right after FROM or JOIN, qualified with a schema or not.
 func mentionsRelation(d Dialect, def, name string) bool {

@@ -1,0 +1,41 @@
+erDiagram
+    "author_stats"["author_stats (view)"]
+    "comments"["comments (new)"] {
+        integer id PK
+        integer post_id FK
+    }
+    "old_post_tags"["old_post_tags (new)"] {
+        integer post_id PK,FK
+        varchar(50) tag PK
+    }
+    "post_tags"["post_tags (dropped)"] {
+        integer post_id PK,FK
+        varchar(50) tag PK
+    }
+    "posts"["posts (changed)"] {
+        serial id PK
+        bigint author_id FK "not null"
+        bigint editor_id FK
+        numeric(12-2) price "changed from numeric(10,2)"
+        varchar(200) title "not null"
+    }
+    "profiles"["profiles (changed)"] {
+        bigint user_id PK,FK
+        text website "added"
+        text bio "dropped"
+    }
+    "users" {
+        bigint id PK
+        varchar(255) email UK "not null"
+        enum-user_status status "not null"
+        bigint invited_by FK
+    }
+    "posts" }o..o{ "author_stats" : "reads"
+    "users" }o..o{ "author_stats" : "reads"
+    "posts" |o..o{ "comments" : "post_id (new)"
+    "posts" ||--o{ "old_post_tags" : "post_id (new)"
+    "posts" ||--o{ "post_tags" : "post_id (dropped)"
+    "users" ||..o{ "posts" : "author_id"
+    "users" |o..o{ "posts" : "editor_id"
+    "users" ||--o| "profiles" : "user_id"
+    "users" |o..o{ "users" : "invited_by"

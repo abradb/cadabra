@@ -1,0 +1,35 @@
+erDiagram
+    "author_stats"["author_stats (view)"]
+    "post_tags" {
+        integer post_id PK,FK
+        varchar(50) tag PK
+    }
+    "posts" {
+        serial id PK
+        bigint author_id FK "not null"
+        bigint editor_id FK
+        numeric(10-2) price
+        varchar(200) title "not null"
+    }
+    "profiles" {
+        bigint user_id PK,FK
+        text bio
+    }
+    "user_status"["user_status (enum)"] {
+        value active
+        value suspended
+    }
+    "users" {
+        bigint id PK
+        varchar(255) email UK "not null"
+        enum-user_status status "not null"
+        bigint invited_by FK
+    }
+    "posts" }o..o{ "author_stats" : "reads"
+    "users" }o..o{ "author_stats" : "reads"
+    "posts" ||--o{ "post_tags" : "post_id"
+    "users" ||..o{ "posts" : "author_id"
+    "users" |o..o{ "posts" : "editor_id"
+    "users" ||--o| "profiles" : "user_id"
+    "user_status" ||..o{ "users" : "status"
+    "users" |o..o{ "users" : "invited_by"

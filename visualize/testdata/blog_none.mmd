@@ -1,0 +1,13 @@
+erDiagram
+    "author_stats"["author_stats (view)"]
+    "post_tags"
+    "posts"
+    "profiles"
+    "users"
+    "posts" }o..o{ "author_stats" : "reads"
+    "users" }o..o{ "author_stats" : "reads"
+    "posts" ||--o{ "post_tags" : "post_id"
+    "users" ||..o{ "posts" : "author_id"
+    "users" |o..o{ "posts" : "editor_id"
+    "users" ||--o| "profiles" : "user_id"
+    "users" |o..o{ "users" : "invited_by"

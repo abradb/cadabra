@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260.7" height="276" viewBox="0 0 1260.7 276" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+<title>Schema diagram</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="none" stroke-width="1.2">
+<path d="M960.8 37C915.8 37 915.8 37 870.8 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M870.8 37l8 -4M870.8 37l8 4" stroke="#57606a"/>
+<path d="M960.8 37C748.2 37 748.2 37 535.7 37" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M535.7 37l8 -4M535.7 37l8 4" stroke="#57606a"/>
+<path d="M960.8 116C915.8 116 915.8 62 870.8 62" stroke="#57606a"/>
+<path d="M876.8 57v10" stroke="#57606a"/>
+<path d="M881.8 57v10" stroke="#57606a"/>
+<path d="M960.8 111L950.8 116L960.8 121" stroke="#57606a"/>
+<circle cx="944.8" cy="116" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M625.7 82C580.7 82 580.7 62 535.7 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M541.7 57v10" stroke="#57606a"/>
+<path d="M546.7 57v10" stroke="#57606a"/>
+<path d="M625.7 77L615.7 82L625.7 87" stroke="#57606a"/>
+<circle cx="609.7" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M625.7 102C580.7 102 580.7 62 535.7 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M541.7 57v10" stroke="#57606a"/>
+<circle cx="551.7" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M625.7 97L615.7 102L625.7 107" stroke="#57606a"/>
+<circle cx="609.7" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M625.7 220C580.7 220 580.7 62 535.7 62" stroke="#57606a"/>
+<path d="M541.7 57v10" stroke="#57606a"/>
+<path d="M546.7 57v10" stroke="#57606a"/>
+<path d="M619.7 215v10" stroke="#57606a"/>
+<circle cx="609.7" cy="220" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M261.4 102C216.4 102 216.4 37 171.4 37" stroke="#57606a" stroke-dasharray="2 3"/>
+<path d="M177.4 32v10" stroke="#57606a"/>
+<path d="M182.4 32v10" stroke="#57606a"/>
+<path d="M261.4 97L251.4 102L261.4 107" stroke="#57606a"/>
+<circle cx="245.4" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M535.7 122C575.7 122 575.7 62 535.7 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M541.7 57v10" stroke="#57606a"/>
+<circle cx="551.7" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M535.7 117L545.7 122L535.7 127" stroke="#57606a"/>
+<circle cx="551.7" cy="122" r="4" fill="#ffffff" stroke="#57606a"/>
+</g>
+<g>
+<rect x="960.8" y="24" width="154.7" height="26" rx="4" fill="#ffffff" stroke="#8c959f" stroke-dasharray="5 3"/>
+<path d="M961.3 24.5h153.7v25.5h-153.7z" fill="#fbefff"/>
+<text x="968.8" y="41" font-weight="bold" fill="#24292f">author_stats (view)</text>
+</g>
+<g>
+<rect x="960.8" y="78" width="215.9" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M961.3 78.5h214.9v25.5h-214.9z" fill="#ddf4ff"/>
+<text x="968.8" y="95" font-weight="bold" fill="#24292f">post_tags</text>
+<text x="968.8" y="120" fill="#24292f" font-weight="bold">post_id</text>
+<text x="1035.9" y="120" fill="#57606a">integer</text>
+<text x="1132.2" y="120" fill="#57606a">PK FK</text>
+<text x="968.8" y="140" fill="#24292f" font-weight="bold">tag</text>
+<text x="1035.9" y="140" fill="#57606a">varchar(50)</text>
+<text x="1132.2" y="140" fill="#57606a">PK</text>
+</g>
+<g>
+<rect x="625.7" y="24" width="245.1" height="130" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M626.2 24.5h244.1v25.5h-244.1z" fill="#ddf4ff"/>
+<text x="633.7" y="41" font-weight="bold" fill="#24292f">posts</text>
+<text x="633.7" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="715.4" y="66" fill="#57606a">serial</text>
+<text x="826.3" y="66" fill="#57606a">PK</text>
+<text x="633.7" y="86" fill="#24292f">author_id</text>
+<text x="715.4" y="86" fill="#57606a">bigint</text>
+<text x="826.3" y="86" fill="#57606a">FK NN</text>
+<text x="633.7" y="106" fill="#24292f">editor_id</text>
+<text x="715.4" y="106" fill="#57606a">bigint</text>
+<text x="826.3" y="106" fill="#57606a">FK</text>
+<text x="633.7" y="126" fill="#24292f">price</text>
+<text x="715.4" y="126" fill="#57606a">numeric(10,2)</text>
+<text x="633.7" y="146" fill="#24292f">title</text>
+<text x="715.4" y="146" fill="#57606a">varchar(200)</text>
+<text x="826.3" y="146" fill="#57606a">NN</text>
+</g>
+<g>
+<rect x="625.7" y="182" width="179.4" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M626.2 182.5h178.4v25.5h-178.4z" fill="#ddf4ff"/>
+<text x="633.7" y="199" font-weight="bold" fill="#24292f">profiles</text>
+<text x="633.7" y="224" fill="#24292f" font-weight="bold">user_id</text>
+<text x="700.8" y="224" fill="#57606a">bigint</text>
+<text x="760.6" y="224" fill="#57606a">PK FK</text>
+<text x="633.7" y="244" fill="#24292f">bio</text>
+<text x="700.8" y="244" fill="#57606a">text</text>
+</g>
+<g>
+<rect x="24" y="24" width="147.4" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 24.5h146.4v25.5h-146.4z" fill="#fff8c5"/>
+<text x="32" y="41" font-weight="bold" fill="#24292f">user_status (enum)</text>
+<text x="32" y="66" fill="#24292f">active</text>
+<text x="32" y="86" fill="#24292f">suspended</text>
+</g>
+<g>
+<rect x="261.4" y="24" width="274.3" height="110" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M261.9 24.5h273.3v25.5h-273.3z" fill="#ddf4ff"/>
+<text x="269.4" y="41" font-weight="bold" fill="#24292f">users</text>
+<text x="269.4" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="358.4" y="66" fill="#57606a">bigint</text>
+<text x="491.2" y="66" fill="#57606a">PK</text>
+<text x="269.4" y="86" fill="#24292f">email</text>
+<text x="358.4" y="86" fill="#57606a">varchar(255)</text>
+<text x="491.2" y="86" fill="#57606a">UK NN</text>
+<text x="269.4" y="106" fill="#24292f">status</text>
+<text x="358.4" y="106" fill="#57606a">enum.user_status</text>
+<text x="491.2" y="106" fill="#57606a">NN</text>
+<text x="269.4" y="126" fill="#24292f">invited_by</text>
+<text x="358.4" y="126" fill="#57606a">bigint</text>
+<text x="491.2" y="126" fill="#57606a">FK</text>
+</g>
+</svg>

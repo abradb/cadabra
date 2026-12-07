@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1023.3" height="276" viewBox="0 0 1023.3 276" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+<title>Schema diagram</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="none" stroke-width="1.2">
+<path d="M723.4 62C678.4 62 678.4 62 633.4 62" stroke="#57606a"/>
+<path d="M639.4 57v10" stroke="#57606a"/>
+<path d="M644.4 57v10" stroke="#57606a"/>
+<path d="M723.4 57L713.4 62L723.4 67" stroke="#57606a"/>
+<circle cx="707.4" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 82C343.3 82 343.3 62 298.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<path d="M309.3 57v10" stroke="#57606a"/>
+<path d="M388.3 77L378.3 82L388.3 87" stroke="#57606a"/>
+<circle cx="372.3" cy="82" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 102C343.3 102 343.3 62 298.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<circle cx="314.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 97L378.3 102L388.3 107" stroke="#57606a"/>
+<circle cx="372.3" cy="102" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M388.3 220C343.3 220 343.3 62 298.3 62" stroke="#57606a"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<path d="M309.3 57v10" stroke="#57606a"/>
+<path d="M382.3 215v10" stroke="#57606a"/>
+<circle cx="372.3" cy="220" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M298.3 122C338.3 122 338.3 62 298.3 62" stroke="#57606a" stroke-dasharray="6 4"/>
+<path d="M304.3 57v10" stroke="#57606a"/>
+<circle cx="314.3" cy="62" r="4" fill="#ffffff" stroke="#57606a"/>
+<path d="M298.3 117L308.3 122L298.3 127" stroke="#57606a"/>
+<circle cx="314.3" cy="122" r="4" fill="#ffffff" stroke="#57606a"/>
+</g>
+<g>
+<rect x="723.4" y="24" width="215.9" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M723.9 24.5h214.9v25.5h-214.9z" fill="#ddf4ff"/>
+<text x="731.4" y="41" font-weight="bold" fill="#24292f">post_tags</text>
+<text x="731.4" y="66" fill="#24292f" font-weight="bold">post_id</text>
+<text x="798.5" y="66" fill="#57606a">integer</text>
+<text x="894.8" y="66" fill="#57606a">PK FK</text>
+<text x="731.4" y="86" fill="#24292f" font-weight="bold">tag</text>
+<text x="798.5" y="86" fill="#57606a">varchar(50)</text>
+<text x="894.8" y="86" fill="#57606a">PK</text>
+</g>
+<g>
+<rect x="388.3" y="24" width="245.1" height="130" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M388.8 24.5h244.1v25.5h-244.1z" fill="#ddf4ff"/>
+<text x="396.3" y="41" font-weight="bold" fill="#24292f">posts</text>
+<text x="396.3" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="478" y="66" fill="#57606a">serial</text>
+<text x="588.9" y="66" fill="#57606a">PK</text>
+<text x="396.3" y="86" fill="#24292f">author_id</text>
+<text x="478" y="86" fill="#57606a">bigint</text>
+<text x="588.9" y="86" fill="#57606a">FK NN</text>
+<text x="396.3" y="106" fill="#24292f">editor_id</text>
+<text x="478" y="106" fill="#57606a">bigint</text>
+<text x="588.9" y="106" fill="#57606a">FK</text>
+<text x="396.3" y="126" fill="#24292f">price</text>
+<text x="478" y="126" fill="#57606a">numeric(10,2)</text>
+<text x="396.3" y="146" fill="#24292f">title</text>
+<text x="478" y="146" fill="#57606a">varchar(200)</text>
+<text x="588.9" y="146" fill="#57606a">NN</text>
+</g>
+<g>
+<rect x="388.3" y="182" width="179.4" height="70" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M388.8 182.5h178.4v25.5h-178.4z" fill="#ddf4ff"/>
+<text x="396.3" y="199" font-weight="bold" fill="#24292f">profiles</text>
+<text x="396.3" y="224" fill="#24292f" font-weight="bold">user_id</text>
+<text x="463.4" y="224" fill="#57606a">bigint</text>
+<text x="523.2" y="224" fill="#57606a">PK FK</text>
+<text x="396.3" y="244" fill="#24292f">bio</text>
+<text x="463.4" y="244" fill="#57606a">text</text>
+</g>
+<g>
+<rect x="24" y="24" width="274.3" height="110" rx="4" fill="#ffffff" stroke="#8c959f"/>
+<path d="M24.5 24.5h273.3v25.5h-273.3z" fill="#ddf4ff"/>
+<text x="32" y="41" font-weight="bold" fill="#24292f">users</text>
+<text x="32" y="66" fill="#24292f" font-weight="bold">id</text>
+<text x="121" y="66" fill="#57606a">bigint</text>
+<text x="253.8" y="66" fill="#57606a">PK</text>
+<text x="32" y="86" fill="#24292f">email</text>
+<text x="121" y="86" fill="#57606a">varchar(255)</text>
+<text x="253.8" y="86" fill="#57606a">UK NN</text>
+<text x="32" y="106" fill="#24292f">status</text>
+<text x="121" y="106" fill="#57606a">enum.user_status</text>
+<text x="253.8" y="106" fill="#57606a">NN</text>
+<text x="32" y="126" fill="#24292f">invited_by</text>
+<text x="121" y="126" fill="#57606a">bigint</text>
+<text x="253.8" y="126" fill="#57606a">FK</text>
+</g>
+</svg>
