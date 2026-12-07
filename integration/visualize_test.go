@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -267,14 +268,15 @@ func TestMySQL_Visualize_FromDB(t *testing.T) {
 	applyAndConverge(t, dir)
 
 	db := cfg["name"]
+	// The connected database is shown, and named in IDs, by its name, not as public.
 	requireSameDiagram(t, dir, "mysql", cfg, visualize.Options{Views: true, DatabaseName: db}, []string{
-		`"public.posts" }o..o{ "public.post_authors" : "reads"`,
-		`"public.users" ||--o| "public.profiles" : "user_id"`,
-		fmt.Sprintf(`"public.users" ||..o{ "%s.orders" : "user_id"`, other),
-		`"public.users" ||..o{ "public.posts" : "author_id"`,
-		`"public.users" |o..o{ "public.posts" : "editor_id"`,
-		`"public.users" |o..o{ "public.users" : "manager_id"`,
-		`"public.users" }o..o{ "public.post_authors" : "reads"`,
+		fmt.Sprintf(`"%[1]s.posts" }o..o{ "%[1]s.post_authors" : "reads"`, db),
+		fmt.Sprintf(`"%[1]s.users" ||--o| "%[1]s.profiles" : "user_id"`, db),
+		fmt.Sprintf(`"%s.users" ||..o{ "%s.orders" : "user_id"`, db, other),
+		fmt.Sprintf(`"%[1]s.users" ||..o{ "%[1]s.posts" : "author_id"`, db),
+		fmt.Sprintf(`"%[1]s.users" |o..o{ "%[1]s.posts" : "editor_id"`, db),
+		fmt.Sprintf(`"%[1]s.users" |o..o{ "%[1]s.users" : "manager_id"`, db),
+		fmt.Sprintf(`"%[1]s.users" }o..o{ "%[1]s.post_authors" : "reads"`, db),
 	})
 
 	// --schema names the connected database by its name, which MySQL reads as public,
@@ -285,7 +287,7 @@ func TestMySQL_Visualize_FromDB(t *testing.T) {
 		want    string
 	}{
 		{[]string{db}, ""},
-		{[]string{db, other}, fmt.Sprintf(`"public.users" ||..o{ "%s.orders" : "user_id"`, other)},
+		{[]string{db, other}, fmt.Sprintf(`"%s.users" ||..o{ "%s.orders" : "user_id"`, db, other)},
 	} {
 		s, err := planner.ReadDatabase(mysqlDB, tc.schemas, false, nil)
 		if err != nil {
@@ -303,6 +305,15 @@ func TestMySQL_Visualize_FromDB(t *testing.T) {
 		}
 		if strings.Join(names, " ") != wantNames {
 			t.Errorf("--schema %v drew %v, want %s", tc.schemas, names, wantNames)
+		}
+		var all bytes.Buffer
+		for _, write := range []func(io.Writer, *visualize.Diagram) error{visualize.WriteMermaid, visualize.WriteDOT, visualize.WriteSVG} {
+			if err := write(&all, d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if strings.Contains(all.String(), "public") {
+			t.Errorf("--schema %v shows the database as public:\n%s", tc.schemas, all.String())
 		}
 		if len(tc.schemas) == 2 && !strings.Contains(strings.Join(relationships(t, d), "\n"), tc.want) {
 			t.Errorf("--schema %v lost the foreign key between the databases:\n%s", tc.schemas, strings.Join(relationships(t, d), "\n"))

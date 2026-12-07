@@ -33,7 +33,7 @@ func assignIDs(nodes []*Node, qualified bool) {
 	bases := make([]string, len(nodes))
 	order := make([]int, len(nodes))
 	for i, n := range nodes {
-		bases[i] = baseID(n.Schema, n.Name, qualified)
+		bases[i] = baseID(n.SchemaLabel, n.Name, qualified)
 		order[i] = i
 	}
 	sort.SliceStable(order, func(a, b int) bool {
@@ -53,7 +53,7 @@ func assignIDs(nodes []*Node, qualified bool) {
 }
 
 // baseID returns the ID a node schemaName.name would like: the name, with the schema
-// when qualified, with every character but ASCII letters, digits, _ and . replaced by
+// as shown (on MySQL, the database name for public) when qualified, with every character but ASCII letters, digits, _ and . replaced by
 // _, and cut to maxID bytes. A name that is already safe keeps its spelling, so that the
 // common case reads naturally.
 func baseID(schemaName, name string, qualified bool) string {

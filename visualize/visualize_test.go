@@ -269,13 +269,29 @@ func TestGolden_MySQLDatabaseName(t *testing.T) {
 	src = strings.ReplaceAll(src, `ref_schema  = "public"`, ``)
 	src = strings.ReplaceAll(src, `references  = "customers"`, `references  = "customers"
     ref_schema  = "public"`)
-	d := Build(parse(t, src), Options{DatabaseName: "shop"})
-	var b bytes.Buffer
-	if err := WriteMermaid(&b, d); err != nil {
-		t.Fatal(err)
+	// MySQL reads the connected database as public: every format shows its name, and
+	// the IDs use it, with or without a plan.
+	s := parse(t, src)
+	for _, d := range []*Diagram{
+		Build(s, Options{DatabaseName: "shop"}),
+		BuildDiff(s, nil, Options{DatabaseName: "shop"}),
+	} {
+		out := render(t, d)
+		if !strings.Contains(out[".mmd"], `"shop.customers" {`) ||
+			!strings.Contains(out[".mmd"], `"shop.customers" ||..o{ "billing.orders" : "customer_id"`) ||
+			!strings.Contains(out[".dot"], `label=<<B>shop</B>>;`) || !strings.Contains(out[".svg"], ">shop.customers<") {
+			t.Errorf("the connected database should show by its name:\n%s\n%s", out[".mmd"], out[".dot"])
+		}
+		for ext, o := range out {
+			if strings.Contains(o, "public") {
+				t.Errorf("%s output shows public:\n%s", ext, o)
+			}
+		}
 	}
-	if !strings.Contains(b.String(), `"public.customers"["shop.customers"]`) {
-		t.Errorf("MySQL's public schema should show as the database name:\n%s", b.String())
+	// PostgreSQL's public schema keeps its name.
+	out := render(t, Build(parse(t, multi), Options{DatabaseName: "shop"}))
+	if !strings.Contains(out[".mmd"], `"public.customers" {`) || strings.Contains(out[".mmd"], "shop") {
+		t.Errorf("PostgreSQL output changed:\n%s", out[".mmd"])
 	}
 }
 
@@ -709,7 +725,7 @@ func TestEscapers(t *testing.T) {
 	if want := "Users_3 a_b a_b_2 users users_2"; strings.Join(got, " ") != want {
 		t.Errorf("IDs %q, want %q", strings.Join(got, " "), want)
 	}
-	qualified := []*Node{{Schema: "app", Name: "users"}, {Schema: "public", Name: "Users"}}
+	qualified := []*Node{{SchemaLabel: "app", Name: "users"}, {SchemaLabel: "public", Name: "Users"}}
 	assignIDs(qualified, true)
 	if qualified[0].ID != "app.users" || qualified[1].ID != "public.Users" {
 		t.Errorf("qualified IDs %q %q", qualified[0].ID, qualified[1].ID)
