@@ -116,6 +116,28 @@ func generateOp(op schema.Operation) ([]string, error) {
 			return nil, fmt.Errorf("a materialized view can't be replaced in place")
 		}
 		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s AS\n%s;", qualifyTable(op.SchemaName, op.View.Name), op.View.Definition)}, nil
+	case schema.OpCreateExtension:
+		stmt := "CREATE EXTENSION IF NOT EXISTS " + quoteIdent(op.Extension.Name)
+		if op.Extension.SchemaName != "" {
+			stmt += " SCHEMA " + quoteIdent(op.Extension.SchemaName)
+		}
+		if op.Extension.Version != "" {
+			stmt += " VERSION " + quoteLiteral(op.Extension.Version)
+		}
+		return []string{stmt + ";"}, nil
+	case schema.OpAlterExtension:
+		var stmts []string
+		if v := op.Extension.Version; v != "" && v != op.OldExtension.Version {
+			stmts = append(stmts, fmt.Sprintf("ALTER EXTENSION %s UPDATE TO %s;", quoteIdent(op.Extension.Name), quoteLiteral(v)))
+		}
+		if s := op.Extension.SchemaName; s != "" && s != op.OldExtension.SchemaName {
+			stmts = append(stmts, fmt.Sprintf("ALTER EXTENSION %s SET SCHEMA %s;", quoteIdent(op.Extension.Name), quoteIdent(s)))
+		}
+		return stmts, nil
+	case schema.OpDropExtension:
+		// Never CASCADE, which would drop the columns, views and other objects that use
+		// it. plan checks for them first, and the apply fails if any are left.
+		return []string{"DROP EXTENSION IF EXISTS " + quoteIdent(op.Extension.Name) + ";"}, nil
 	case schema.OpCreateSequence:
 		return []string{"CREATE SEQUENCE " + qualifyTable(op.SchemaName, op.Sequence.Name) + sequenceOptions(nil, op.Sequence) + ";"}, nil
 	case schema.OpAlterSequence:

@@ -8,11 +8,12 @@ import (
 
 // Schema represents the complete declared database schema.
 type Schema struct {
-	Database  DatabaseConfig
-	Tables    []*Table
-	Enums     []*Enum
-	Views     []*View     `json:",omitempty"`
-	Sequences []*Sequence `json:",omitempty"`
+	Database   DatabaseConfig
+	Tables     []*Table
+	Enums      []*Enum
+	Views      []*View      `json:",omitempty"`
+	Sequences  []*Sequence  `json:",omitempty"`
+	Extensions []*Extension `json:",omitempty"`
 
 	// Schemas lists the database schemas (on MySQL, databases) that introspection found
 	// to exist, of those it was asked to read. Diff creates a schema that declared

@@ -219,3 +219,40 @@ func TestSequencePlanOutput(t *testing.T) {
 		}
 	}
 }
+
+type fakeExtensions map[string][]provider.Dependent
+
+func (f fakeExtensions) ExtensionDependents(name string) ([]provider.Dependent, error) {
+	return f[name], nil
+}
+
+// Objects the plan drops itself don't stop it dropping an extension; others do.
+func TestCheckExtensionDrops(t *testing.T) {
+	r := fakeExtensions{
+		"citext": {{Description: "column email of table users", SchemaName: "public", Relation: "users", Column: "email"},
+			{Description: "column note of table old", SchemaName: "public", Relation: "old", Column: "note"}},
+		"cube": {{Description: "extension earthdistance", Extension: "earthdistance"}},
+	}
+	ops := []schema.Operation{
+		{Type: schema.OpDropTable, SchemaName: "public", Table: "old"},
+		{Type: schema.OpDropExtension, Extension: &schema.Extension{Name: "earthdistance"}},
+		{Type: schema.OpDropExtension, Extension: &schema.Extension{Name: "cube"}},
+		{Type: schema.OpDropExtension, Extension: &schema.Extension{Name: "citext"}},
+	}
+	err := checkExtensionDrops(ops, r)
+	if err == nil || !strings.Contains(err.Error(), `extension "citext" is dropped, but these use it: column email of table users.`) ||
+		strings.Contains(err.Error(), "note") || strings.Contains(err.Error(), "cube") {
+		t.Errorf("err = %v", err)
+	}
+	ops = append(ops, schema.Operation{Type: schema.OpDropColumn, SchemaName: "public", Table: "users", Column: &schema.Column{Name: "email"}})
+	if err := checkExtensionDrops(ops, r); err != nil {
+		t.Errorf("err = %v", err)
+	}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Destructive: destructiveChanges(ops, "postgres")}
+	var b bytes.Buffer
+	FormatPlan(plan, &b)
+	if !strings.Contains(b.String(), `- extension "cube" will be dropped, with the objects it installed`) ||
+		!strings.Contains(b.String(), `drops extension "citext" and the functions, types and other objects it installed`) {
+		t.Errorf("output:\n%s", b.String())
+	}
+}

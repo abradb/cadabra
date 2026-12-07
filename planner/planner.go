@@ -72,20 +72,25 @@ type PlanSummary struct {
 	SequencesToCreate  int `json:"sequences_to_create"`
 	SequencesToModify  int `json:"sequences_to_modify"`
 	SequencesToDestroy int `json:"sequences_to_destroy"`
+
+	ExtensionsToCreate  int `json:"extensions_to_create"`
+	ExtensionsToModify  int `json:"extensions_to_modify"`
+	ExtensionsToDestroy int `json:"extensions_to_destroy"`
 }
 
 // Created, Modified and Destroyed count all the objects the plan creates, modifies and
 // destroys.
 func (s PlanSummary) Created() int {
-	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate + s.SequencesToCreate
+	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate + s.SequencesToCreate +
+		s.ExtensionsToCreate
 }
 
 func (s PlanSummary) Modified() int {
-	return s.TablesToModify + s.EnumsToModify + s.ViewsToModify + s.SequencesToModify
+	return s.TablesToModify + s.EnumsToModify + s.ViewsToModify + s.SequencesToModify + s.ExtensionsToModify
 }
 
 func (s PlanSummary) Destroyed() int {
-	return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy + s.SequencesToDestroy
+	return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy + s.SequencesToDestroy + s.ExtensionsToDestroy
 }
 
 // GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
@@ -208,6 +213,11 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		}
 		warnings = append(warnings, viewWarnings...)
 	}
+	if r, ok := live.(provider.ExtensionReader); ok {
+		if err := checkExtensionDrops(ops, r); err != nil {
+			return nil, err
+		}
+	}
 
 	// 5. Build summary
 	summary := buildSummary(ops)
@@ -308,6 +318,11 @@ func collectSchemaNames(s *schema.Schema) []string {
 			seen[seq.SchemaName] = true
 		}
 	}
+	for _, e := range s.Extensions {
+		if e.SchemaName != "" {
+			seen[e.SchemaName] = true // to see whether it exists
+		}
+	}
 
 	names := make([]string, 0, len(seen))
 	for name := range seen {
@@ -324,8 +339,8 @@ func collectSchemaNames(s *schema.Schema) []string {
 // tableSchemaNames returns the schemas whose tables and enums the declared schema
 // manages, so that the ones it doesn't declare there are dropped: the schemas its
 // tables and enums are in. Schema files that declare nothing at all manage public, as
-// they did before cadabra managed views; files that declare only views or sequences
-// manage no tables.
+// they did before cadabra managed views; files that declare only views, sequences or
+// extensions manage no tables.
 func tableSchemaNames(s *schema.Schema) map[string]bool {
 	seen := make(map[string]bool)
 	for _, t := range s.Tables {
@@ -338,7 +353,7 @@ func tableSchemaNames(s *schema.Schema) map[string]bool {
 			seen[e.SchemaName] = true
 		}
 	}
-	if len(seen) == 0 && len(s.Views) == 0 && len(s.Sequences) == 0 {
+	if len(seen) == 0 && len(s.Views) == 0 && len(s.Sequences) == 0 && len(s.Extensions) == 0 {
 		seen["public"] = true
 	}
 	return seen
@@ -393,6 +408,12 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			continue
 		}
 		switch op.Type {
+		case schema.OpCreateExtension:
+			s.ExtensionsToCreate++
+		case schema.OpAlterExtension:
+			s.ExtensionsToModify++
+		case schema.OpDropExtension:
+			s.ExtensionsToDestroy++
 		case schema.OpCreateSequence:
 			s.SequencesToCreate++
 		case schema.OpAlterSequence:
@@ -638,4 +659,54 @@ func sequenceWarnings(ops []schema.Operation) []string {
 			"the new bounds, apply fails. To restart it, run ALTER SEQUENCE ... RESTART yourself", op.Sequence.Label()))
 	}
 	return out
+}
+
+// checkExtensionDrops refuses a plan that drops an extension other objects still use,
+// apart from those the plan drops itself: cadabra never drops an extension with
+// CASCADE, so PostgreSQL would refuse it at apply. It runs catalog queries only.
+func checkExtensionDrops(ops []schema.Operation, r provider.ExtensionReader) error {
+	dropped := map[string]bool{} // tables, views, columns and extensions the plan drops
+	for _, op := range ops {
+		switch op.Type {
+		case schema.OpDropTable:
+			dropped["rel\x00"+orPublic(op.SchemaName)+"\x00"+op.Table] = true
+		case schema.OpDropView:
+			dropped["rel\x00"+orPublic(op.SchemaName)+"\x00"+op.View.Name] = true
+		case schema.OpDropColumn:
+			if !op.Rebuild {
+				dropped["col\x00"+orPublic(op.SchemaName)+"\x00"+op.Table+"\x00"+op.Column.Name] = true
+			}
+		case schema.OpDropExtension:
+			dropped["ext\x00"+op.Extension.Name] = true
+		}
+	}
+	var problems []string
+	for _, op := range ops {
+		if op.Type != schema.OpDropExtension {
+			continue
+		}
+		deps, err := r.ExtensionDependents(op.Extension.Name)
+		if err != nil {
+			return fmt.Errorf("could not check what uses extension %q, which the plan drops: %w", op.Extension.Name, err)
+		}
+		var uses []string
+		for _, d := range deps {
+			switch {
+			case d.Extension != "" && dropped["ext\x00"+d.Extension]:
+			case d.Relation != "" && dropped["rel\x00"+d.SchemaName+"\x00"+d.Relation]:
+			case d.Column != "" && dropped["col\x00"+d.SchemaName+"\x00"+d.Relation+"\x00"+d.Column]:
+			default:
+				uses = append(uses, d.Description)
+			}
+		}
+		if len(uses) > 0 {
+			problems = append(problems, fmt.Sprintf("extension %q is dropped, but these use it: %s",
+				op.Extension.Name, strings.Join(uses, ", ")))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s.\ncadabra never drops an extension with CASCADE, which would drop them too. Change or drop "+
+			"them first, or keep the extension block", strings.Join(problems, ".\n"))
+	}
+	return nil
 }

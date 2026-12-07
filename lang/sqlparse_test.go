@@ -284,6 +284,9 @@ func TestParseSQL_PgDump(t *testing.T) {
 	if d := findColumn(orders, "number").Default; d == nil || *d != "nextval('order_number')" || findColumn(orders, "number").Type.Generic != "bigint" {
 		t.Errorf("orders.number = %+v", findColumn(orders, "number"))
 	}
+	if len(s.Extensions) != 1 || s.Extensions[0].Name != "pgcrypto" || s.Extensions[0].SchemaName != "public" {
+		t.Errorf("extensions = %+v", s.Extensions)
+	}
 	var warnings = strings.Join(s.Warnings, "\n")
 	for _, want := range []string{"CREATE FUNCTION public.touch_updated_at", "idx_customers_lower_email", "CREATE TRIGGER customers_touch"} {
 		if !strings.Contains(warnings, want) {

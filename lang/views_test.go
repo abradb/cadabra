@@ -173,3 +173,29 @@ sequence "order_number" {
 		t.Errorf("round trip differs:\n%s", b.String())
 	}
 }
+
+func TestParseAndWrite_Extensions(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+extension "uuid-ossp" {
+  schema  = "ext"
+  version = "1.1"
+}
+
+extension "pgcrypto" {}
+`), "e.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Extensions) != 2 || s.Extensions[0].SchemaName != "ext" || s.Extensions[0].Version != "1.1" ||
+		s.Extensions[1].SchemaName != "" || s.Extensions[1].Source != "e.cadabra:7" {
+		t.Errorf("extensions = %+v", s.Extensions)
+	}
+	var b bytes.Buffer
+	if err := WriteSchema(s, &b); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseBytes(b.Bytes(), "out.cadabra")
+	if err != nil || len(back.Extensions) != 2 || back.Extensions[0].Name != "uuid-ossp" {
+		t.Errorf("round trip: %v\n%s", err, b.String())
+	}
+}

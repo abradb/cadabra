@@ -143,6 +143,8 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return generateViewOp(op)
 	case schema.OpCreateSequence, schema.OpAlterSequence, schema.OpDropSequence:
 		return nil, fmt.Errorf("MySQL has no sequences")
+	case schema.OpCreateExtension, schema.OpAlterExtension, schema.OpDropExtension:
+		return nil, fmt.Errorf("MySQL has no extensions")
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}

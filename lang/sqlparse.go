@@ -99,7 +99,6 @@ var skippedObjects = []struct {
 	{[]string{"CREATE", "PROCEDURE"}, "procedure"},
 	{[]string{"CREATE", "TRIGGER"}, "trigger"},
 	{[]string{"CREATE", "DOMAIN"}, "domain"},
-	{[]string{"CREATE", "EXTENSION"}, "extension"},
 	{[]string{"CREATE", "POLICY"}, "policy"},
 	{[]string{"CREATE", "RULE"}, "rule"},
 }
@@ -123,6 +122,9 @@ func (c *sqlConverter) statement(p *sqlParser) error {
 		return c.createView(p, false)
 	case p.accept("CREATE", "MATERIALIZED", "VIEW"):
 		return c.createView(p, true)
+	case p.accept("CREATE", "EXTENSION"):
+		c.createExtension(p)
+		return nil
 	case p.accept("REFRESH", "MATERIALIZED", "VIEW"):
 		c.refresh(p)
 		return nil
@@ -271,6 +273,34 @@ func (c *sqlConverter) createView(p *sqlParser, materialized bool) error {
 	}
 	c.s.Views = append(c.s.Views, v)
 	return nil
+}
+
+// createExtension reads CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA s]
+// [VERSION v]. plpgsql, which every database has, is left out.
+func (c *sqlConverter) createExtension(p *sqlParser) {
+	p.accept("IF", "NOT", "EXISTS")
+	name, ok := p.name()
+	if !ok || name == "plpgsql" {
+		return
+	}
+	e := &schema.Extension{Name: name}
+	p.accept("WITH")
+	for !p.done() {
+		switch {
+		case p.accept("SCHEMA"):
+			e.SchemaName, _ = p.name()
+		case p.accept("VERSION"):
+			v := p.next()
+			if v.kind == tokString {
+				e.Version = unquoteString(v.text, c.mysql)
+			} else {
+				e.Version = v.text
+			}
+		default:
+			p.next() // CASCADE
+		}
+	}
+	c.s.Extensions = append(c.s.Extensions, e)
 }
 
 // createSequence reads CREATE SEQUENCE and its options, as pg_dump writes them.

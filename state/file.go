@@ -19,10 +19,11 @@ type stateFile struct {
 	Provider string          `json:"provider"`
 	Tables   []*schema.Table `json:"tables"`
 	Enums    []*schema.Enum  `json:"enums,omitempty"`
-	// Views and sequences were added without a new version: an older cadabra, which
+	// Views, sequences and extensions were added without a new version: an older cadabra, which
 	// doesn't manage them, ignores them.
-	Views     []*schema.View     `json:"views,omitempty"`
-	Sequences []*schema.Sequence `json:"sequences,omitempty"`
+	Views      []*schema.View      `json:"views,omitempty"`
+	Sequences  []*schema.Sequence  `json:"sequences,omitempty"`
+	Extensions []*schema.Extension `json:"extensions,omitempty"`
 }
 
 // FileState reads/writes state from a JSON file on disk.
@@ -51,11 +52,12 @@ func (f *FileState) ReadState() (*schema.Schema, error) {
 	}
 
 	s := &schema.Schema{
-		Database:  schema.DatabaseConfig{Type: sf.Provider},
-		Tables:    sf.Tables,
-		Enums:     sf.Enums,
-		Views:     sf.Views,
-		Sequences: sf.Sequences,
+		Database:   schema.DatabaseConfig{Type: sf.Provider},
+		Tables:     sf.Tables,
+		Enums:      sf.Enums,
+		Views:      sf.Views,
+		Sequences:  sf.Sequences,
+		Extensions: sf.Extensions,
 	}
 	// Files written before enum references recorded their enum's schema.
 	schema.ResolveEnumTypes(s)
@@ -83,12 +85,13 @@ func (f *FileState) Outdated() (bool, error) {
 
 func (f *FileState) WriteState(s *schema.Schema) error {
 	sf := stateFile{
-		Version:   stateVersion,
-		Provider:  s.Database.Type,
-		Tables:    s.Tables,
-		Enums:     s.Enums,
-		Views:     s.Views,
-		Sequences: s.Sequences,
+		Version:    stateVersion,
+		Provider:   s.Database.Type,
+		Tables:     s.Tables,
+		Enums:      s.Enums,
+		Views:      s.Views,
+		Sequences:  s.Sequences,
+		Extensions: s.Extensions,
 	}
 
 	data, err := json.MarshalIndent(sf, "", "  ")

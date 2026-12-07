@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/abradb/cadabra/provider"
 	"github.com/abradb/cadabra/schema"
 )
 
@@ -49,6 +50,12 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 		result.Tables = append(result.Tables, tables...)
 	}
 
+	// Extensions are installed per database, so all are read, whatever the schemas.
+	result.Extensions, err = p.introspectExtensions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("introspect extensions: %w", err)
+	}
+
 	for _, schemaName := range schemaNames {
 		seqs, err := p.introspectSequences(ctx, schemaName, &result.Warnings)
 		if err != nil {
@@ -66,6 +73,89 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 	}
 
 	return result, nil
+}
+
+// introspectExtensions reads the database's extensions, with the extensions each
+// requires. plpgsql, which every database has, is left out.
+func (p *PostgresProvider) introspectExtensions(ctx context.Context) ([]*schema.Extension, error) {
+	rows, err := p.conn.Query(ctx,
+		`SELECT e.extname, n.nspname, e.extversion,
+		        ARRAY(SELECT r.extname FROM pg_depend d JOIN pg_extension r ON r.oid = d.refobjid
+		              WHERE d.classid = 'pg_extension'::regclass AND d.objid = e.oid
+		                AND d.refclassid = 'pg_extension'::regclass ORDER BY r.extname)
+		 FROM pg_extension e
+		 JOIN pg_namespace n ON n.oid = e.extnamespace
+		 WHERE e.extname <> 'plpgsql'
+		 ORDER BY e.extname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*schema.Extension
+	for rows.Next() {
+		e := &schema.Extension{}
+		if err := rows.Scan(&e.Name, &e.SchemaName, &e.Version, &e.Requires); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ExtensionDependents returns the objects that use what extension name installed (its
+// types, functions, operators), apart from objects of an extension, or parts of one
+// (such as a domain's constraint), which go with their extension: columns,
+// defaults, indexes, constraints, triggers, views and other extensions. PostgreSQL
+// refuses to drop the extension while they exist, without CASCADE. It runs catalog
+// queries only.
+func (p *PostgresProvider) ExtensionDependents(name string) ([]provider.Dependent, error) {
+	rows, err := p.conn.Query(context.Background(),
+		`WITH members AS (
+		   SELECT m.classid, m.objid FROM pg_depend m JOIN pg_extension e ON e.oid = m.refobjid
+		   WHERE m.refclassid = 'pg_extension'::regclass AND m.deptype = 'e' AND e.extname = $1
+		   UNION ALL
+		   SELECT 'pg_extension'::regclass, e.oid FROM pg_extension e WHERE e.extname = $1
+		 )
+		 SELECT DISTINCT pg_describe_object(d.classid, d.objid, d.objsubid),
+		        COALESCE(rn.nspname, ''), COALESCE(r.relname, ''), COALESCE(a.attname, ''), COALESCE(x.extname, '')
+		 FROM members m
+		 JOIN pg_depend d ON d.refclassid = m.classid AND d.refobjid = m.objid AND d.deptype = 'n'
+		 LEFT JOIN LATERAL (SELECT
+		     CASE d.classid
+		       WHEN 'pg_class'::regclass THEN COALESCE((SELECT i.indrelid FROM pg_index i WHERE i.indexrelid = d.objid), d.objid)
+		       WHEN 'pg_rewrite'::regclass THEN (SELECT w.ev_class FROM pg_rewrite w WHERE w.oid = d.objid)
+		       WHEN 'pg_attrdef'::regclass THEN (SELECT ad.adrelid FROM pg_attrdef ad WHERE ad.oid = d.objid)
+		       WHEN 'pg_constraint'::regclass THEN (SELECT c.conrelid FROM pg_constraint c WHERE c.oid = d.objid)
+		       WHEN 'pg_trigger'::regclass THEN (SELECT tg.tgrelid FROM pg_trigger tg WHERE tg.oid = d.objid)
+		     END AS relid,
+		     CASE d.classid
+		       WHEN 'pg_class'::regclass THEN d.objsubid
+		       WHEN 'pg_attrdef'::regclass THEN (SELECT ad.adnum FROM pg_attrdef ad WHERE ad.oid = d.objid)
+		     END AS attnum) o ON true
+		 LEFT JOIN pg_class r ON r.oid = o.relid
+		 LEFT JOIN pg_namespace rn ON rn.oid = r.relnamespace
+		 LEFT JOIN pg_attribute a ON a.attrelid = o.relid AND a.attnum = o.attnum AND o.attnum > 0
+		 LEFT JOIN pg_extension x ON d.classid = 'pg_extension'::regclass AND x.oid = d.objid
+		 WHERE NOT EXISTS (SELECT 1 FROM members m2 WHERE m2.classid = d.classid AND m2.objid = d.objid)
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend me WHERE me.classid = d.classid AND me.objid = d.objid
+		                   AND me.deptype = 'e')
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend x
+		                   JOIN pg_depend xe ON xe.classid = x.refclassid AND xe.objid = x.refobjid AND xe.deptype = 'e'
+		                   WHERE x.classid = d.classid AND x.objid = d.objid AND x.deptype IN ('a', 'i'))
+		 ORDER BY 1`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []provider.Dependent
+	for rows.Next() {
+		var d provider.Dependent
+		if err := rows.Scan(&d.Description, &d.SchemaName, &d.Relation, &d.Column, &d.Extension); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // introspectSequences reads the sequences of a schema. Sequences that are part of a

@@ -24,6 +24,13 @@ type hclRoot struct {
 
 	MaterializedViews []hclMaterializedView `hcl:"materialized_view,block"`
 	Sequences         []hclSequence         `hcl:"sequence,block"`
+	Extensions        []hclExtension        `hcl:"extension,block"`
+}
+
+type hclExtension struct {
+	Name       string  `hcl:"name,label"`
+	SchemaName *string `hcl:"schema,optional"`
+	Version    *string `hcl:"version,optional"`
 }
 
 type hclSequence struct {
@@ -183,6 +190,7 @@ var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "view", LabelNames: []string{"name"}},
 	{Type: "materialized_view", LabelNames: []string{"name"}},
 	{Type: "sequence", LabelNames: []string{"name"}},
+	{Type: "extension", LabelNames: []string{"name"}},
 }}
 
 // setSources records the file and line each table, enum and view is declared at, for
@@ -201,6 +209,11 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 	}
 	tables, enums := sources["table"], sources["enum"]
+	if exts := sources["extension"]; len(exts) == len(s.Extensions) {
+		for i, e := range s.Extensions {
+			e.Source = exts[i]
+		}
+	}
 	if seqs := sources["sequence"]; len(seqs) == len(s.Sequences) {
 		for i, seq := range s.Sequences {
 			seq.Source = seqs[i]
@@ -282,6 +295,18 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 			v.Indexes = append(v.Indexes, decodeIndex(hi))
 		}
 		result.Views = append(result.Views, v)
+	}
+
+	// Parse extensions
+	for _, he := range root.Extensions {
+		e := &schema.Extension{Name: he.Name}
+		if he.SchemaName != nil {
+			e.SchemaName = *he.SchemaName
+		}
+		if he.Version != nil {
+			e.Version = *he.Version
+		}
+		result.Extensions = append(result.Extensions, e)
 	}
 
 	// Parse sequences

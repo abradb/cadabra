@@ -33,6 +33,9 @@ const (
 	OpCreateSequence
 	OpDropSequence
 	OpAlterSequence
+	OpCreateExtension
+	OpDropExtension
+	OpAlterExtension
 )
 
 // String returns a human-readable name for the operation type.
@@ -86,6 +89,12 @@ func (ot OperationType) String() string {
 		return "DropSequence"
 	case OpAlterSequence:
 		return "AlterSequence"
+	case OpCreateExtension:
+		return "CreateExtension"
+	case OpDropExtension:
+		return "DropExtension"
+	case OpAlterExtension:
+		return "AlterExtension"
 	default:
 		return "Unknown"
 	}
@@ -119,6 +128,11 @@ type Operation struct {
 	Sequence    *Sequence `json:",omitempty"`
 	OldSequence *Sequence `json:",omitempty"`
 
+	// Extension is the extension of CreateExtension, DropExtension and AlterExtension,
+	// and OldExtension the current one that AlterExtension changes.
+	Extension    *Extension `json:",omitempty"`
+	OldExtension *Extension `json:",omitempty"`
+
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
 	// can't change in place, such as a computed column whose expression changes. The
 	// DropColumn also sets NewColumn to the column added back. It also marks the DropView
@@ -133,6 +147,8 @@ func (o Operation) Priority() int {
 	switch o.Type {
 	case OpCreateSchema:
 		return -3 // first: everything created in the schema needs it
+	case OpCreateExtension, OpAlterExtension:
+		return -2 // before the types, tables and views that may use what it installs
 	case OpDropView:
 		return -1 // before the tables, columns and views they use change
 	case OpAlterSequence:
@@ -176,6 +192,8 @@ func (o Operation) Priority() int {
 		return 4
 	case OpDropCheck:
 		return 0 // drop constraints early
+	case OpDropExtension:
+		return 14 // last: after everything that used it is dropped or changed
 	default:
 		return 13
 	}
@@ -195,6 +213,8 @@ func (o Operation) Describe() string {
 		return fmt.Sprintf("%s on index %q of materialized view %q", o.Type, o.Index.Name, o.View.Label())
 	case o.View != nil:
 		return fmt.Sprintf("%s on %s %q", o.Type, o.View.Kind(), o.View.Label())
+	case o.Extension != nil:
+		return fmt.Sprintf("%s on extension %q", o.Type, o.Extension.Name)
 	case o.Sequence != nil:
 		return fmt.Sprintf("%s on sequence %q", o.Type, o.Sequence.Label())
 	case o.Enum != nil:

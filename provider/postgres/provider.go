@@ -172,7 +172,7 @@ func (p *PostgresProvider) Metadata() provider.DBMetadata {
 			"procedures":         false,
 			"triggers":           false,
 			"sequences":          true,
-			"extensions":         false,
+			"extensions":         true,
 		},
 		Types: []string{
 			"integer", "bigint", "smallint", "serial", "bigserial",

@@ -30,6 +30,11 @@ func WriteSchema(s *schema.Schema, w io.Writer) error {
 		writeDatabase(s.Database, &b)
 		blocks = append(blocks, b.String())
 	}
+	for _, e := range s.Extensions {
+		var b bytes.Buffer
+		writeExtension(e, &b)
+		blocks = append(blocks, b.String())
+	}
 	for _, e := range s.Enums {
 		var b bytes.Buffer
 		writeEnum(e, &b)
@@ -104,6 +109,17 @@ func writeDatabase(db schema.DatabaseConfig, w io.Writer) {
 		default:
 			fmt.Fprintf(w, "  %s = %s\n", k, hclString(v))
 		}
+	}
+	fmt.Fprintln(w, "}")
+}
+
+func writeExtension(e *schema.Extension, w io.Writer) {
+	fmt.Fprintf(w, "extension %s {\n", hclString(e.Name))
+	if e.SchemaName != "" && e.SchemaName != "public" {
+		fmt.Fprintf(w, "  schema = %s\n", hclString(e.SchemaName))
+	}
+	if e.Version != "" {
+		fmt.Fprintf(w, "  version = %s\n", hclString(e.Version))
 	}
 	fmt.Fprintln(w, "}")
 }

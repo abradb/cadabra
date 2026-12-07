@@ -72,6 +72,7 @@ func (v *validator) run() {
 	indexNames := map[string]string{}
 	v.views(tables, indexNames)
 	v.sequences(tables)
+	v.extensions()
 	mysqlConstraints := map[string]string{}
 
 	for _, t := range v.s.Tables {
@@ -340,6 +341,23 @@ func findColumnIn(t *Table, name string) *Column {
 		}
 	}
 	return nil
+}
+
+// extensions checks the declared extensions: PostgreSQL only, and each declared once.
+func (v *validator) extensions() {
+	seen := map[string]*Extension{}
+	for _, e := range v.s.Extensions {
+		where := fmt.Sprintf("extension %q", e.Name)
+		switch {
+		case v.mysql:
+			v.add(e.Source, "%s: MySQL has no extensions. Remove the block; MySQL's features need no installing", where)
+		case seen[e.Name] != nil:
+			v.add(e.Source, "%s is declared more than once (also at %s)", where, seen[e.Name].Source)
+		case strings.TrimSpace(e.Name) == "":
+			v.add(e.Source, "an extension needs a name")
+		}
+		seen[e.Name] = e
+	}
 }
 
 // virtualColumns reports MySQL virtual computed columns among a foreign key's columns or

@@ -11,6 +11,7 @@ import (
 func Diff(desired, current *Schema) []Operation {
 	// Schemas the declared tables and enums need, then enums (tables may reference them).
 	ops := createSchemas(desired, current)
+	ops = append(ops, diffExtensions(desired, current)...)
 	ops = append(ops, diffEnums(desired.Enums, current.Enums)...)
 	ops = append(ops, diffSequences(desired, current)...)
 
@@ -119,6 +120,11 @@ func createSchemas(desired, current *Schema) []Operation {
 	}
 	for _, s := range desired.Sequences {
 		need(s.SchemaName)
+	}
+	for _, e := range desired.Extensions {
+		if e.SchemaName != "" {
+			need(e.SchemaName)
+		}
 	}
 	sort.Strings(names)
 	var ops []Operation

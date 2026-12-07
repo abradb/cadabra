@@ -91,6 +91,22 @@ type ViewReader interface {
 	ViewsBlockColumnChanges() bool
 }
 
+// ExtensionReader is implemented by providers with extensions (PostgreSQL). The planner
+// uses it to refuse a plan that drops an extension other objects still use, which
+// cadabra never drops with CASCADE. It runs catalog queries only.
+type ExtensionReader interface {
+	ExtensionDependents(name string) ([]Dependent, error)
+}
+
+// Dependent is an object that uses something an extension installed.
+type Dependent struct {
+	Description string // as the database describes it, e.g. column email of table users
+	SchemaName  string // the table, view or index's table it belongs to, if any
+	Relation    string
+	Column      string // the column, if it is one or its default
+	Extension   string // set when the object is another extension
+}
+
 // ViewRenderer is implemented by providers that can ask the database how it would
 // store a declared view's query, e.g. PostgreSQL adds casts and names every column. The
 // planner uses it when a declared query differs from the stored one in text, to tell a

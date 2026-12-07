@@ -54,6 +54,18 @@ func FormatPlan(plan *Plan, w io.Writer) {
 		case schema.OpAlterEnum:
 			yellow.Fprintf(w, "  ~ enum %q will be modified\n", op.Enum.Name)
 			fmt.Fprintln(w, "")
+		case schema.OpCreateExtension:
+			green.Fprintf(w, "  + extension %q will be created%s\n", op.Extension.Name, describeExtension(op.Extension))
+			fmt.Fprintln(w, "")
+		case schema.OpAlterExtension:
+			yellow.Fprintf(w, "  ~ extension %q will be modified\n", op.Extension.Name)
+			for _, c := range schema.ExtensionChanges(op.OldExtension, op.Extension) {
+				yellow.Fprintf(w, "        %s\n", c)
+			}
+			fmt.Fprintln(w, "")
+		case schema.OpDropExtension:
+			red.Fprintf(w, "  - extension %q will be dropped, with the objects it installed\n", op.Extension.Name)
+			fmt.Fprintln(w, "")
 		case schema.OpCreateSequence:
 			green.Fprintf(w, "  + sequence %q will be created%s\n", op.Sequence.Label(), describeSequence(op.Sequence))
 			fmt.Fprintln(w, "")
@@ -130,7 +142,7 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	for _, op := range ops {
 		// Skip schema, enum and view operations. they're printed separately
 		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum ||
-			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil {
+			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil || op.Extension != nil {
 			continue
 		}
 		k := key{op.SchemaName, op.Table}
@@ -540,6 +552,20 @@ func describeSequence(seq *schema.Sequence) string {
 	}
 	if m.OwnedBy != "" {
 		parts = append(parts, "owned by "+m.OwnedBy)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+func describeExtension(e *schema.Extension) string {
+	var parts []string
+	if e.SchemaName != "" {
+		parts = append(parts, "schema "+e.SchemaName)
+	}
+	if e.Version != "" {
+		parts = append(parts, "version "+e.Version)
 	}
 	if len(parts) == 0 {
 		return ""
