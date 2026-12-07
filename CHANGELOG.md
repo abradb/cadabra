@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.8.0](https://github.com/abradb/cadabra/compare/v0.7.0...v0.8.0) (2026-12-07)
+
+
+### Features
+
+* manage functions ([bde3cc1](https://github.com/abradb/cadabra/commit/bde3cc17c8fa17907e1ad40672f9ee718ce5e395))
+* manage stored procedures ([91dd61f](https://github.com/abradb/cadabra/commit/91dd61fa1410daf417ac5b3c8d96ae467d13c00a))
+* manage triggers ([f07d457](https://github.com/abradb/cadabra/commit/f07d45717c40579e214b7793a67288ca7abbdad7))
+* read functions, procedures and triggers in convert ([6075892](https://github.com/abradb/cadabra/commit/607589222c9423d3078e1038a3438fa1821c51d3))
+
+
+### Bug Fixes
+
+* check created function bodies even when the default is off ([c6a60b4](https://github.com/abradb/cadabra/commit/c6a60b4e3660822755baaf5108433a2768c2a47d))
+* create routines that use a table row type before the views ([caf689d](https://github.com/abradb/cadabra/commit/caf689dc45e30df6663377e7e3dde0545b40034a))
+* flag a security definer function replaced by a new signature ([accc0b9](https://github.com/abradb/cadabra/commit/accc0b9203faaa6764f71d5324fa46867384e1da))
+* ignore the partition copies of a trigger when dropping its function ([f5b8e36](https://github.com/abradb/cadabra/commit/f5b8e363bb7a58f07d1dd8b7e98d98db4ae73bbc))
+* keep a set returning function with out arguments returning a set ([a651e12](https://github.com/abradb/cadabra/commit/a651e12f044467a4e4a926b2ed56a939a9e6c595))
+* read back a trigger function whose name has a dot ([edeedce](https://github.com/abradb/cadabra/commit/edeedce9b2f57b7a3e0f2a2acd33cbcf76c4a1a7))
+* refuse to drop and create again a view with undeclared triggers ([2e0885c](https://github.com/abradb/cadabra/commit/2e0885c9f261a20b8d5d0bdd37b9c969f230b55f))
+* warn when the plan account can not read a MySQL routine body ([d781237](https://github.com/abradb/cadabra/commit/d7812377d1417f5018bfae9537aaffb87da0d02e))
+
 ## [0.7.0](https://github.com/abradb/cadabra/compare/v0.6.0...v0.7.0) (2026-12-07)
 
 
