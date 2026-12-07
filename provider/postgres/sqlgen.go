@@ -34,7 +34,8 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 			rest = append(rest, stmt)
 		}
 	}
-	stmts = append(addValues, rest...)
+	before, after := routineStatements(ops)
+	stmts = append(append(addValues, before...), rest...)
 
 	// A sequence's owner is set last, once its column exists.
 	for _, op := range ops {
@@ -59,6 +60,8 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		}
 	}
 
+	// Routine bodies are checked last, once everything they may use exists.
+	stmts = append(stmts, after...)
 	return stmts, nil
 }
 
@@ -116,6 +119,14 @@ func generateOp(op schema.Operation) ([]string, error) {
 			return nil, fmt.Errorf("a materialized view can't be replaced in place")
 		}
 		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s AS\n%s;", qualifyTable(op.SchemaName, op.View.Name), op.View.Definition)}, nil
+	case schema.OpCreateFunction, schema.OpReplaceFunction:
+		stmt, err := createFunctionStmt(op.Function, op.Type == schema.OpReplaceFunction)
+		if err != nil {
+			return nil, err
+		}
+		return []string{stmt}, nil
+	case schema.OpDropFunction:
+		return []string{dropFunctionStmt(op.Function)}, nil
 	case schema.OpCreateExtension:
 		stmt := "CREATE EXTENSION IF NOT EXISTS " + quoteIdent(op.Extension.Name)
 		if op.Extension.SchemaName != "" {

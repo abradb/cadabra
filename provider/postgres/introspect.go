@@ -111,6 +111,18 @@ func (p *PostgresProvider) introspect(ctx context.Context, schemaNames []string)
 		result.Sequences = append(result.Sequences, seqs...)
 	}
 
+	if err := p.conn.QueryRow(ctx, "SELECT current_user").Scan(&result.User); err != nil {
+		return nil, fmt.Errorf("reading the current user: %w", err)
+	}
+	for _, schemaName := range schemaNames {
+		if p.routineSchemas != nil && !p.routineSchemas[schemaName] {
+			continue
+		}
+		if err := p.introspectFunctions(ctx, schemaName, result); err != nil {
+			return nil, fmt.Errorf("introspect functions in %q: %w", schemaName, err)
+		}
+	}
+
 	for _, schemaName := range schemaNames {
 		if p.viewSchemas != nil && !p.viewSchemas[schemaName] {
 			continue
@@ -338,6 +350,9 @@ func (p *PostgresProvider) introspectViews(ctx context.Context, schemaName strin
 		}
 		if err := p.introspectViewUses(ctx, f.oid, f.view); err != nil {
 			return nil, fmt.Errorf("dependencies of %s: %w", f.view.Label(), err)
+		}
+		if err := p.introspectViewFunctions(ctx, f.oid, f.view); err != nil {
+			return nil, fmt.Errorf("functions of %s: %w", f.view.Label(), err)
 		}
 		if f.view.Materialized {
 			// A materialized view's indexes, read as a table's are.

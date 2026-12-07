@@ -1,0 +1,183 @@
+package postgres
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/abradb/cadabra/schema"
+)
+
+// Creating a function runs its language's validator, which with check_function_bodies
+// on (the default) checks the body, and for an SQL function, that the tables and
+// functions it uses exist. A plan creates functions before the tables whose defaults,
+// checks and views may call them, so a function can't count on the tables it uses
+// existing yet. As pg_dump does, the plan turns check_function_bodies off for its
+// transaction, and once everything is created, turns it back to the session's setting
+// and runs the validator of each SQL and PL/pgSQL routine it created or replaced, so a
+// body that doesn't compile still fails the apply, which rolls back.
+const (
+	checkBodiesOff   = "SET LOCAL check_function_bodies = off;"
+	checkBodiesReset = "SET LOCAL check_function_bodies TO DEFAULT;"
+)
+
+// validators are the languages whose bodies the plan checks after creating them, with
+// the function that checks one.
+var validators = map[string]string{
+	"sql":     "pg_catalog.fmgr_sql_validator",
+	"plpgsql": "pg_catalog.plpgsql_validator",
+}
+
+// routineStatements returns the statements that go around a plan's routines: the one
+// turning check_function_bodies off, before everything else, and those that check each
+// SQL and PL/pgSQL routine the plan creates or replaces, after everything else. Both
+// are empty when the plan creates no routine.
+func routineStatements(ops []schema.Operation) (before, after []string) {
+	for _, op := range ops {
+		if op.Type != schema.OpCreateFunction && op.Type != schema.OpReplaceFunction {
+			continue
+		}
+		before = []string{checkBodiesOff}
+		if v := validators[strings.ToLower(op.Function.Language)]; v != "" {
+			after = append(after, fmt.Sprintf("SELECT %s(%s::pg_catalog.regprocedure::pg_catalog.oid);", v,
+				quoteLiteral(routineSignature(op.Function))))
+		}
+	}
+	if len(before) > 0 {
+		after = append([]string{checkBodiesReset}, after...)
+	}
+	return before, after
+}
+
+// routineSignature returns a routine's name and identity types, as regprocedure reads
+// them.
+func routineSignature(f *schema.Function) string {
+	var types []string
+	for _, a := range f.Args {
+		if a.Input(f.Procedure) {
+			types = append(types, a.Type)
+		}
+	}
+	return qualifyTable(f.SchemaName, f.Name) + "(" + strings.Join(types, ", ") + ")"
+}
+
+// createFunctionStmt returns CREATE [OR REPLACE] FUNCTION (or PROCEDURE). Names and
+// settings are escaped; argument types, defaults, the result type and the body are raw
+// SQL, the body in a dollar quote it can't end.
+func createFunctionStmt(f *schema.Function, replace bool) (string, error) {
+	var b strings.Builder
+	b.WriteString("CREATE ")
+	if replace {
+		b.WriteString("OR REPLACE ")
+	}
+	b.WriteString(strings.ToUpper(f.Kind()) + " " + qualifyTable(f.SchemaName, f.Name) + "(")
+	for i, a := range f.Args {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		if a.Mode != "" {
+			b.WriteString(strings.ToUpper(a.Mode) + " ")
+		}
+		if a.Name != "" {
+			b.WriteString(quoteIdent(a.Name) + " ")
+		}
+		b.WriteString(a.Type)
+		if a.Default != nil {
+			b.WriteString(" DEFAULT " + *a.Default)
+		}
+	}
+	b.WriteString(")")
+	if f.Returns != "" {
+		b.WriteString("\nRETURNS " + f.Returns)
+	}
+	if f.Language == "" {
+		return "", fmt.Errorf("%s %q has no language", f.Kind(), f.Name)
+	}
+	attrs := []string{"LANGUAGE " + quoteIdent(f.Language)}
+	switch f.Volatility {
+	case "":
+	case "stable", "immutable":
+		attrs = append(attrs, strings.ToUpper(f.Volatility))
+	default:
+		return "", fmt.Errorf("volatility %q is not valid", f.Volatility)
+	}
+	if f.Strict {
+		attrs = append(attrs, "STRICT")
+	}
+	switch f.Security {
+	case "":
+	case "definer", "invoker":
+		attrs = append(attrs, "SECURITY "+strings.ToUpper(f.Security))
+	default:
+		return "", fmt.Errorf("security %q is not valid", f.Security)
+	}
+	switch f.Parallel {
+	case "":
+	case "safe", "restricted":
+		attrs = append(attrs, "PARALLEL "+strings.ToUpper(f.Parallel))
+	default:
+		return "", fmt.Errorf("parallel %q is not valid", f.Parallel)
+	}
+	if f.Leakproof {
+		attrs = append(attrs, "LEAKPROOF")
+	}
+	b.WriteString("\n" + strings.Join(attrs, " "))
+	for _, name := range schema.SettingNames(f.Set) {
+		b.WriteString("\nSET " + settingName(name) + " TO " + settingValue(name, f.Set[name]))
+	}
+	b.WriteString("\nAS " + dollarQuote(f.Body) + ";")
+	return b.String(), nil
+}
+
+// settingName quotes a setting's name, such as search_path or plpgsql.extra_warnings.
+func settingName(name string) string {
+	parts := strings.Split(name, ".")
+	for i, p := range parts {
+		parts[i] = quoteIdent(strings.ToLower(p))
+	}
+	return strings.Join(parts, ".")
+}
+
+// settingValue returns a setting's value as string literals: one per name for a list
+// setting such as search_path, as pg_dump writes them.
+func settingValue(name, value string) string {
+	if !schema.IsListSetting(name) {
+		return quoteLiteral(value)
+	}
+	elems := schema.SplitSetting(value)
+	quoted := make([]string, len(elems))
+	for i, e := range elems {
+		quoted[i] = quoteLiteral(e)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// dollarQuote quotes a body in a dollar quote whose closing tag doesn't occur in it, so
+// nothing in the body can end it.
+func dollarQuote(body string) string {
+	for i := 0; ; i++ {
+		tag := "$$"
+		if i > 0 {
+			tag = fmt.Sprintf("$body%d$", i)
+		}
+		if strings.Index(body+tag, tag) == len(body) {
+			return tag + body + tag
+		}
+	}
+}
+
+// dropFunctionStmt drops a routine by its identity types. Never CASCADE: plan checks
+// for what uses it, and the apply fails if anything is left.
+func dropFunctionStmt(f *schema.Function) string {
+	var args []string
+	for _, a := range f.Args {
+		if a.Input(f.Procedure) {
+			mode := ""
+			if a.Mode != "" {
+				mode = strings.ToUpper(a.Mode) + " "
+			}
+			args = append(args, mode+a.Type)
+		}
+	}
+	return fmt.Sprintf("DROP %s IF EXISTS %s(%s);", strings.ToUpper(f.Kind()), qualifyTable(f.SchemaName, f.Name),
+		strings.Join(args, ", "))
+}

@@ -275,7 +275,7 @@ func TestPrivilegeChanges(t *testing.T) {
 		Desired: &schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}}}
 	var b bytes.Buffer
 	FormatPlan(plan, &b)
-	if !strings.Contains(b.String(), "Warning: this plan changes whose privileges views use:") ||
+	if !strings.Contains(b.String(), "Warning: this plan changes whose privileges views or routines use:") ||
 		!strings.Contains(b.String(), "sql_security: invoker -> definer, a privilege change") ||
 		len(ApplyWarnings(plan)) != 1 {
 		t.Errorf("output:\n%s", b.String())

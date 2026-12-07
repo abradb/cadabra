@@ -100,6 +100,26 @@ type ViewScope interface {
 	ReadViewsIn(schemas []string)
 }
 
+// RoutineScope is implemented by providers that can read the functions, procedures and
+// triggers of only some schemas. plan reads them only in the schemas where the files
+// declare them, as it manages no others.
+type RoutineScope interface {
+	// ReadRoutinesIn limits the functions and procedures Introspect reads to those of
+	// the schemas routines, and the triggers to those of the schemas triggers. nil, the
+	// default, reads them in every schema Introspect reads.
+	ReadRoutinesIn(routines, triggers []string)
+}
+
+// FunctionReader is implemented by providers that record what uses a function
+// (PostgreSQL). The planner uses it to refuse a plan that drops a function other
+// objects still use, which cadabra never drops with CASCADE. It runs catalog queries
+// only.
+type FunctionReader interface {
+	// FunctionDependents returns the objects that use current function f, apart from
+	// the function itself.
+	FunctionDependents(f *schema.Function) ([]Dependent, error)
+}
+
 // ExtensionReader is implemented by providers with extensions (PostgreSQL). The planner
 // uses it to refuse a plan that drops an extension other objects still use, which
 // cadabra never drops with CASCADE. It runs catalog queries only.
@@ -107,13 +127,16 @@ type ExtensionReader interface {
 	ExtensionDependents(name string) ([]Dependent, error)
 }
 
-// Dependent is an object that uses something an extension installed.
+// Dependent is an object that uses something an extension installed, or a function.
 type Dependent struct {
 	Description string // as the database describes it, e.g. column email of table users
 	SchemaName  string // the table, view or index's table it belongs to, if any
 	Relation    string
 	Column      string // the column, if it is one or its default
 	Extension   string // set when the object is another extension
+	Trigger     string // set when the object is a trigger, of Relation
+	View        bool   // set when the object is a view, Relation
+	Function    string // set when the object is a function, by schema.FunctionKey
 }
 
 // ViewRenderer is implemented by providers that can ask the database how it would

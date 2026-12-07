@@ -36,6 +36,9 @@ const (
 	OpCreateExtension
 	OpDropExtension
 	OpAlterExtension
+	OpCreateFunction
+	OpDropFunction
+	OpReplaceFunction
 )
 
 // String returns a human-readable name for the operation type.
@@ -95,6 +98,12 @@ func (ot OperationType) String() string {
 		return "DropExtension"
 	case OpAlterExtension:
 		return "AlterExtension"
+	case OpCreateFunction:
+		return "CreateFunction"
+	case OpDropFunction:
+		return "DropFunction"
+	case OpReplaceFunction:
+		return "ReplaceFunction"
 	default:
 		return "Unknown"
 	}
@@ -133,11 +142,22 @@ type Operation struct {
 	Extension    *Extension `json:",omitempty"`
 	OldExtension *Extension `json:",omitempty"`
 
+	// Function is the function or procedure of CreateFunction, DropFunction and
+	// ReplaceFunction, and OldFunction the current one that ReplaceFunction replaces, or
+	// that a CreateFunction with Rebuild creates again.
+	Function    *Function `json:",omitempty"`
+	OldFunction *Function `json:",omitempty"`
+
+	// Late marks a CreateFunction or ReplaceFunction whose arguments or result use the
+	// row type of a table or view, so it comes after the tables and views are created.
+	Late bool `json:"-"`
+
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
 	// can't change in place, such as a computed column whose expression changes. The
 	// DropColumn also sets NewColumn to the column added back. It also marks the DropView
 	// and CreateView that re-create a view, for a change PostgreSQL can't make in place
-	// or a change of a table or view it uses.
+	// or a change of a table or view it uses, and the DropFunction and CreateFunction
+	// that re-create a routine the database can't replace in place.
 	Rebuild bool `json:",omitempty"`
 }
 
@@ -146,56 +166,68 @@ type Operation struct {
 func (o Operation) Priority() int {
 	switch o.Type {
 	case OpCreateSchema:
-		return -3 // first: everything created in the schema needs it
+		return -30 // first: everything created in the schema needs it
 	case OpCreateExtension, OpAlterExtension:
-		return -2 // before the types, tables and views that may use what it installs
+		return -20 // before the types, tables and views that may use what it installs
 	case OpDropView:
-		return -1 // before the tables, columns and views they use change
+		return -10 // before the tables, columns and views they use change
 	case OpAlterSequence:
 		return 0 // before a column it is owned by is dropped (an owner it leaves is released first)
 	case OpDropForeignKey:
 		return 0
 	case OpDropIndex:
-		return 1
+		return 10
 	case OpDropPrimaryKey:
-		return 1 // after the foreign keys that use it, before DROP COLUMN removes it
+		return 10 // after the foreign keys that use it, before DROP COLUMN removes it
 	case OpDropColumn:
-		return 2
+		return 20
 	case OpDropTable:
-		return 3
+		return 30
+	case OpDropFunction:
+		if o.Rebuild {
+			return 38 // after what uses it is dropped, before it is created again
+		}
+		return 95 // after the defaults, checks and tables that use it change, before the types it uses
+	case OpCreateFunction, OpReplaceFunction:
+		if o.Late {
+			return 115 // after the tables and views whose row types it uses
+		}
+		// With the types and sequences it may use, before the tables whose defaults and
+		// checks may call it. diffFunctions comes after diffEnums and diffSequences.
+		return 40
 	case OpCreateTable:
-		return 4
+		return 40
 	case OpAddColumn, OpAlterTable:
-		return 5 // AlterTable comes first: diffTable emits it before the table's columns, which it gives a default
+		return 50 // AlterTable comes first: diffTable emits it before the table's columns, which it gives a default
 	case OpAlterColumn:
-		return 6
+		return 60
 	case OpAddIndex, OpAddPrimaryKey:
 		if o.View != nil {
-			return 12 // an index of a materialized view, once the view exists
+			return 120 // an index of a materialized view, once the view exists
 		}
-		return 7 // after columns exist, before foreign keys that may reference them
+		return 70 // after columns exist, before foreign keys that may reference them
 	case OpAddCheck:
-		return 8
+		return 80
 	case OpAddForeignKey:
-		return 9
+		return 90
 	case OpDropEnum:
-		return 10 // after the tables and columns that use the type are dropped or changed
+		return 100 // after the tables and columns that use the type are dropped or changed
 	case OpCreateView, OpReplaceView:
-		return 11 // once the tables, columns and types they use exist
+		return 110 // once the tables, columns, types and functions they use exist
 	case OpCreateSequence:
-		return 4 // before create table (defaults may use it); diffSequences comes before the tables
+		return 40 // before create table (defaults may use it); diffSequences comes before the tables
 	case OpDropSequence:
-		return 10 // after the defaults that use it are changed, and the tables that own it dropped
+		return 100 // after the defaults that use it are changed, and the tables that own it dropped
 	case OpCreateEnum:
-		return 4 // before create table (tables may reference enums)
+		return 40 // before create table (tables may reference enums)
 	case OpAlterEnum:
-		return 4
+		return 40
 	case OpDropCheck:
 		return 0 // drop constraints early
 	case OpDropExtension:
-		return 14 // last: after everything that used it is dropped or changed
+		return 140 // last: after everything that used it is dropped or changed
 	default:
-		return 13
+		return 130
 	}
 }
 
@@ -215,6 +247,8 @@ func (o Operation) Describe() string {
 		return fmt.Sprintf("%s on %s %q", o.Type, o.View.Kind(), o.View.Label())
 	case o.Extension != nil:
 		return fmt.Sprintf("%s on extension %q", o.Type, o.Extension.Name)
+	case o.Function != nil:
+		return fmt.Sprintf("%s on %s %q", o.Type, o.Function.Kind(), o.Function.Label(""))
 	case o.Sequence != nil:
 		return fmt.Sprintf("%s on sequence %q", o.Type, o.Sequence.Label())
 	case o.Enum != nil:

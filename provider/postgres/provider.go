@@ -25,6 +25,10 @@ type PostgresProvider struct {
 	config map[string]string
 
 	viewSchemas map[string]bool // see ReadViewsIn; nil reads all
+
+	// routineSchemas and triggerSchemas limit the functions and triggers Introspect
+	// reads (see ReadRoutinesIn); nil reads all.
+	routineSchemas, triggerSchemas map[string]bool
 }
 
 func (p *PostgresProvider) Name() string {
@@ -170,7 +174,7 @@ func (p *PostgresProvider) Metadata() provider.DBMetadata {
 			"column_comments":    true,
 			"views":              true,
 			"materialized_views": true,
-			"functions":          false,
+			"functions":          true,
 			"procedures":         false,
 			"triggers":           false,
 			"sequences":          true,

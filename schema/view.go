@@ -44,6 +44,11 @@ type View struct {
 	// catalog. nil means unknown; the names in the definition are used instead.
 	Uses []ViewDependency `json:"-"`
 
+	// Functions lists the functions a current view uses, by FunctionKey, read from the
+	// database's catalog (PostgreSQL). nil means unknown; the names in the definition
+	// are used instead.
+	Functions []string `json:"-"`
+
 	// SkippedIndexes are a materialized view's indexes that cadabra can't represent (see
 	// Table.SkippedIndexes).
 	SkippedIndexes map[string]string `json:"-"`

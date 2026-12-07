@@ -145,6 +145,16 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return nil, fmt.Errorf("MySQL has no sequences")
 	case schema.OpCreateExtension, schema.OpAlterExtension, schema.OpDropExtension:
 		return nil, fmt.Errorf("MySQL has no extensions")
+	case schema.OpCreateFunction:
+		stmt, err := createRoutineStmt(op.Function, op.OldFunction)
+		if err != nil {
+			return nil, err
+		}
+		return []string{stmt}, nil
+	case schema.OpReplaceFunction:
+		return nil, fmt.Errorf("MySQL can't replace a routine in place")
+	case schema.OpDropFunction:
+		return []string{dropRoutineStmt(op.Function)}, nil
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}

@@ -25,6 +25,32 @@ type hclRoot struct {
 	MaterializedViews []hclMaterializedView `hcl:"materialized_view,block"`
 	Sequences         []hclSequence         `hcl:"sequence,block"`
 	Extensions        []hclExtension        `hcl:"extension,block"`
+	Functions         []hclFunction         `hcl:"function,block"`
+}
+
+// hclFunction is a function block. Its arguments, result and body are raw SQL.
+type hclFunction struct {
+	Name          string            `hcl:"name,label"`
+	SchemaName    *string           `hcl:"schema,optional"`
+	Language      *string           `hcl:"language,optional"`
+	Args          []hclArg          `hcl:"arg,block"`
+	Returns       *string           `hcl:"returns,optional"`
+	Body          string            `hcl:"body"`
+	Volatility    *string           `hcl:"volatility,optional"`
+	Strict        *bool             `hcl:"strict,optional"`
+	Parallel      *string           `hcl:"parallel,optional"`
+	Leakproof     *bool             `hcl:"leakproof,optional"`
+	Set           map[string]string `hcl:"set,optional"`
+	Security      *string           `hcl:"security,optional"`
+	Deterministic *bool             `hcl:"deterministic,optional"`
+	DataAccess    *string           `hcl:"data_access,optional"`
+}
+
+type hclArg struct {
+	Name    string  `hcl:"name,label"`
+	Type    string  `hcl:"type"`
+	Mode    *string `hcl:"mode,optional"`
+	Default *string `hcl:"default,optional"`
 }
 
 type hclExtension struct {
@@ -192,6 +218,7 @@ var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "materialized_view", LabelNames: []string{"name"}},
 	{Type: "sequence", LabelNames: []string{"name"}},
 	{Type: "extension", LabelNames: []string{"name"}},
+	{Type: "function", LabelNames: []string{"name"}},
 }}
 
 // setSources records the file and line each table, enum and view is declared at, for
@@ -210,6 +237,11 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 	}
 	tables, enums := sources["table"], sources["enum"]
+	if fns := sources["function"]; len(fns) == len(s.Functions) {
+		for i, f := range s.Functions {
+			f.Source = fns[i]
+		}
+	}
 	if exts := sources["extension"]; len(exts) == len(s.Extensions) {
 		for i, e := range s.Extensions {
 			e.Source = exts[i]
@@ -314,6 +346,11 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 		result.Extensions = append(result.Extensions, e)
 	}
 
+	// Parse functions
+	for _, hf := range root.Functions {
+		result.Functions = append(result.Functions, decodeFunction(hf, false))
+	}
+
 	// Parse sequences
 	for _, hs := range root.Sequences {
 		seq := &schema.Sequence{Name: hs.Name, SchemaName: "public", Start: hs.Start, Increment: hs.Increment,
@@ -387,6 +424,51 @@ func decodeDatabase(hd hclDatabase, ctx *hcl.EvalContext) (*schema.DatabaseConfi
 	}
 
 	return database, nil
+}
+
+// decodeFunction returns a function or procedure, with its keywords in lower case and
+// the databases' defaults ("volatile", "unsafe", "contains sql", an argument's "in")
+// written as "".
+func decodeFunction(hf hclFunction, procedure bool) *schema.Function {
+	lower := func(p *string, defaults ...string) string {
+		if p == nil {
+			return ""
+		}
+		v := strings.ToLower(strings.Join(strings.Fields(*p), " "))
+		for _, d := range defaults {
+			if v == d {
+				return ""
+			}
+		}
+		return v
+	}
+	f := &schema.Function{
+		Name:          hf.Name,
+		SchemaName:    "public",
+		Procedure:     procedure,
+		Language:      lower(hf.Language),
+		Body:          hf.Body,
+		Volatility:    lower(hf.Volatility, "volatile"),
+		Parallel:      lower(hf.Parallel, "unsafe"),
+		Security:      lower(hf.Security),
+		DataAccess:    lower(hf.DataAccess, "contains sql"),
+		Set:           hf.Set,
+		Strict:        hf.Strict != nil && *hf.Strict,
+		Leakproof:     hf.Leakproof != nil && *hf.Leakproof,
+		Deterministic: hf.Deterministic != nil && *hf.Deterministic,
+	}
+	if hf.SchemaName != nil {
+		f.SchemaName = *hf.SchemaName
+	}
+	if hf.Returns != nil {
+		f.Returns = strings.TrimSpace(*hf.Returns)
+	}
+	for _, ha := range hf.Args {
+		a := schema.FunctionArg{Name: ha.Name, Type: strings.TrimSpace(strings.TrimPrefix(ha.Type, nativePrefix)),
+			Mode: lower(ha.Mode, "in"), Default: ha.Default}
+		f.Args = append(f.Args, a)
+	}
+	return f
 }
 
 func decodeEnum(he hclEnum) *schema.Enum {

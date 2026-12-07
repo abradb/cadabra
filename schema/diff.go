@@ -14,6 +14,9 @@ func Diff(desired, current *Schema) []Operation {
 	ops = append(ops, diffExtensions(desired, current)...)
 	ops = append(ops, diffEnums(desired.Enums, current.Enums)...)
 	ops = append(ops, diffSequences(desired, current)...)
+	// Functions after the types and sequences they may use, before the tables (see
+	// Operation.Priority).
+	ops = append(ops, diffFunctions(desired, current, DialectOf(desired.Database.Type, current.SQLMode))...)
 
 	desiredTables := tableMap(desired.Tables)
 	currentTables := tableMap(current.Tables)
@@ -102,6 +105,9 @@ func createSchemas(desired, current *Schema) []Operation {
 	for _, s := range current.Sequences {
 		exists[s.SchemaName] = true
 	}
+	for _, f := range current.Functions {
+		exists[f.SchemaName] = true
+	}
 	var names []string
 	need := func(name string) {
 		if !exists[name] {
@@ -120,6 +126,9 @@ func createSchemas(desired, current *Schema) []Operation {
 	}
 	for _, s := range desired.Sequences {
 		need(s.SchemaName)
+	}
+	for _, f := range desired.Functions {
+		need(orPublic(f.SchemaName))
 	}
 	for _, e := range desired.Extensions {
 		if e.SchemaName != "" {

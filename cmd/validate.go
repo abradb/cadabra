@@ -30,6 +30,9 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("validation failed:\n%w", err)
 	}
 
+	for _, w := range schema.Warnings(s) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", w)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Success! %d table(s) validated.\n", len(s.Tables))
 	return nil
 }

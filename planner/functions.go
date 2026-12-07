@@ -1,0 +1,206 @@
+package planner
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/abradb/cadabra/provider"
+	"github.com/abradb/cadabra/schema"
+)
+
+// routineSchemaNames returns the schemas the declared functions and procedures are in:
+// the only schemas whose routines plan manages, and so reads.
+func routineSchemaNames(s *schema.Schema) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, f := range s.Functions {
+		if name := orPublic(f.SchemaName); !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// functionWarnings explains the plan's routine changes that a user should know about:
+// a routine dropped and created again loses the privileges granted on it; a new routine
+// that looks like a current one written differently; a MySQL routine created with
+// another sql_mode than it has; and a MySQL function the server may refuse with binary
+// logging on.
+func functionWarnings(ops []schema.Operation, desired, current *schema.Schema) []string {
+	dbType := desired.Database.Type
+	var out []string
+	dropped := map[string]*schema.Function{} // by schema and name, for respellings
+	for _, op := range ops {
+		if op.Type == schema.OpDropFunction && !op.Rebuild {
+			dropped[schema.RoutineName(op.Function)+"\x00"+op.Function.Kind()] = op.Function
+		}
+	}
+	for _, op := range ops {
+		if op.Function == nil {
+			continue
+		}
+		f := op.Function
+		label := fmt.Sprintf("%s %q", f.Kind(), f.Label(dbType))
+		switch {
+		case op.Type == schema.OpCreateFunction && op.Rebuild:
+			out = append(out, fmt.Sprintf("%s is dropped and created again, as %s can't change it in place. Privileges "+
+				"granted on it (GRANT EXECUTE) are dropped with it, and cadabra doesn't manage them: grant them again "+
+				"after applying", label, databaseLabel(dbType)))
+		case op.Type == schema.OpCreateFunction && dbType != "mysql":
+			if old := dropped[schema.RoutineName(f)+"\x00"+f.Kind()]; old != nil && len(old.IdentityTypes()) == len(f.IdentityTypes()) {
+				out = append(out, fmt.Sprintf("%s is created, and %s %q dropped: the argument types differ (%s and %s). If it "+
+					"is the same %s with the types written differently, write them as cadabra inspect prints them, or "+
+					"every plan drops and creates it", label, old.Kind(), old.Label(dbType),
+					strings.Join(f.IdentityTypes(), ", "), strings.Join(old.IdentityTypes(), ", "), f.Kind()))
+			}
+		}
+		if op.Type == schema.OpDropFunction && !op.Rebuild {
+			out = append(out, fmt.Sprintf("%s is dropped, with the privileges granted on it", label))
+		}
+		if dbType == "mysql" && op.Type == schema.OpCreateFunction {
+			if old := op.OldFunction; old != nil && old.SQLMode != "" && current.SQLMode != "" && old.SQLMode != current.SQLMode {
+				out = append(out, fmt.Sprintf("%s was created with sql_mode %s, and is created again with the sql_mode of "+
+					"cadabra's connection, %s, which can change how its body runs", label, old.SQLMode, current.SQLMode))
+			}
+			if current.UnsafeFunctionsRefused && !f.Procedure && !f.Deterministic &&
+				f.DataAccess != "no sql" && f.DataAccess != "reads sql data" {
+				out = append(out, fmt.Sprintf("%s declares neither deterministic = true nor data_access = \"no sql\" or "+
+					"\"reads sql data\", and the server logs changes in its binary log without "+
+					"log_bin_trust_function_creators, so MySQL refuses to create it. Declare what the function does, if "+
+					"that is true of it, or ask the server's administrator", label))
+			}
+		}
+	}
+	return out
+}
+
+func databaseLabel(dbType string) string {
+	if dbType == "mysql" {
+		return "MySQL"
+	}
+	return "PostgreSQL"
+}
+
+// checkFunctionDrops refuses a plan that drops a function (for good, or to create it
+// again) that other objects still use, apart from those the plan drops itself: the
+// triggers and views it drops and creates again around the function, and the tables,
+// columns and functions it drops. cadabra never drops a function with CASCADE, so
+// PostgreSQL would refuse it at apply. It runs catalog queries only.
+func checkFunctionDrops(ops []schema.Operation, r provider.FunctionReader) error {
+	dropped := map[string]bool{}
+	for _, op := range ops {
+		switch op.Type {
+		case schema.OpDropTable:
+			dropped["rel\x00"+orPublic(op.SchemaName)+"\x00"+op.Table] = true
+		case schema.OpDropView:
+			dropped["rel\x00"+orPublic(op.SchemaName)+"\x00"+op.View.Name] = true
+		case schema.OpDropColumn:
+			if !op.Rebuild {
+				dropped["col\x00"+orPublic(op.SchemaName)+"\x00"+op.Table+"\x00"+op.Column.Name] = true
+			}
+		case schema.OpDropFunction:
+			dropped["fn\x00"+schema.RoutineName(op.Function)] = true
+		}
+	}
+	var problems []string
+	for _, op := range ops {
+		if op.Type != schema.OpDropFunction || op.Function.IdentityArgs == "" && op.Function.Owner == "" {
+			continue // not read from the database
+		}
+		deps, err := r.FunctionDependents(op.Function)
+		if err != nil {
+			return fmt.Errorf("could not check what uses %s %q, which the plan drops: %w", op.Function.Kind(),
+				op.Function.Label("postgres"), err)
+		}
+		var uses []string
+		for _, d := range deps {
+			switch {
+			case d.Function != "" && dropped["fn\x00"+d.Function]:
+			case d.Relation != "" && dropped["rel\x00"+d.SchemaName+"\x00"+d.Relation]:
+			case d.Column != "" && dropped["col\x00"+d.SchemaName+"\x00"+d.Relation+"\x00"+d.Column]:
+			default:
+				uses = append(uses, d.Description)
+			}
+		}
+		if len(uses) > 0 {
+			what := "dropped"
+			if op.Rebuild {
+				what = "dropped and created again, as PostgreSQL can't change it in place,"
+			}
+			problems = append(problems, fmt.Sprintf("%s %q is %s but these use it: %s", op.Function.Kind(),
+				op.Function.Label("postgres"), what, strings.Join(uses, ", ")))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s.\ncadabra never drops a function with CASCADE, which would drop them too, and drops and "+
+			"creates again around it only the triggers and views your files declare. Change or drop them first, or "+
+			"change the function so that it can be replaced in place (the same result type and argument names)",
+			strings.Join(problems, ".\n"))
+	}
+	return nil
+}
+
+// routinePrivilegeChanges describes the routine changes that change whose privileges a
+// routine runs with: a new SECURITY; on MySQL a routine created again whose definer
+// isn't known (from a state file written before cadabra recorded it), which MySQL
+// replaces with the user cadabra connects as; and on PostgreSQL a SECURITY DEFINER
+// function created again, which the user cadabra connects as then owns.
+func routinePrivilegeChanges(ops []schema.Operation, dbType, user string) []string {
+	var out []string
+	for _, op := range ops {
+		f, old := op.Function, op.OldFunction
+		if f == nil || old == nil || (op.Type != schema.OpCreateFunction && op.Type != schema.OpReplaceFunction) {
+			continue
+		}
+		label := fmt.Sprintf("%s %q", f.Kind(), f.Label(dbType))
+		if schema.RoutineSecurityChanges(dbType, f, old) {
+			whose := "the user who calls it"
+			if schema.RoutineSecurity(dbType, f) == "definer" {
+				whose = "its definer"
+				if dbType != "mysql" {
+					whose = "its owner"
+				}
+			}
+			out = append(out, fmt.Sprintf("changes the SECURITY of %s from %s to %s: it then runs with the privileges of %s",
+				label, schema.RoutineSecurity(dbType, old), schema.RoutineSecurity(dbType, f), whose))
+		}
+		switch {
+		case dbType == "mysql" && old.Definer == "":
+			out = append(out, fmt.Sprintf("creates %s again, whose definer the state file doesn't record, so the user "+
+				"cadabra connects as becomes its definer. Plan against the database, without --state-file, to keep it", label))
+		case dbType != "mysql" && op.Rebuild && schema.RoutineSecurity(dbType, f) == "definer" && old.Owner != "" &&
+			user != "" && old.Owner != user:
+			out = append(out, fmt.Sprintf("creates SECURITY DEFINER %s again, so the user cadabra connects as, %s, owns it "+
+				"instead of %s, and it runs with that user's privileges. Change its owner back with ALTER %s ... OWNER TO "+
+				"after applying", label, user, old.Owner, strings.ToUpper(f.Kind())))
+		}
+	}
+	return out
+}
+
+// routineDefinerWarnings says when creating a MySQL routine again keeps a definer other
+// than the account cadabra connects as, which needs a privilege the account may not
+// have.
+func routineDefinerWarnings(ops []schema.Operation, dbType, user string) []string {
+	var out []string
+	for _, op := range ops {
+		if dbType != "mysql" || op.Type != schema.OpCreateFunction || op.OldFunction == nil {
+			continue
+		}
+		definer := op.OldFunction.Definer
+		if definer == "" || user == "" || definer == user {
+			continue
+		}
+		out = append(out, fmt.Sprintf("creating %s %q again keeps its definer %s, another account than the one cadabra "+
+			"connects as (%s), which needs the SET_ANY_DEFINER privilege (SET_USER_ID before MySQL 8.2, or SUPER). "+
+			"Without it, apply fails at that statement", op.Function.Kind(), op.Function.Label(dbType), definer, user))
+	}
+	return out
+}
+
+// triggerSchemaNames returns the schemas of the tables and views the declared triggers
+// are on: the only schemas whose triggers plan manages, and so reads.
+func triggerSchemaNames(s *schema.Schema) []string {
+	return []string{}
+}

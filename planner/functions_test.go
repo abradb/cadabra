@@ -1,0 +1,81 @@
+package planner
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/abradb/cadabra/provider"
+	"github.com/abradb/cadabra/schema"
+)
+
+type fakeFunctions map[string][]provider.Dependent
+
+func (f fakeFunctions) FunctionDependents(fn *schema.Function) ([]provider.Dependent, error) {
+	return f[fn.Name], nil
+}
+
+// Objects the plan drops itself don't stop it dropping a function; others do.
+func TestCheckFunctionDrops(t *testing.T) {
+	r := fakeFunctions{
+		"stamp": {{Description: "trigger t on table users", SchemaName: "public", Relation: "users", Trigger: "t"},
+			{Description: "view v", SchemaName: "public", Relation: "v", View: true}},
+		"code": {{Description: "default value for column code of table items", SchemaName: "public", Relation: "items", Column: "code"}},
+	}
+	stamp := &schema.Function{Name: "stamp", SchemaName: "public", Owner: "o"}
+	code := &schema.Function{Name: "code", SchemaName: "public", Owner: "o"}
+	ops := []schema.Operation{
+		{Type: schema.OpDropView, SchemaName: "public", View: &schema.View{Name: "v"}, Rebuild: true},
+		{Type: schema.OpDropTable, SchemaName: "public", Table: "users"},
+		{Type: schema.OpDropFunction, Function: stamp},
+		{Type: schema.OpDropFunction, Function: code, Rebuild: true},
+	}
+	err := checkFunctionDrops(ops, r)
+	if err == nil || !strings.Contains(err.Error(), `function "code()" is dropped and created again, as PostgreSQL can't `+
+		`change it in place, but these use it: default value for column code of table items`) || strings.Contains(err.Error(), "stamp") {
+		t.Errorf("err = %v", err)
+	}
+	ops = append(ops, schema.Operation{Type: schema.OpDropColumn, SchemaName: "public", Table: "items",
+		Column: &schema.Column{Name: "code"}})
+	if err := checkFunctionDrops(ops, r); err != nil {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestFunctionPlanOutput(t *testing.T) {
+	old := &schema.Function{Name: "f", SchemaName: "public", Language: "sql", Returns: "int", Body: "SELECT 1", Owner: "admin"}
+	f := &schema.Function{Name: "f", SchemaName: "public", Language: "sql", Returns: "bigint", Body: "SELECT 1",
+		Security: "definer"}
+	g := &schema.Function{Name: "g", SchemaName: "public", Language: "plpgsql", Returns: "trigger", Body: "x"}
+	ops := []schema.Operation{
+		{Type: schema.OpDropFunction, Function: old, Rebuild: true},
+		{Type: schema.OpCreateFunction, Function: f, OldFunction: old, Rebuild: true},
+		{Type: schema.OpCreateFunction, Function: g},
+		{Type: schema.OpDropFunction, Function: &schema.Function{Name: "h", Procedure: true}},
+	}
+	desired := &schema.Schema{Database: schema.DatabaseConfig{Type: "postgres"}}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Desired: desired,
+		PrivilegeChanges: routinePrivilegeChanges(ops, "postgres", "cadabra"),
+		Warnings:         functionWarnings(ops, desired, &schema.Schema{})}
+	var b bytes.Buffer
+	FormatPlan(plan, &b)
+	out := b.String()
+	for _, want := range []string{
+		`-/+ function "f()" will be dropped and created again, because PostgreSQL replaces it in place only when`,
+		`returns: int -> bigint`,
+		`security: invoker -> definer, a privilege change`,
+		`+ function "g()" will be created (plpgsql, returns trigger)`,
+		`- procedure "h()" will be dropped`,
+		`Plan: 1 to create, 1 to modify, 1 to destroy.`,
+		`changes the SECURITY of function "f()" from invoker to definer: it then runs with the privileges of its owner`,
+		`creates SECURITY DEFINER function "f()" again, so the user cadabra connects as, cadabra, owns it instead of admin`,
+		`Privileges granted on it (GRANT EXECUTE) are dropped with it`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if s := plan.Summary; s.FunctionsToCreate != 1 || s.FunctionsToModify != 1 || s.ProceduresToDestroy != 1 {
+		t.Errorf("summary = %+v", s)
+	}
+}

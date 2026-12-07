@@ -38,6 +38,10 @@ type MySQLProvider struct {
 	noBackslashEscapes bool
 
 	viewSchemas map[string]bool // see ReadViewsIn; nil reads all
+
+	// routineSchemas and triggerSchemas limit the functions and triggers Introspect
+	// reads (see ReadRoutinesIn); nil reads all.
+	routineSchemas, triggerSchemas map[string]bool
 }
 
 // ReadViewsIn limits the views Introspect reads to those of the given schemas ("public"
@@ -205,6 +209,12 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 		result.User = user
 	}
 	p.noBackslashEscapes = schema.HasSQLMode(sqlMode, "NO_BACKSLASH_ESCAPES")
+	// With binary logging on, MySQL refuses functions that may change data in ways a
+	// replica can't repeat, unless log_bin_trust_function_creators is set.
+	var logBin, trustCreators int
+	if err := p.db.QueryRow(`SELECT @@GLOBAL.log_bin, @@GLOBAL.log_bin_trust_function_creators`).Scan(&logBin, &trustCreators); err == nil {
+		result.UnsafeFunctionsRefused = logBin == 1 && trustCreators == 0
+	}
 	seen := map[string]bool{}
 	for _, name := range schemaNames {
 		database, label := p.database, "public"
@@ -228,6 +238,11 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 			return nil, err
 		}
 		result.Tables = append(result.Tables, tables...)
+		if p.routineSchemas == nil || p.routineSchemas[label] {
+			if err := p.introspectRoutines(p.db, database, label, result); err != nil {
+				return nil, fmt.Errorf("routines of %s: %w", database, err)
+			}
+		}
 		if p.viewSchemas == nil || p.viewSchemas[label] {
 			views, err := p.introspectViews(p.db, database, label, &result.Warnings)
 			if err != nil {
@@ -307,7 +322,7 @@ func (p *MySQLProvider) Metadata() provider.DBMetadata {
 			"column_comments":    true,
 			"views":              true,
 			"materialized_views": false,
-			"functions":          false,
+			"functions":          true,
 			"procedures":         false,
 			"triggers":           false,
 			"sequences":          false,
@@ -330,17 +345,29 @@ func getOrDefault(config map[string]string, key, defaultVal string) string {
 	return defaultVal
 }
 
-// definerHint explains MySQL refusing a view statement that keeps the view's definer,
-// another account than the one cadabra connects as.
+// definerHint explains MySQL refusing a statement that keeps a view's, routine's or
+// trigger's definer, another account than the one cadabra connects as, and refusing a
+// function because of binary logging.
 func definerHint(stmt string, err error) error {
 	var mysqlErr *mysql.MySQLError
-	if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1227 || !strings.Contains(stmt, " DEFINER = ") {
+	if !errors.As(err, &mysqlErr) {
 		return err
 	}
-	return fmt.Errorf("%w. cadabra keeps a view's definer when it replaces the view, and making another account the "+
-		"definer needs the SET_ANY_DEFINER privilege (SET_USER_ID before MySQL 8.2, or SUPER). Grant it to the user "+
-		"cadabra connects as, or change the view's definer yourself: cadabra doesn't make its own user the definer, "+
-		"which would change whose privileges the view uses", err)
+	switch {
+	case mysqlErr.Number == 1227 && strings.Contains(stmt, " DEFINER = "):
+		return fmt.Errorf("%w. cadabra keeps the definer of a view, routine or trigger when it replaces it, and making "+
+			"another account the definer needs the SET_ANY_DEFINER privilege (SET_USER_ID before MySQL 8.2, or SUPER). "+
+			"Grant it to the user cadabra connects as, or change the definer yourself: cadabra doesn't make its own user "+
+			"the definer, which would change whose privileges it uses", err)
+	case mysqlErr.Number == 1418:
+		return fmt.Errorf("%w. With binary logging on, MySQL creates a function only if it declares deterministic = true, "+
+			"or data_access = \"no sql\" or \"reads sql data\", unless the server sets log_bin_trust_function_creators. "+
+			"Declare what the function does, if that is true of it, or ask the server's administrator", err)
+	case mysqlErr.Number == 1419:
+		return fmt.Errorf("%w. With binary logging on, creating a function or trigger needs the SUPER privilege, unless "+
+			"the server sets log_bin_trust_function_creators. Ask the server's administrator for either", err)
+	}
+	return err
 }
 
 // isConnectionError reports whether err means the connection to the server was lost,

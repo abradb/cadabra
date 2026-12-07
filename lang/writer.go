@@ -9,7 +9,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
 
 	"github.com/abradb/cadabra/schema"
 )
@@ -43,6 +45,11 @@ func WriteSchema(s *schema.Schema, w io.Writer) error {
 	for _, seq := range s.Sequences {
 		var b bytes.Buffer
 		writeSequence(seq, &b)
+		blocks = append(blocks, b.String())
+	}
+	for _, f := range s.Functions {
+		var b bytes.Buffer
+		writeFunction(s.Database.Type, f, &b)
 		blocks = append(blocks, b.String())
 	}
 	for _, t := range s.Tables {
@@ -122,6 +129,129 @@ func writeExtension(e *schema.Extension, w io.Writer) {
 		fmt.Fprintf(w, "  version = %s\n", hclString(e.Version))
 	}
 	fmt.Fprintln(w, "}")
+}
+
+// writeFunction writes a function or procedure block, with only the attributes that
+// aren't the database's defaults.
+func writeFunction(dbType string, f *schema.Function, w io.Writer) {
+	fmt.Fprintf(w, "%s %s {\n", f.Kind(), hclString(f.Name))
+	if f.SchemaName != "" && f.SchemaName != "public" {
+		fmt.Fprintf(w, "  schema = %s\n", hclString(f.SchemaName))
+	}
+	if f.Language != "" {
+		fmt.Fprintf(w, "  language = %s\n", hclString(f.Language))
+	}
+	for _, a := range f.Args {
+		fmt.Fprintf(w, "  arg %s {\n", hclString(a.Name))
+		fmt.Fprintf(w, "    type = %s\n", hclString(a.Type))
+		if a.Mode != "" {
+			fmt.Fprintf(w, "    mode = %s\n", hclString(a.Mode))
+		}
+		if a.Default != nil {
+			fmt.Fprintf(w, "    default = %s\n", hclString(*a.Default))
+		}
+		fmt.Fprintln(w, "  }")
+	}
+	if f.Returns != "" {
+		fmt.Fprintf(w, "  returns = %s\n", hclString(f.Returns))
+	}
+	for _, attr := range []struct{ name, value string }{{"volatility", f.Volatility}, {"parallel", f.Parallel},
+		{"data_access", f.DataAccess}} {
+		if attr.value != "" {
+			fmt.Fprintf(w, "  %s = %s\n", attr.name, hclString(attr.value))
+		}
+	}
+	for _, attr := range []struct {
+		name  string
+		value bool
+	}{{"strict", f.Strict}, {"leakproof", f.Leakproof}, {"deterministic", f.Deterministic}} {
+		if attr.value {
+			fmt.Fprintf(w, "  %s = true\n", attr.name)
+		}
+	}
+	// MySQL's default is definer, which inspect leaves out, as for views.
+	if f.Security != "" && !(dbType == "mysql" && f.Security == "definer") {
+		fmt.Fprintf(w, "  security = %s\n", hclString(f.Security))
+	}
+	if len(f.Set) > 0 {
+		fmt.Fprintln(w, "  set = {")
+		for _, name := range schema.SettingNames(f.Set) {
+			key := name
+			if !hclIdentRe.MatchString(name) {
+				key = hclString(name)
+			}
+			fmt.Fprintf(w, "    %s = %s\n", key, hclString(f.Set[name]))
+		}
+		fmt.Fprintln(w, "  }")
+	}
+	fmt.Fprintf(w, "  body = %s\n", hclText(f.Body, "  "))
+	fmt.Fprintln(w, "}")
+}
+
+// hclText returns s, such as a routine's body, as an HCL value that parses back to s,
+// apart from a newline added at its end: a heredoc when s spans lines, so it reads as
+// written, and otherwise a quoted string (see hclString). indent is the indentation of
+// the attribute. The heredoc's lines are indented one level more, which <<- removes, or
+// if that doesn't give s back (lines indented with tabs), not at all. A heredoc is used
+// only when parsing it gives s back.
+func hclText(s, indent string) string {
+	if !strings.Contains(s, "\n") || strings.ContainsAny(s, "\r\x00") {
+		return hclString(s)
+	}
+	for _, r := range s {
+		if r != '\n' && r != '\t' && !unicode.IsPrint(r) {
+			return hclString(s)
+		}
+	}
+	marker := "EOT"
+	for i := 1; ; i++ {
+		clash := false
+		for _, line := range strings.Split(s, "\n") {
+			if strings.TrimSpace(line) == marker {
+				clash = true
+				break
+			}
+		}
+		if !clash {
+			break
+		}
+		marker = fmt.Sprintf("EOT%d", i)
+	}
+	escaped := strings.ReplaceAll(strings.ReplaceAll(s, "${", "$${"), "%{", "%%{")
+	escaped = strings.TrimSuffix(escaped, "\n")
+	want := strings.TrimSuffix(s, "\n") + "\n"
+	lines := strings.Split(escaped, "\n")
+	inner := indent + "  "
+	indented := make([]string, len(lines))
+	for i, line := range lines {
+		if line != "" {
+			line = inner + line
+		}
+		indented[i] = line
+	}
+	for _, text := range []string{
+		"<<-" + marker + "\n" + strings.Join(indented, "\n") + "\n" + indent + marker,
+		"<<" + marker + "\n" + escaped + "\n" + marker,
+	} {
+		if parsesTo(text, want) {
+			return text
+		}
+	}
+	return hclString(s)
+}
+
+// parsesTo reports whether an HCL value parses to want.
+func parsesTo(value, want string) bool {
+	f, diags := hclparse.NewParser().ParseHCL([]byte("x = "+value+"\n"), "check.hcl")
+	if diags.HasErrors() {
+		return false
+	}
+	attrs, diags := f.Body.JustAttributes()
+	if diags.HasErrors() || attrs["x"] == nil {
+		return false
+	}
+	v, diags := attrs["x"].Expr.Value(nil)
+	return !diags.HasErrors() && v.Type() == cty.String && v.AsString() == want
 }
 
 func writeEnum(e *schema.Enum, w io.Writer) {

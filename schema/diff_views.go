@@ -103,6 +103,7 @@ func diffViews(desired, current *Schema, tableOps []Operation, d Dialect) []Oper
 	// doesn't manage are left to checkViews in the planner, which reads the catalog.
 	if dbType != "mysql" {
 		changed := changedColumns(tableOps)
+		droppedFns := droppedFunctions(tableOps)
 		for {
 			more := false
 			for _, cv := range current.Views {
@@ -114,7 +115,8 @@ func diffViews(desired, current *Schema, tableOps []Operation, d Dialect) []Oper
 				case viewRebuild, viewDrop:
 					continue
 				}
-				if viewUsesChanged(d, cv, changed) || usesRebuiltView(d, cv, current.Views, actions) {
+				if viewUsesChanged(d, cv, changed) || usesRebuiltView(d, cv, current.Views, actions) ||
+					usesDroppedFunction(d, cv, droppedFns) {
 					actions[key] = viewRebuild
 					more = true
 				}
@@ -229,6 +231,36 @@ func viewUsesChanged(d Dialect, v *View, changed []changedColumn) bool {
 			continue
 		}
 		if ViewMentions(d, v.Definition, c.table) && (c.column == "" || ViewMentions(d, v.Definition, c.column)) {
+			return true
+		}
+	}
+	return false
+}
+
+// droppedFunctions returns the functions a plan drops, for good or to create them
+// again, by FunctionKey.
+func droppedFunctions(ops []Operation) []*Function {
+	var out []*Function
+	for _, op := range ops {
+		if op.Type == OpDropFunction && !op.Function.Procedure {
+			out = append(out, op.Function)
+		}
+	}
+	return out
+}
+
+// usesDroppedFunction reports whether current view v uses one of the functions: by the
+// catalog, where it was read, or else by name. PostgreSQL refuses to drop a function a
+// view uses.
+func usesDroppedFunction(d Dialect, v *View, fns []*Function) bool {
+	for _, f := range fns {
+		if v.Functions != nil {
+			if contains(v.Functions, FunctionKey("postgres", f)) {
+				return true
+			}
+			continue
+		}
+		if ViewMentions(d, v.Definition, f.Name) {
 			return true
 		}
 	}

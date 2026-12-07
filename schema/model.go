@@ -14,6 +14,17 @@ type Schema struct {
 	Views      []*View      `json:",omitempty"`
 	Sequences  []*Sequence  `json:",omitempty"`
 	Extensions []*Extension `json:",omitempty"`
+	Functions  []*Function  `json:",omitempty"` // functions and procedures
+
+	// SkippedRoutines are the functions and procedures introspection found but cadabra
+	// can't manage (e.g. with an SQL-standard body), by FunctionKey, with the reason.
+	// They are left out of Functions, so they are never dropped or changed.
+	SkippedRoutines map[string]string `json:"-"`
+
+	// UnsafeFunctionsRefused is set by MySQL introspection when the server logs
+	// changes in its binary log and log_bin_trust_function_creators is off: it then
+	// refuses to create a function that isn't DETERMINISTIC, NO SQL or READS SQL DATA.
+	UnsafeFunctionsRefused bool `json:"-"`
 
 	// Schemas lists the database schemas (on MySQL, databases) that introspection found
 	// to exist, of those it was asked to read. Diff creates a schema that declared
@@ -28,8 +39,8 @@ type Schema struct {
 	// expressions as the server does (see DialectOf).
 	SQLMode string `json:"-"`
 
-	// User is the MySQL account the connection uses, as user@host, set by
-	// introspection, to tell a view's definer from it.
+	// User is the MySQL account the connection uses, as user@host, or the PostgreSQL
+	// role, set by introspection, to tell a view's or routine's definer or owner from it.
 	User string `json:"-"`
 }
 
@@ -610,6 +621,15 @@ func CopyConstraintNames(s, from *Schema) {
 		for _, fv := range from.Views {
 			if viewKey(fv) == viewKey(v) {
 				v.Definer = fv.Definer
+			}
+		}
+	}
+	// MySQL routines' definers and comments, which a later replace keeps, and their
+	// sql_mode.
+	for _, f := range s.Functions {
+		for _, ff := range from.Functions {
+			if FunctionKey(s.Database.Type, ff) == FunctionKey(s.Database.Type, f) {
+				f.Definer, f.Comment, f.SQLMode = ff.Definer, ff.Comment, ff.SQLMode
 			}
 		}
 	}

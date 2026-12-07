@@ -82,6 +82,8 @@ func FormatPlan(plan *Plan, w io.Writer) {
 		}
 	}
 
+	printFunctions(w, plan)
+
 	// Group table operations
 	tableOps := groupByTable(plan.Operations)
 
@@ -106,7 +108,7 @@ func FormatPlan(plan *Plan, w io.Writer) {
 	}
 	if len(plan.PrivilegeChanges) > 0 {
 		fmt.Fprintln(w, "")
-		redBold.Fprintf(w, "Warning: this plan changes whose privileges views use:\n")
+		redBold.Fprintf(w, "Warning: this plan changes whose privileges views or routines use:\n")
 		for _, c := range plan.PrivilegeChanges {
 			red.Fprintf(w, "  - %s\n", c)
 		}
@@ -149,7 +151,7 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	for _, op := range ops {
 		// Skip schema, enum and view operations. they're printed separately
 		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum ||
-			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil || op.Extension != nil {
+			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil || op.Extension != nil || op.Function != nil {
 			continue
 		}
 		k := key{op.SchemaName, op.Table}
@@ -541,7 +543,76 @@ func rebuildReason(op schema.Operation, d schema.Dialect, dbName string) string 
 	case !v.SameDefinition(d, dbName, old):
 		return "its columns change, and PostgreSQL replaces a view in place only when it keeps its columns and adds new ones last"
 	}
-	return "it uses a table, column or view this plan drops or changes, which PostgreSQL refuses while the view exists"
+	return "it uses a table, column, view or function this plan drops or changes, which PostgreSQL refuses while the view exists"
+}
+
+// printFunctions prints the plan's function and procedure operations.
+func printFunctions(w io.Writer, plan *Plan) {
+	dbType := dbTypeOf(plan)
+	d := planDialect(plan)
+	for _, op := range plan.Operations {
+		f := op.Function
+		if f == nil {
+			continue
+		}
+		label := fmt.Sprintf("%s %q", f.Kind(), f.Label(dbType))
+		switch {
+		case op.Type == schema.OpCreateFunction && op.Rebuild:
+			reason := "MySQL can't replace a routine in place"
+			if dbType != "mysql" {
+				reason = "PostgreSQL replaces it in place only when it keeps its result type, argument names and defaults"
+			}
+			red.Fprintf(w, "  -/+ %s will be dropped and created again, because %s\n", label, reason)
+			printFunctionChanges(w, dbType, d, op)
+			red.Fprintf(w, "      privileges granted on it are dropped with it: grant them again after applying\n")
+		case op.Type == schema.OpCreateFunction:
+			green.Fprintf(w, "  + %s will be created%s\n", label, describeFunction(f))
+		case op.Type == schema.OpReplaceFunction:
+			yellow.Fprintf(w, "  ~ %s will be replaced, with CREATE OR REPLACE %s\n", label, strings.ToUpper(f.Kind()))
+			printFunctionChanges(w, dbType, d, op)
+		case op.Type == schema.OpDropFunction && !op.Rebuild:
+			red.Fprintf(w, "  - %s will be dropped\n", label)
+		default:
+			continue
+		}
+		fmt.Fprintln(w, "")
+	}
+}
+
+func printFunctionChanges(w io.Writer, dbType string, d schema.Dialect, op schema.Operation) {
+	old := op.OldFunction
+	if old == nil {
+		return
+	}
+	for _, c := range schema.FunctionChanges(dbType, d, old, op.Function) {
+		if strings.HasPrefix(c, "security:") {
+			red.Fprintf(w, "        %s, a privilege change\n", c)
+			continue
+		}
+		yellow.Fprintf(w, "        %s\n", c)
+	}
+	if dbType == "mysql" && old.Definer != "" {
+		yellow.Fprintf(w, "      keeps its definer %s\n", old.Definer)
+	}
+}
+
+// describeFunction lists a new routine's language and result, e.g. " (plpgsql,
+// returns trigger)".
+func describeFunction(f *schema.Function) string {
+	var parts []string
+	if f.Language != "" {
+		parts = append(parts, f.Language)
+	}
+	if f.Returns != "" {
+		parts = append(parts, "returns "+f.Returns)
+	}
+	if f.Security == "definer" {
+		parts = append(parts, "security definer")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }
 
 // describeSequence lists a new sequence's declared settings, e.g. " (start 1000,

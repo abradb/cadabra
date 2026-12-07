@@ -79,21 +79,31 @@ type PlanSummary struct {
 	ExtensionsToCreate  int `json:"extensions_to_create"`
 	ExtensionsToModify  int `json:"extensions_to_modify"`
 	ExtensionsToDestroy int `json:"extensions_to_destroy"`
+
+	FunctionsToCreate  int `json:"functions_to_create"`
+	FunctionsToModify  int `json:"functions_to_modify"`
+	FunctionsToDestroy int `json:"functions_to_destroy"`
+
+	ProceduresToCreate  int `json:"procedures_to_create"`
+	ProceduresToModify  int `json:"procedures_to_modify"`
+	ProceduresToDestroy int `json:"procedures_to_destroy"`
 }
 
 // Created, Modified and Destroyed count all the objects the plan creates, modifies and
 // destroys.
 func (s PlanSummary) Created() int {
 	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate + s.SequencesToCreate +
-		s.ExtensionsToCreate
+		s.ExtensionsToCreate + s.FunctionsToCreate + s.ProceduresToCreate
 }
 
 func (s PlanSummary) Modified() int {
-	return s.TablesToModify + s.EnumsToModify + s.ViewsToModify + s.SequencesToModify + s.ExtensionsToModify
+	return s.TablesToModify + s.EnumsToModify + s.ViewsToModify + s.SequencesToModify + s.ExtensionsToModify +
+		s.FunctionsToModify + s.ProceduresToModify
 }
 
 func (s PlanSummary) Destroyed() int {
-	return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy + s.SequencesToDestroy + s.ExtensionsToDestroy
+	return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy + s.SequencesToDestroy + s.ExtensionsToDestroy +
+		s.FunctionsToDestroy + s.ProceduresToDestroy
 }
 
 // GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
@@ -107,6 +117,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	if err := schema.Validate(desired); err != nil {
 		return nil, fmt.Errorf("invalid schema:\n%w", err)
 	}
+	warnings := schema.Warnings(desired)
 
 	// Compare declarations in the form the database stores them.
 	if prov, err := provider.Get(desired.Database.Type); err == nil {
@@ -117,7 +128,6 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 
 	// 2. Get current state
 	var current *schema.Schema
-	var warnings []string
 	var live provider.Provider // connected when the current state is read from the database
 
 	if p.SQLOnly {
@@ -170,6 +180,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			if vs, ok := prov.(provider.ViewScope); ok {
 				vs.ReadViewsIn(viewSchemaNames(desired))
 			}
+			if rs, ok := prov.(provider.RoutineScope); ok {
+				rs.ReadRoutinesIn(routineSchemaNames(desired), triggerSchemaNames(desired))
+			}
 			ls := &state.LiveState{Provider: prov, Schemas: schemaNames}
 			current, err = ls.ReadState()
 			if err != nil {
@@ -177,7 +190,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			}
 			keepManagedTables(current, tableSchemaNames(desired))
 			if r, ok := prov.(provider.ExprRenderer); ok {
-				warnings = reconcileExpressions(desired, current, r)
+				warnings = append(warnings, reconcileExpressions(desired, current, r)...)
 			}
 			r, _ := prov.(provider.ViewRenderer)
 			warnings = append(warnings, reconcileViews(desired, current, r)...)
@@ -188,6 +201,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	if err := schema.CheckSkippedIndexes(desired, current); err != nil {
 		return nil, err
 	}
+	if err := schema.CheckSkippedRoutines(desired, current); err != nil {
+		return nil, err
+	}
 	ops := schema.Diff(desired, current)
 	if err := schema.CheckDroppedViews(desired, current, ops); err != nil {
 		return nil, err
@@ -196,6 +212,8 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 	warnings = append(warnings, sequenceWarnings(ops)...)
 	warnings = append(warnings, definerWarnings(ops, current.User)...)
+	warnings = append(warnings, functionWarnings(ops, desired, current)...)
+	warnings = append(warnings, routineDefinerWarnings(ops, desired.Database.Type, current.User)...)
 
 	// 4. Generate SQL
 	var sqlStmts []string
@@ -228,6 +246,11 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 			return nil, err
 		}
 	}
+	if r, ok := live.(provider.FunctionReader); ok {
+		if err := checkFunctionDrops(ops, r); err != nil {
+			return nil, err
+		}
+	}
 
 	// 5. Build summary
 	summary := buildSummary(ops)
@@ -239,10 +262,11 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		Warnings:    warnings,
 		Destructive: destructiveChanges(ops, desired.Database.Type),
 
-		PrivilegeChanges: privilegeChanges(ops, desired.Database.Type),
-		Transactional:    transactional,
-		Desired:          desired,
-		Current:          current,
+		PrivilegeChanges: append(privilegeChanges(ops, desired.Database.Type),
+			routinePrivilegeChanges(ops, desired.Database.Type, current.User)...),
+		Transactional: transactional,
+		Desired:       desired,
+		Current:       current,
 	}, nil
 }
 
@@ -289,6 +313,9 @@ func (p *Planner) ApplyPlan(plan *Plan) error {
 		// which a later plan needs to drop them.
 		if vs, ok := prov.(provider.ViewScope); ok {
 			vs.ReadViewsIn(viewSchemaNames(plan.Desired))
+		}
+		if rs, ok := prov.(provider.RoutineScope); ok {
+			rs.ReadRoutinesIn(routineSchemaNames(plan.Desired), triggerSchemaNames(plan.Desired))
 		}
 		current, err := prov.Introspect(collectSchemaNames(plan.Desired))
 		switch {
@@ -338,6 +365,12 @@ func collectSchemaNames(s *schema.Schema) []string {
 			seen[e.SchemaName] = true // to see whether it exists
 		}
 	}
+	for _, name := range routineSchemaNames(s) {
+		seen[name] = true
+	}
+	for _, name := range triggerSchemaNames(s) {
+		seen[name] = true
+	}
 
 	names := make([]string, 0, len(seen))
 	for name := range seen {
@@ -368,8 +401,8 @@ func viewSchemaNames(s *schema.Schema) []string {
 // tableSchemaNames returns the schemas whose tables and enums the declared schema
 // manages, so that the ones it doesn't declare there are dropped: the schemas its
 // tables and enums are in. Schema files that declare nothing at all manage public, as
-// they did before cadabra managed views; files that declare only views, sequences or
-// extensions manage no tables.
+// they did before cadabra managed views; files that declare only views, sequences,
+// extensions or functions manage no tables.
 func tableSchemaNames(s *schema.Schema) map[string]bool {
 	seen := make(map[string]bool)
 	for _, t := range s.Tables {
@@ -382,7 +415,7 @@ func tableSchemaNames(s *schema.Schema) map[string]bool {
 			seen[e.SchemaName] = true
 		}
 	}
-	if len(seen) == 0 && len(s.Views) == 0 && len(s.Sequences) == 0 && len(s.Extensions) == 0 {
+	if len(seen) == 0 && len(s.Views) == 0 && len(s.Sequences) == 0 && len(s.Extensions) == 0 && len(s.Functions) == 0 {
 		seen["public"] = true
 	}
 	return seen
@@ -434,6 +467,21 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			continue // counted with its CreateView
 		case op.View != nil:
 			modifyView(op.View) // an index of a materialized view
+			continue
+		}
+		if op.Function != nil {
+			create, modify, destroy := &s.FunctionsToCreate, &s.FunctionsToModify, &s.FunctionsToDestroy
+			if op.Function.Procedure {
+				create, modify, destroy = &s.ProceduresToCreate, &s.ProceduresToModify, &s.ProceduresToDestroy
+			}
+			switch {
+			case op.Type == schema.OpCreateFunction && op.Rebuild, op.Type == schema.OpReplaceFunction:
+				*modify++
+			case op.Type == schema.OpCreateFunction:
+				*create++
+			case op.Type == schema.OpDropFunction && !op.Rebuild:
+				*destroy++
+			}
 			continue
 		}
 		switch op.Type {

@@ -73,6 +73,7 @@ func (v *validator) run() {
 	v.views(tables, indexNames)
 	v.sequences(tables)
 	v.extensions()
+	v.functions()
 	mysqlConstraints := map[string]string{}
 
 	for _, t := range v.s.Tables {

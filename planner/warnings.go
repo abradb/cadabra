@@ -13,7 +13,7 @@ func ApplyWarnings(plan *Plan) []string {
 			"cadabra can't undo this after it is applied.", n, plural(n, "change", "changes")))
 	}
 	if n := len(plan.PrivilegeChanges); n > 0 {
-		out = append(out, fmt.Sprintf("this plan changes whose privileges views use (%d %s listed above).",
+		out = append(out, fmt.Sprintf("this plan changes whose privileges views or routines use (%d %s listed above).",
 			n, plural(n, "change", "changes")))
 	}
 	if !plan.Transactional && len(plan.SQL) > 1 {
