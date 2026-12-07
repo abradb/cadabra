@@ -825,3 +825,26 @@ table "t" {
 		t.Error("PostgreSQL drops a primary key quickly")
 	}
 }
+
+// Text from the schema files can't put control characters, such as ANSI escapes, in
+// the output.
+func TestFormat_ControlCharacters(t *testing.T) {
+	res := Result{
+		Findings: []Finding{{Rule: "lock/add-check", Severity: Warning, Object: "check \"c\x1b[2K\" of table \"t\"",
+			Message: "m\x07", Fix: "CHECK (a\nb\r)", Source: "s\x1b.cadabra:1"}},
+		Suppressed: []Finding{{Rule: "schema/no-primary-key", Object: "table \"x\"", Reason: "fine\x1b[1A\x1b[2K\u009b\x7f"}},
+	}
+	var b bytes.Buffer
+	Format(&b, res, nil, false)
+	out := b.String()
+	for _, bad := range []string{"\x1b[", "\x07", "\r", "\u009b", "\x7f", "a\nb"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("output contains %q:\n%q", bad, out)
+		}
+	}
+	for _, want := range []string{`c\x1b[2K`, `m\x07`, `CHECK (a b\x0d)`, `fine\x1b[1A\x1b[2K\x9b\x7f`, `s\x1b.cadabra:1`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}

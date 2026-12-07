@@ -54,21 +54,40 @@ func Format(w io.Writer, r Result, shownAbove map[string]string, always bool) {
 			continue
 		}
 		fmt.Fprintln(w, "")
-		object := f.Object
+		object := clean(f.Object)
 		if f.Source != "" {
-			object += " (" + f.Source + ")"
+			object += " (" + clean(f.Source) + ")"
 		}
 		c.Fprintf(w, "  %-7s %s: %s\n", f.Severity, f.Rule, object)
-		fmt.Fprintf(w, "          %s\n", f.Message)
+		fmt.Fprintf(w, "          %s\n", clean(f.Message))
 		if f.Fix != "" {
-			fmt.Fprintf(w, "          Fix: %s\n", f.Fix)
+			fmt.Fprintf(w, "          Fix: %s\n", clean(f.Fix))
 		}
 	}
 	if len(r.Suppressed) > 0 {
 		fmt.Fprintln(w, "")
 		fmt.Fprintln(w, "  Suppressed by lint_ignore:")
 		for _, f := range r.Suppressed {
-			fmt.Fprintf(w, "    %s: %s: %s\n", f.Rule, f.Object, f.Reason)
+			fmt.Fprintf(w, "    %s: %s: %s\n", f.Rule, clean(f.Object), clean(f.Reason))
 		}
 	}
+}
+
+// clean makes text from the schema files safe to print on a terminal or in a CI log:
+// a newline becomes a space, and other control characters (such as the escape that
+// starts an ANSI sequence, which could hide or rewrite lines) are shown escaped, as
+// \x1b. JSON output escapes them itself.
+func clean(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, "\\x%02x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
