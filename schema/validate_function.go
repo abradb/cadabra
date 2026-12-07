@@ -154,6 +154,29 @@ func (v *validator) postgresRoutine(f *Function, where string) {
 // and plan print them.
 func Warnings(s *Schema) []string {
 	var out []string
+	for _, issue := range DefinerSearchPathIssues(s) {
+		f := issue.Function
+		where := fmt.Sprintf("%s %q", f.Kind(), f.Label("postgres"))
+		if f.Source != "" {
+			where = f.Source + ": " + where
+		}
+		out = append(out, fmt.Sprintf("%s is %s. %s", where, issue.Problem, issue.Fix))
+	}
+	return out
+}
+
+// FunctionIssue is a problem with a declared function or procedure, and how to fix it.
+type FunctionIssue struct {
+	Function *Function
+	Problem  string // what is wrong, to follow "<function> is"
+	Fix      string
+}
+
+// DefinerSearchPathIssues returns the PostgreSQL SECURITY DEFINER functions and
+// procedures without a fixed search_path ending with pg_temp, through which a caller
+// could make them use the caller's own objects with their owner's privileges.
+func DefinerSearchPathIssues(s *Schema) []FunctionIssue {
+	var out []FunctionIssue
 	if s.Database.Type == "mysql" {
 		return out
 	}
@@ -167,20 +190,19 @@ func Warnings(s *Schema) []string {
 				path, ok = value, true
 			}
 		}
-		where := fmt.Sprintf("%s %q", f.Kind(), f.Label("postgres"))
-		if f.Source != "" {
-			where = f.Source + ": " + where
-		}
 		elems := SplitSetting(path)
 		switch {
 		case !ok:
-			out = append(out, fmt.Sprintf("%s is SECURITY DEFINER without a fixed search_path, so a user who calls it can "+
-				"make it use their own tables or functions, with its owner's privileges. Add set = { search_path = "+
-				"\"pg_catalog, pg_temp\" } (with the schemas it needs before pg_temp), and qualify names in its body", where))
+			out = append(out, FunctionIssue{Function: f,
+				Problem: "SECURITY DEFINER without a fixed search_path, so a user who calls it can make it use their own " +
+					"tables or functions, with its owner's privileges",
+				Fix: "Add set = { search_path = \"pg_catalog, pg_temp\" } (with the schemas it needs before pg_temp), and " +
+					"qualify names in its body"})
 		case len(elems) == 0 || !strings.EqualFold(elems[len(elems)-1], "pg_temp"):
-			out = append(out, fmt.Sprintf("%s is SECURITY DEFINER and its search_path doesn't end with pg_temp. PostgreSQL "+
-				"then searches the temporary schema first for tables, so a user who calls it can make it use their own. "+
-				"Add pg_temp last, e.g. search_path = \"%s, pg_temp\"", where, strings.TrimSpace(path)))
+			out = append(out, FunctionIssue{Function: f,
+				Problem: "SECURITY DEFINER and its search_path doesn't end with pg_temp. PostgreSQL then searches the " +
+					"temporary schema first for tables, so a user who calls it can make it use their own",
+				Fix: fmt.Sprintf("Add pg_temp last, e.g. search_path = \"%s, pg_temp\"", strings.TrimSpace(path))})
 		}
 	}
 	return out
