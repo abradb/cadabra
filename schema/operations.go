@@ -165,8 +165,9 @@ type Operation struct {
 	TriggerOnView bool     `json:",omitempty"`
 
 	// Late marks a CreateFunction or ReplaceFunction whose arguments or result use the
-	// row type of a table or view, so it comes after the tables and views are created.
-	Late bool `json:"-"`
+	// row type of a table (LateAfterTables) or of a view (LateAfterViews), so it comes
+	// after them.
+	Late int `json:"-"`
 
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
 	// can't change in place, such as a computed column whose expression changes. The
@@ -176,6 +177,12 @@ type Operation struct {
 	// that re-create a routine the database can't replace in place.
 	Rebuild bool `json:",omitempty"`
 }
+
+// Values of Operation.Late.
+const (
+	LateAfterTables = 1
+	LateAfterViews  = 2
+)
 
 // Priority returns the execution priority for dependency ordering.
 // Lower numbers execute first.
@@ -207,8 +214,11 @@ func (o Operation) Priority() int {
 		}
 		return 95 // after the defaults, checks and tables that use it change, before the types it uses
 	case OpCreateFunction, OpReplaceFunction:
-		if o.Late {
-			return 115 // after the tables and views whose row types it uses
+		switch o.Late {
+		case LateAfterTables:
+			return 105 // after the tables whose row types it uses, before the views that may call it
+		case LateAfterViews:
+			return 115 // after the views whose row types it uses
 		}
 		// With the types and sequences it may use, before the tables whose defaults and
 		// checks may call it. diffFunctions comes after diffEnums and diffSequences.

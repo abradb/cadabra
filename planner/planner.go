@@ -212,6 +212,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	if err := schema.CheckDroppedViews(desired, current, ops); err != nil {
 		return nil, err
 	}
+	if err := schema.CheckLateRoutines(desired.Database.Type, schema.DialectOf(desired.Database.Type, current.SQLMode), ops); err != nil {
+		return nil, err
+	}
 	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.SQLMode))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 	warnings = append(warnings, sequenceWarnings(ops)...)

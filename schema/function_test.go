@@ -146,9 +146,44 @@ func TestDiff_FunctionOrder(t *testing.T) {
 	for _, op := range Diff(desired, &Schema{}) {
 		got = append(got, op.Type.String())
 	}
-	want := "CreateEnum, CreateFunction, CreateTable, CreateView, CreateFunction"
+	want := "CreateEnum, CreateFunction, CreateTable, CreateFunction, CreateView"
 	if strings.Join(got, ", ") != want {
 		t.Errorf("order = %s\nwant    %s", strings.Join(got, ", "), want)
+	}
+
+	// A routine that uses a view's row type comes after the views.
+	desired.Functions = append(desired.Functions, &Function{Name: "of_view", Language: "sql", Returns: "SETOF v", Body: "x"})
+	got = nil
+	for _, op := range Diff(desired, &Schema{}) {
+		got = append(got, op.Type.String())
+	}
+	if want += ", CreateFunction"; strings.Join(got, ", ") != want {
+		t.Errorf("order = %s\nwant    %s", strings.Join(got, ", "), want)
+	}
+}
+
+// What a table calls is created with it, before a routine that uses a table's row type,
+// so plan refuses it; a view comes after such a routine, and may call it.
+func TestCheckLateRoutines(t *testing.T) {
+	def := "(first_user()).email"
+	desired := &Schema{Database: DatabaseConfig{Type: "postgres"},
+		Functions: []*Function{{Name: "first_user", Language: "sql", Returns: "users", Body: "SELECT * FROM users LIMIT 1"}},
+		Tables: []*Table{{Name: "users", SchemaName: "public", Columns: []*Column{{Name: "email", Type: ColumnType{Generic: "text"}}}},
+			{Name: "copies", SchemaName: "public", Columns: []*Column{{Name: "email", Type: ColumnType{Generic: "text"}, Default: &def}},
+				Checks: []*Check{{Name: "c", Expr: "\"First_user\"() IS NULL OR first_user_id() > 0"}}}},
+		Views: []*View{{Name: "v", SchemaName: "public", Definition: "SELECT (first_user()).email"}}}
+	err := CheckLateRoutines("postgres", DialectStandard, Diff(desired, &Schema{}))
+	if err == nil || !strings.Contains(err.Error(), `function "first_user()" uses the row type of one of the tables it declares, `+
+		`so apply creates it after them, but the default of column "email" of table "copies" calls it`) ||
+		strings.Contains(err.Error(), "check") || strings.Contains(err.Error(), "view") {
+		t.Errorf("err = %v", err)
+	}
+	desired.Tables[1].Columns[0].Default = nil
+	if err := CheckLateRoutines("postgres", DialectStandard, Diff(desired, &Schema{})); err != nil {
+		t.Errorf("err = %v", err)
+	}
+	if !CallsFunction(DialectStandard, "app.f (1) + f2(2)", "app", "f") || CallsFunction(DialectStandard, "other.f(1) + 'f(2)'", "app", "f") {
+		t.Error("CallsFunction")
 	}
 }
 

@@ -610,8 +610,8 @@ func ManagesFunction(s *Schema, f *Function) bool {
 // diffFunctions returns the operations that make the current functions and procedures
 // the declared ones. A changed routine is replaced in place where the database can
 // (PostgreSQL's CREATE OR REPLACE), and otherwise dropped and created again (Rebuild).
-// A routine whose arguments or result use a declared table's or view's row type is
-// created after the tables and views (Late).
+// A routine whose arguments or result use a declared table's row type is created after
+// the tables, and one that uses a declared view's after the views (Late).
 func diffFunctions(desired, current *Schema, d Dialect) []Operation {
 	dbType := desired.Database.Type
 	declared := map[string]*Function{}
@@ -622,20 +622,23 @@ func diffFunctions(desired, current *Schema, d Dialect) []Operation {
 	for _, f := range current.Functions {
 		currentFns[FunctionKey(dbType, f)] = f
 	}
-	relations := map[string]bool{}
+	relations := map[string]int{}
 	for _, t := range desired.Tables {
-		relations[strings.ToLower(t.Name)] = true
-		relations[strings.ToLower(orPublic(t.SchemaName)+"."+t.Name)] = true
+		relations[strings.ToLower(t.Name)] = LateAfterTables
+		relations[strings.ToLower(orPublic(t.SchemaName)+"."+t.Name)] = LateAfterTables
 	}
 	for _, v := range desired.Views {
-		relations[strings.ToLower(v.Name)] = true
-		relations[strings.ToLower(orPublic(v.SchemaName)+"."+v.Name)] = true
+		relations[strings.ToLower(v.Name)] = LateAfterViews
+		relations[strings.ToLower(orPublic(v.SchemaName)+"."+v.Name)] = LateAfterViews
 	}
 
 	var ops []Operation
 	for _, df := range desired.Functions {
 		cf := currentFns[FunctionKey(dbType, df)]
-		late := dbType != "mysql" && usesRowType(df, relations)
+		late := 0
+		if dbType != "mysql" {
+			late = usesRowType(df, relations)
+		}
 		switch {
 		case cf == nil:
 			ops = append(ops, Operation{Type: OpCreateFunction, SchemaName: df.SchemaName, Function: df, Late: late})
@@ -656,20 +659,126 @@ func diffFunctions(desired, current *Schema, d Dialect) []Operation {
 	return ops
 }
 
-// usesRowType reports whether a routine's arguments or result use the row type of one
-// of the relations, by name.
-func usesRowType(f *Function, relations map[string]bool) bool {
+// usesRowType returns the latest of the Late values of the relations whose row types a
+// routine's arguments or result use, by name, or 0 when it uses none.
+func usesRowType(f *Function, relations map[string]int) int {
 	types := []string{f.Returns}
 	for _, a := range f.Args {
 		types = append(types, a.Type)
 	}
+	late := 0
 	for _, t := range types {
 		t = strings.ToLower(strings.TrimSpace(t))
 		t = strings.TrimPrefix(t, "setof ")
 		t = strings.TrimSuffix(strings.TrimSpace(removeParenGroups(t)), "[]")
-		if relations[strings.Trim(t, `"`)] {
-			return true
+		if l := relations[strings.Trim(t, `"`)]; l > late {
+			late = l
 		}
+	}
+	return late
+}
+
+// CheckLateRoutines returns an error if the plan ops create a routine after the tables
+// (or views) whose row types it uses, and also create something that calls it before
+// then: a column default or computed expression, a check or an index predicate of a
+// table, or for a routine that uses a view's row type, a view. Tables are created
+// before routines that use their row types, with their defaults and checks, so these
+// can't call such a routine in the same plan.
+func CheckLateRoutines(dbType string, d Dialect, ops []Operation) error {
+	var late []Operation
+	for _, op := range ops {
+		if op.Type == OpCreateFunction && op.Late > 0 {
+			late = append(late, op)
+		}
+	}
+	if len(late) == 0 {
+		return nil
+	}
+	var problems []string
+	check := func(fn Operation, where, expr string) {
+		if expr != "" && CallsFunction(d, expr, orPublic(fn.Function.SchemaName), fn.Function.Name) {
+			what := "tables"
+			if fn.Late == LateAfterViews {
+				what = "views"
+			}
+			problems = append(problems, fmt.Sprintf("%s %q uses the row type of one of the %s it declares, so apply creates "+
+				"it after them, but %s calls it, and is created before it", fn.Function.Kind(), fn.Function.Label(dbType),
+				what, where))
+		}
+	}
+	optional := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	for _, fn := range late {
+		for _, op := range ops {
+			table := qualified(op.SchemaName, op.Table)
+			column := func(c *Column) {
+				check(fn, fmt.Sprintf("the default of column %q of table %q", c.Name, table), optional(c.Default))
+				check(fn, fmt.Sprintf("computed column %q of table %q", c.Name, table), optional(c.Computed))
+			}
+			switch {
+			case op.Type == OpCreateTable:
+				for _, c := range op.TableDef.Columns {
+					column(c)
+				}
+				for _, ck := range op.TableDef.Checks {
+					check(fn, fmt.Sprintf("check %q of table %q", ck.Name, table), ck.Expr)
+				}
+				for _, idx := range op.TableDef.Indexes {
+					check(fn, fmt.Sprintf("index %q of table %q", idx.Name, table), idx.Where)
+				}
+			case op.Type == OpAddColumn:
+				column(op.Column)
+			case op.Type == OpAlterColumn:
+				column(op.NewColumn)
+			case op.Type == OpAddCheck:
+				check(fn, fmt.Sprintf("check %q of table %q", op.Check.Name, table), op.Check.Expr)
+			case op.Type == OpAddIndex && op.View == nil:
+				check(fn, fmt.Sprintf("index %q of table %q", op.Index.Name, table), op.Index.Where)
+			case (op.Type == OpCreateView || op.Type == OpReplaceView) && fn.Late == LateAfterViews:
+				check(fn, fmt.Sprintf("%s %q", op.View.Kind(), op.View.Label()), op.View.Definition)
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s.\nApply this in two steps: first without what calls the routine, then with it once the "+
+			"routine exists", strings.Join(problems, ".\n"))
+	}
+	return nil
+}
+
+// CallsFunction reports whether an SQL expression or query calls function name of
+// schema schemaName: the name, unqualified or qualified with that schema, followed by
+// an opening parenthesis, outside string literals and comments. Unquoted names are
+// compared as PostgreSQL folds them.
+func CallsFunction(d Dialect, expr, schemaName, name string) bool {
+	toks := sqlTokens(d, expr)
+	var words []sqlToken
+	for _, t := range toks {
+		if t.kind != sqlComment {
+			words = append(words, t)
+		}
+	}
+	is := func(t sqlToken, want string) bool {
+		switch t.kind {
+		case sqlWord:
+			return strings.ToLower(t.text) == want || (d.mysql() && strings.EqualFold(t.text, want))
+		case sqlQuotedName:
+			return t.name() == want
+		}
+		return false
+	}
+	for i, t := range words {
+		if !is(t, name) || !nextIsOpenParen(words, i) {
+			continue
+		}
+		if prevIsDot(words, i) && (i < 2 || !is(words[i-2], schemaName)) {
+			continue
+		}
+		return true
 	}
 	return false
 }

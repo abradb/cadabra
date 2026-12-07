@@ -384,3 +384,58 @@ function "f" {
 		t.Errorf("apply: %v", err)
 	}
 }
+
+// A function that uses a table's row type is created after the tables and before the
+// views, so a view over it applies; a table that calls it in the same plan is refused.
+func TestPostgres_RowTypeFunctions(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	files := `
+table "users" {
+  column "id" {
+    type = integer
+  }
+  column "email" {
+    type = text
+  }
+}
+
+function "recent" {
+  language = "sql"
+  returns  = "SETOF users"
+  body     = "SELECT * FROM users ORDER BY id DESC LIMIT 10"
+}
+
+function "first_user" {
+  language = "sql"
+  returns  = "users"
+  body     = "SELECT * FROM users ORDER BY id LIMIT 1"
+}
+
+view "v_recent" {
+  as = "SELECT id FROM recent()"
+}
+`
+	writeProject(t, dir, "postgres", cfg, files)
+	applyAndConverge(t, dir)
+	requireValue(t, cfg, "SELECT count(*)::text FROM v_recent", "0")
+
+	withCopies := files + `
+table "copies" {
+  column "email" {
+    type    = text
+    default = "(first_user()).email"
+  }
+}
+`
+	// Once the function exists, a table can call it.
+	writeProject(t, dir, "postgres", cfg, withCopies)
+	applyAndConverge(t, dir)
+
+	// Created in the same plan, it is refused rather than failing at apply.
+	fresh := t.TempDir()
+	writeProject(t, fresh, "postgres", newPostgresDB(t), withCopies)
+	if err := planError(t, fresh); !strings.Contains(err.Error(), `the default of column "email" of table "copies" calls it`) {
+		t.Errorf("err = %v", err)
+	}
+}
