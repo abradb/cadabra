@@ -288,7 +288,7 @@ func TestParseSQL_PgDump(t *testing.T) {
 		t.Errorf("extensions = %+v", s.Extensions)
 	}
 	var warnings = strings.Join(s.Warnings, "\n")
-	for _, want := range []string{"CREATE FUNCTION public.touch_updated_at", "idx_customers_lower_email", "CREATE TRIGGER customers_touch"} {
+	for _, want := range []string{"idx_customers_lower_email"} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("warnings lack %q:\n%s", want, warnings)
 		}

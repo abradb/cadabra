@@ -11,13 +11,16 @@ import (
 
 // ParseSQL converts SQL DDL, such as the output of pg_dump --schema-only or mysqldump
 // --no-data, into a Schema. It reads CREATE TABLE, CREATE INDEX, CREATE TYPE ... AS ENUM,
-// CREATE VIEW, CREATE MATERIALIZED VIEW, COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
-// key, unique, foreign key, check), ADD COLUMN, and ALTER COLUMN ... SET DEFAULT,
-// SET NOT NULL and ADD GENERATED ... AS IDENTITY. A column whose default is nextval of
-// a sequence it owns becomes serial or bigserial, and the sequence is left out. Other
-// sequences are read with CREATE SEQUENCE and ALTER SEQUENCE ... OWNED BY. Types without a generic equivalent are kept
-// as native types. Anything else is skipped, and Warnings lists what was left out that
-// a schema may need, such as views, functions and indexes on expressions.
+// CREATE VIEW, CREATE MATERIALIZED VIEW, CREATE FUNCTION, CREATE PROCEDURE, CREATE
+// TRIGGER (as pg_dump and mysqldump write them, mysqldump's inside DELIMITER lines and
+// versioned comments), COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD
+// CONSTRAINT (primary key, unique, foreign key, check), ADD COLUMN, and ALTER COLUMN ...
+// SET DEFAULT, SET NOT NULL and ADD GENERATED ... AS IDENTITY. A column whose default is
+// nextval of a sequence it owns becomes serial or bigserial, and the sequence is left
+// out. Other sequences are read with CREATE SEQUENCE and ALTER SEQUENCE ... OWNED BY.
+// Types without a generic equivalent are kept as native types. Anything else is
+// skipped, and Warnings lists what was left out that a schema may need, such as
+// constraint triggers and indexes on expressions.
 func ParseSQL(sql string) (*schema.Schema, error) {
 	c := &sqlConverter{
 		s:      &schema.Schema{},
@@ -60,9 +63,9 @@ func ParseSQL(sql string) (*schema.Schema, error) {
 	return c.s, nil
 }
 
-// mysqlRe matches syntax only MySQL uses: backtick-quoted names, ENGINE= and
-// AUTO_INCREMENT.
-var mysqlRe = regexp.MustCompile("(?i)`|\\bENGINE\\s*=|\\bAUTO_INCREMENT\\b")
+// mysqlRe matches syntax only MySQL uses: backtick-quoted names, ENGINE=,
+// AUTO_INCREMENT and the mysql client's DELIMITER command.
+var mysqlRe = regexp.MustCompile("(?im)`|\\bENGINE\\s*=|\\bAUTO_INCREMENT\\b|^DELIMITER[ \\t]+[^\\sA-Za-z0-9_]+[ \\t]*$")
 
 func looksLikeMySQL(sql string) bool {
 	return mysqlRe.MatchString(sql)
@@ -94,10 +97,7 @@ var skippedObjects = []struct {
 	{[]string{"CREATE", "RECURSIVE", "VIEW"}, "recursive view"},
 	{[]string{"CREATE", "TEMP", "VIEW"}, "temporary view"},
 	{[]string{"CREATE", "TEMPORARY", "VIEW"}, "temporary view"},
-	{[]string{"CREATE", "FUNCTION"}, "function"},
-	{[]string{"CREATE", "OR", "REPLACE", "FUNCTION"}, "function"},
-	{[]string{"CREATE", "PROCEDURE"}, "procedure"},
-	{[]string{"CREATE", "TRIGGER"}, "trigger"},
+	{[]string{"CREATE", "CONSTRAINT", "TRIGGER"}, "constraint trigger"},
 	{[]string{"CREATE", "DOMAIN"}, "domain"},
 	{[]string{"CREATE", "POLICY"}, "policy"},
 	{[]string{"CREATE", "RULE"}, "rule"},
@@ -124,6 +124,15 @@ func (c *sqlConverter) statement(p *sqlParser) error {
 		return c.createView(p, true)
 	case p.accept("CREATE", "EXTENSION"):
 		c.createExtension(p)
+		return nil
+	case acceptCreateRoutine(p, "FUNCTION"):
+		c.createRoutine(p, false)
+		return nil
+	case acceptCreateRoutine(p, "PROCEDURE"):
+		c.createRoutine(p, true)
+		return nil
+	case acceptCreateRoutine(p, "TRIGGER"):
+		c.createTrigger(p)
 		return nil
 	case p.accept("REFRESH", "MATERIALIZED", "VIEW"):
 		c.refresh(p)
@@ -1569,4 +1578,461 @@ func splitTopLevel(toks []token) [][]token {
 		out = append(out, toks[start:])
 	}
 	return out
+}
+
+// acceptCreateRoutine consumes the start of a CREATE FUNCTION, PROCEDURE or TRIGGER
+// statement (kind), up to and including kind: CREATE [OR REPLACE] and MySQL's DEFINER,
+// which cadabra doesn't declare.
+func acceptCreateRoutine(p *sqlParser, kind string) bool {
+	start := p.pos
+	if !p.accept("CREATE") {
+		return false
+	}
+	p.accept("OR", "REPLACE")
+	if p.accept("DEFINER") {
+		p.acceptPunct("=")
+		p.next()
+		if p.acceptPunct("@") {
+			p.next()
+		} else if p.acceptPunct("(") {
+			p.acceptPunct(")") // CURRENT_USER()
+		}
+	}
+	if p.accept(kind) {
+		return true
+	}
+	p.pos = start
+	return false
+}
+
+// pgRoutineAttrs are the words that end a PostgreSQL routine's result type.
+var pgRoutineAttrs = map[string]bool{"LANGUAGE": true, "TRANSFORM": true, "WINDOW": true, "IMMUTABLE": true,
+	"STABLE": true, "VOLATILE": true, "NOT": true, "LEAKPROOF": true, "CALLED": true, "RETURNS": true, "STRICT": true,
+	"EXTERNAL": true, "SECURITY": true, "PARALLEL": true, "COST": true, "ROWS": true, "SUPPORT": true, "SET": true,
+	"AS": true, "BEGIN": true, "RETURN": true}
+
+// createRoutine reads a function or procedure: as pg_dump writes it, with its body in a
+// dollar quote or string after AS, or as mysqldump writes it, with its body after its
+// characteristics. Routines cadabra can't declare (SQL-standard bodies, C functions,
+// window functions) are left out, with a warning.
+func (c *sqlConverter) createRoutine(p *sqlParser, procedure bool) {
+	if c.mysql {
+		p.accept("IF", "NOT", "EXISTS")
+	}
+	start := p.pos
+	schemaName, name, ok := p.qualifiedName()
+	summary := "CREATE " + strings.ToUpper((&schema.Function{Procedure: procedure}).Kind()) + " " + p.text(p.st.toks[start:p.pos])
+	if !ok {
+		c.warn("skipped %s: expected a name", summary)
+		return
+	}
+	f := &schema.Function{Name: name, SchemaName: orPublic(schemaName), Procedure: procedure}
+	if c.mysql && schemaName != "" {
+		f.SchemaName = "public" // mysqldump qualifies with the dumped database only when asked
+	}
+	group, ok := p.group()
+	if !ok {
+		c.warn("skipped %s: expected its arguments in parentheses", summary)
+		return
+	}
+	for _, item := range splitTopLevel(group) {
+		if len(item) == 0 {
+			continue
+		}
+		a, err := c.routineArg(&sqlParser{st: statement{src: p.st.src, toks: item}, mysql: c.mysql})
+		if err != "" {
+			c.warn("skipped %s: %s", summary, err)
+			return
+		}
+		f.Args = append(f.Args, a)
+	}
+	var skip string
+	if c.mysql {
+		skip = c.mysqlRoutine(p, f)
+	} else {
+		skip = c.pgRoutine(p, f)
+	}
+	if skip != "" {
+		c.warn("skipped %s: %s", summary, skip)
+		return
+	}
+	if !c.mysql && f.HasOutArgs() {
+		f.Returns = "" // given by the OUT arguments, as inspect reads it
+	}
+	dbType := "postgres"
+	if c.mysql {
+		dbType = "mysql"
+	}
+	for i, other := range c.s.Functions {
+		if schema.FunctionKey(dbType, other) == schema.FunctionKey(dbType, f) {
+			c.s.Functions[i] = f
+			return
+		}
+	}
+	c.s.Functions = append(c.s.Functions, f)
+}
+
+// routineArg reads an argument: [mode] [name] type [DEFAULT expr | = expr]. On MySQL an
+// argument always has a name.
+func (c *sqlConverter) routineArg(p *sqlParser) (schema.FunctionArg, string) {
+	var a schema.FunctionArg
+	for _, mode := range []string{"IN", "OUT", "INOUT", "VARIADIC"} {
+		if p.peek(mode) && p.pos+1 < len(p.st.toks) {
+			p.next()
+			if mode != "IN" {
+				a.Mode = strings.ToLower(mode)
+			}
+			break
+		}
+	}
+	toks := p.st.toks[p.pos:]
+	end := len(toks)
+	for i, t := range toks {
+		if (t.kind == tokWord && strings.EqualFold(t.text, "DEFAULT")) || (t.kind == tokPunct && t.text == "=") {
+			end = i
+			def := strings.TrimSpace(p.text(toks[i+1:]))
+			a.Default = &def
+			break
+		}
+	}
+	toks = toks[:end]
+	if len(toks) == 0 {
+		return a, "an argument has no type"
+	}
+	named := len(toks) >= 2 && (toks[0].kind == tokWord || toks[0].kind == tokIdent) &&
+		!(toks[1].kind == tokPunct && (toks[1].text == "(" || toks[1].text == "[" || toks[1].text == ".")) &&
+		!multiWordType(toks[0], toks[1])
+	if c.mysql || named {
+		a.Name = c.identName(toks[0])
+		toks = toks[1:]
+		if len(toks) == 0 {
+			return a, fmt.Sprintf("argument %q has no type", a.Name)
+		}
+	}
+	a.Type = strings.TrimSpace(p.text(toks))
+	return a, ""
+}
+
+// multiWordType reports whether two words start a type of several words, such as double
+// precision or timestamp with time zone, rather than an argument's name and type.
+func multiWordType(a, b token) bool {
+	if a.kind != tokWord || b.kind != tokWord {
+		return false
+	}
+	switch strings.ToLower(a.text) + " " + strings.ToLower(b.text) {
+	case "double precision", "character varying", "char varying", "bit varying", "national character",
+		"timestamp with", "timestamp without", "time with", "time without":
+		return true
+	}
+	return strings.EqualFold(a.text, "interval")
+}
+
+// pgRoutine reads the rest of a PostgreSQL routine: its result and attributes, and its
+// body after AS. It returns why the routine is left out, or "".
+func (c *sqlConverter) pgRoutine(p *sqlParser, f *schema.Function) string {
+	for !p.done() {
+		switch {
+		case p.accept("RETURNS", "NULL", "ON", "NULL", "INPUT"), p.accept("STRICT"):
+			f.Strict = true
+		case p.accept("CALLED", "ON", "NULL", "INPUT"), p.accept("VOLATILE"), p.accept("NOT", "LEAKPROOF"),
+			p.accept("EXTERNAL"), p.accept("PARALLEL", "UNSAFE"):
+		case p.accept("RETURNS"):
+			f.Returns = p.textUntil(func(t token, depth int) bool {
+				return depth == 0 && t.kind == tokWord && pgRoutineAttrs[strings.ToUpper(t.text)]
+			})
+		case p.accept("LANGUAGE"):
+			t := p.next()
+			if t.kind == tokString {
+				f.Language = strings.ToLower(unquoteString(t.text, false))
+			} else {
+				f.Language = strings.ToLower(c.identName(t))
+			}
+		case p.accept("IMMUTABLE"):
+			f.Volatility = "immutable"
+		case p.accept("STABLE"):
+			f.Volatility = "stable"
+		case p.accept("LEAKPROOF"):
+			f.Leakproof = true
+		case p.accept("SECURITY", "DEFINER"):
+			f.Security = "definer"
+		case p.accept("SECURITY", "INVOKER"):
+			f.Security = "invoker"
+		case p.accept("PARALLEL"):
+			f.Parallel = strings.ToLower(p.next().text)
+		case p.peek("COST"), p.peek("ROWS"), p.peek("SUPPORT"):
+			c.warn("%s %q: %s is left out, as cadabra can't declare it", f.Kind(), f.Name, strings.ToUpper(p.next().text))
+			p.next()
+		case p.accept("TRANSFORM"):
+			c.warn("%s %q: TRANSFORM is left out, as cadabra can't declare it", f.Kind(), f.Name)
+			p.textUntil(func(t token, depth int) bool {
+				return depth == 0 && t.kind == tokWord && pgRoutineAttrs[strings.ToUpper(t.text)] && !strings.EqualFold(t.text, "FOR")
+			})
+		case p.accept("WINDOW"):
+			return "cadabra can't declare window functions"
+		case p.accept("SET"):
+			if why := c.routineSetting(p, f); why != "" {
+				return why
+			}
+		case p.accept("AS"):
+			t := p.next()
+			switch t.kind {
+			case tokDollar:
+				tag := t.text[:strings.Index(t.text[1:], "$")+2]
+				f.Body = t.text[len(tag) : len(t.text)-len(tag)]
+			case tokString:
+				f.Body = unquoteString(t.text, false)
+			default:
+				return "expected its body after AS"
+			}
+			if p.acceptPunct(",") {
+				return "its body names compiled code (an object file and a symbol)"
+			}
+		case p.peek("BEGIN", "ATOMIC"), p.peek("RETURN"):
+			return "it has an SQL-standard body (BEGIN ATOMIC or RETURN), which cadabra can't declare"
+		default:
+			return fmt.Sprintf("cadabra doesn't know %s here", p.next().text)
+		}
+	}
+	switch {
+	case f.Language == "c" || f.Language == "internal":
+		return fmt.Sprintf("it is written in %s, whose body names compiled code", f.Language)
+	case f.Body == "" && f.Language == "":
+		return "expected its language and body"
+	}
+	if f.Parallel == "unsafe" {
+		f.Parallel = ""
+	}
+	return ""
+}
+
+// routineSetting reads SET name {TO | =} value[, ...] of a PostgreSQL routine. A list
+// setting such as search_path is written as PostgreSQL stores it: its names joined
+// with ", ", each in double quotes unless it is a plain lower-case name.
+func (c *sqlConverter) routineSetting(p *sqlParser, f *schema.Function) string {
+	name, ok := p.name()
+	if !ok {
+		return "expected a setting's name after SET"
+	}
+	for p.acceptPunct(".") {
+		part, _ := p.name()
+		name += "." + part
+	}
+	if p.accept("FROM", "CURRENT") {
+		return fmt.Sprintf("SET %s FROM CURRENT takes the value of the session that creates it, which cadabra can't declare", name)
+	}
+	if !p.accept("TO") && !p.acceptPunct("=") {
+		return fmt.Sprintf("expected TO or = after SET %s", name)
+	}
+	var values []string
+	for !p.done() {
+		t := p.next()
+		v := t.text
+		if t.kind == tokString {
+			v = unquoteString(t.text, false)
+		}
+		values = append(values, v)
+		if !p.acceptPunct(",") {
+			break
+		}
+	}
+	if schema.IsListSetting(name) {
+		for i, v := range values {
+			if !plainNameRe.MatchString(v) {
+				values[i] = `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
+			}
+		}
+	}
+	if f.Set == nil {
+		f.Set = map[string]string{}
+	}
+	f.Set[name] = strings.Join(values, ", ")
+	return ""
+}
+
+// plainNameRe matches a name PostgreSQL writes without quotes.
+var plainNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
+
+// mysqlRoutine reads the rest of a MySQL routine: a function's result, the
+// characteristics, and the body, which runs to the end of the statement.
+func (c *sqlConverter) mysqlRoutine(p *sqlParser, f *schema.Function) string {
+	if !f.Procedure {
+		if !p.accept("RETURNS") {
+			return "expected RETURNS and the function's result type"
+		}
+		f.Returns = mysqlType(p)
+	}
+	for !p.done() {
+		switch {
+		case p.accept("DETERMINISTIC"):
+			f.Deterministic = true
+		case p.accept("NOT", "DETERMINISTIC"), p.accept("CONTAINS", "SQL"), p.accept("LANGUAGE", "SQL"),
+			p.accept("SQL", "SECURITY", "DEFINER"):
+		case p.accept("NO", "SQL"):
+			f.DataAccess = "no sql"
+		case p.accept("READS", "SQL", "DATA"):
+			f.DataAccess = "reads sql data"
+		case p.accept("MODIFIES", "SQL", "DATA"):
+			f.DataAccess = "modifies sql data"
+		case p.accept("SQL", "SECURITY", "INVOKER"):
+			f.Security = "invoker"
+		case p.accept("COMMENT"):
+			p.next()
+		default:
+			f.Body = strings.TrimSpace(p.text(p.st.toks[p.pos:]))
+			p.pos = len(p.st.toks)
+			return ""
+		}
+	}
+	return "expected its body"
+}
+
+// mysqlType reads a MySQL type and its options, e.g. decimal(10,2), int unsigned or
+// varchar(10) CHARSET latin1, and returns it as written.
+func mysqlType(p *sqlParser) string {
+	start := p.pos
+	p.next()
+	for !p.done() {
+		switch {
+		case p.peekPunct("("):
+			p.group()
+		case p.accept("UNSIGNED"), p.accept("SIGNED"), p.accept("ZEROFILL"), p.accept("BINARY"), p.accept("PRECISION"),
+			p.accept("VARYING"):
+		case p.accept("CHARACTER", "SET"), p.accept("CHARSET"), p.accept("COLLATE"):
+			p.next()
+		default:
+			return strings.TrimSpace(p.text(p.st.toks[start:p.pos]))
+		}
+	}
+	return strings.TrimSpace(p.text(p.st.toks[start:p.pos]))
+}
+
+// createTrigger reads a trigger and adds it to its table, or on PostgreSQL its view:
+// on PostgreSQL CREATE TRIGGER name timing events ON table [REFERENCING ...] [FOR [EACH]
+// ROW | STATEMENT] [WHEN (cond)] EXECUTE FUNCTION f(args), and on MySQL CREATE TRIGGER
+// name timing event ON table FOR EACH ROW body.
+func (c *sqlConverter) createTrigger(p *sqlParser) {
+	if c.mysql {
+		p.accept("IF", "NOT", "EXISTS")
+	}
+	start := p.pos
+	_, name, ok := p.qualifiedName()
+	summary := "CREATE TRIGGER " + p.text(p.st.toks[start:p.pos])
+	if !ok {
+		c.warn("skipped %s: expected a name", summary)
+		return
+	}
+	t := &schema.Trigger{Name: name, ForEach: "statement"}
+	switch {
+	case p.accept("BEFORE"):
+		t.Timing = "before"
+	case p.accept("AFTER"):
+		t.Timing = "after"
+	case p.accept("INSTEAD", "OF"):
+		t.Timing = "instead of"
+	default:
+		c.warn("skipped %s: expected BEFORE, AFTER or INSTEAD OF", summary)
+		return
+	}
+	for {
+		e := strings.ToLower(p.next().text)
+		t.Events = append(t.Events, e)
+		if e == "update" && p.accept("OF") {
+			for {
+				col, _ := p.name()
+				t.Columns = append(t.Columns, col)
+				if !p.acceptPunct(",") {
+					break
+				}
+			}
+		}
+		if !p.accept("OR") {
+			break
+		}
+	}
+	if !p.accept("ON") {
+		c.warn("skipped %s: expected ON and its table", summary)
+		return
+	}
+	tableSchema, table, _ := p.qualifiedName()
+	if c.mysql {
+		tableSchema = ""
+		t.ForEach = "row"
+		if !p.accept("FOR", "EACH", "ROW") {
+			c.warn("skipped %s: expected FOR EACH ROW", summary)
+			return
+		}
+		if p.accept("FOLLOWS") || p.accept("PRECEDES") {
+			p.next()
+		}
+		t.Body = strings.TrimSpace(p.text(p.st.toks[p.pos:]))
+		if t.Body == "" {
+			c.warn("skipped %s: expected its body", summary)
+			return
+		}
+	} else if why := c.pgTrigger(p, t); why != "" {
+		c.warn("skipped %s: %s", summary, why)
+		return
+	}
+	key := orPublic(tableSchema) + "." + table
+	if tbl := c.tables[key]; tbl != nil {
+		tbl.Triggers = append(tbl.Triggers, t)
+		return
+	}
+	for _, v := range c.s.Views {
+		if !c.mysql && !v.Materialized && v.SchemaName+"."+v.Name == key {
+			v.Triggers = append(v.Triggers, t)
+			return
+		}
+	}
+	c.warn("skipped %s: its table %q isn't created in the SQL read", summary, key)
+}
+
+// pgTrigger reads the rest of a PostgreSQL trigger, after its table. It returns why the
+// trigger is left out, or "".
+func (c *sqlConverter) pgTrigger(p *sqlParser, t *schema.Trigger) string {
+	for !p.done() {
+		switch {
+		case p.accept("REFERENCING"):
+			for {
+				var target *string
+				switch {
+				case p.accept("OLD", "TABLE"):
+					target = &t.OldTable
+				case p.accept("NEW", "TABLE"):
+					target = &t.NewTable
+				}
+				if target == nil {
+					break
+				}
+				p.accept("AS")
+				*target, _ = p.name()
+			}
+		case p.accept("FOR", "EACH", "ROW"), p.accept("FOR", "ROW"):
+			t.ForEach = "row"
+		case p.accept("FOR", "EACH", "STATEMENT"), p.accept("FOR", "STATEMENT"):
+			t.ForEach = "statement"
+		case p.accept("WHEN"):
+			t.When, _ = p.groupText()
+		case p.accept("EXECUTE", "FUNCTION"), p.accept("EXECUTE", "PROCEDURE"):
+			fnSchema, fn, ok := p.qualifiedName()
+			if !ok {
+				return "expected the function it executes"
+			}
+			t.FunctionSchema, t.FunctionName = fnSchema, fn
+			args, _ := p.group()
+			for _, item := range splitTopLevel(args) {
+				if len(item) == 1 && item[0].kind == tokString {
+					t.Args = append(t.Args, unquoteString(item[0].text, false))
+				} else if len(item) > 0 {
+					t.Args = append(t.Args, p.text(item))
+				}
+			}
+		default:
+			return fmt.Sprintf("cadabra doesn't know %s here", p.next().text)
+		}
+	}
+	if t.FunctionName == "" {
+		return "expected EXECUTE FUNCTION"
+	}
+	return ""
 }

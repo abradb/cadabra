@@ -38,7 +38,9 @@ type statement struct {
 // lexStatements splits sql into statements at semicolons outside literals, quoted names,
 // comments and dollar quotes. psql meta-commands (lines starting with a backslash, such
 // as pg_dump's \restrict) are skipped. In MySQL mode, backslashes escape characters in
-// string literals, double quotes delimit strings, and # starts a comment.
+// string literals, double quotes delimit strings, # starts a comment, and a DELIMITER
+// line, as the mysql client reads it and mysqldump writes it around routines and
+// triggers (DELIMITER ;;), sets what ends a statement until the next one.
 func lexStatements(sql string, mysql bool) []statement {
 	var stmts []statement
 	var cur []token
@@ -62,6 +64,7 @@ func lexStatements(sql string, mysql bool) []statement {
 	startOfLine := true
 	i := 0
 	closeAt := -1 // the */ ending a MySQL versioned comment whose text is read as SQL
+	delimiter := ";"
 	for i < len(sql) {
 		if i == closeAt {
 			closeAt = -1
@@ -82,6 +85,23 @@ func lexStatements(sql string, mysql bool) []statement {
 		startOfLine = false
 		if len(cur) == 0 {
 			stmtStart = i
+		}
+
+		if mysql && atLineStart && len(cur) == 0 && isDelimiterCommand(sql[i:]) {
+			end := strings.IndexByte(sql[i:], '\n')
+			if end < 0 {
+				end = len(sql) - i
+			}
+			if d := strings.TrimSpace(sql[i+len("DELIMITER") : i+end]); d != "" {
+				delimiter = d
+			}
+			i += end
+			continue
+		}
+		if delimiter != ";" && strings.HasPrefix(sql[i:], delimiter) {
+			flush(i)
+			i += len(delimiter)
+			continue
 		}
 
 		switch {
@@ -109,7 +129,7 @@ func lexStatements(sql string, mysql bool) []statement {
 				}
 			}
 			i = end
-		case c == ';':
+		case c == ';' && delimiter == ";":
 			flush(i)
 			i++
 		case c == '\'':
@@ -202,11 +222,17 @@ func stringEndQuote(s string, start int, q byte) int {
 	return len(s)
 }
 
+// isDelimiterCommand reports whether s starts with the mysql client's DELIMITER command.
+func isDelimiterCommand(s string) bool {
+	n := len("DELIMITER")
+	return len(s) > n && strings.EqualFold(s[:n], "DELIMITER") && (s[n] == ' ' || s[n] == '\t')
+}
+
 // versionedViewCode reports whether comment, a /* */ comment, is a MySQL versioned
-// comment (/*!50001 ... */) holding part of a CREATE VIEW statement, as mysqldump writes
-// views, and where in it the SQL starts. Other versioned comments, such as mysqldump's
-// SET statements and the parts of its CREATE TRIGGER and CREATE FUNCTION statements,
-// stay comments.
+// comment (/*!50001 ... */) holding part of a CREATE VIEW or CREATE TRIGGER statement,
+// as mysqldump writes views and triggers, and where in it the SQL starts. Other
+// versioned comments, such as mysqldump's SET statements and its DROP statements, stay
+// comments.
 func versionedViewCode(comment string) (int, bool) {
 	if !strings.HasPrefix(comment, "/*!") || !strings.HasSuffix(comment, "*/") {
 		return 0, false
@@ -219,8 +245,8 @@ func versionedViewCode(comment string) (int, bool) {
 	switch {
 	case strings.HasPrefix(code, "CREATE ALGORITHM"), strings.HasPrefix(code, "CREATE VIEW "),
 		strings.HasPrefix(code, "CREATE OR REPLACE ALGORITHM"), strings.HasPrefix(code, "CREATE OR REPLACE VIEW "),
-		strings.HasPrefix(code, "DEFINER=") && strings.Contains(code, " SQL SECURITY "),
-		strings.HasPrefix(code, "VIEW "):
+		strings.HasPrefix(code, "DEFINER="),
+		strings.HasPrefix(code, "VIEW "), code == "CREATE", strings.HasPrefix(code, "TRIGGER "):
 		return start, true
 	}
 	return 0, false
