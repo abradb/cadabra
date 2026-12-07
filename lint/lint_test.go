@@ -750,3 +750,43 @@ func TestImports(t *testing.T) {
 		}
 	}
 }
+
+// A change that removes the only index covering a foreign key reports the key: a
+// column that stops being unique, or stops being the primary key.
+func TestCheckPlan_FKIndexDroppedByColumnChange(t *testing.T) {
+	profiles := func(userID, extra string) string {
+		return users + `
+table "profiles" {
+` + extra + `
+  column "user_id" {
+    type = bigint
+` + userID + `
+  }
+  foreign_key "fk_profiles_user" {
+    columns = ["user_id"]
+    references = "users"
+    ref_columns = ["id"]
+  }
+}
+`
+	}
+	want := `schema/missing-fk-index foreign key "fk_profiles_user" of table "profiles"`
+	pk := `  column "id" {
+    type = bigint
+    primary_key = true
+  }`
+
+	res := planLint(t, "postgres", profiles("    unique = true", pk), profiles("", pk))
+	requireRules(t, res.Findings, want)
+
+	res = planLint(t, "postgres", profiles("    primary_key = true", ""), profiles("    not_null = true", pk))
+	var got []string
+	for _, f := range res.Findings {
+		if f.Rule == "schema/missing-fk-index" {
+			got = append(got, f.Rule)
+		}
+	}
+	if len(got) != 1 {
+		t.Errorf("moving the primary key off the foreign key column: %v", rules(res.Findings))
+	}
+}

@@ -450,6 +450,15 @@ func touchedBy(ops []schema.Operation, dbType string) map[string]bool {
 			out["column:"+k+"."+op.Column.Name] = true
 		case op.Type == schema.OpAlterColumn:
 			out["column:"+k+"."+op.NewColumn.Name] = true
+			// A column that stops being unique or the primary key loses that index.
+			if op.OldColumn.Unique && !op.NewColumn.Unique {
+				out["indexdrop:"+k] = true
+			}
+			if op.OldColumn.PrimaryKey && !op.NewColumn.PrimaryKey {
+				out["pkdrop:"+k] = true
+			}
+		case op.Type == schema.OpDropColumn:
+			out["indexdrop:"+k] = true // with the indexes on it
 		case op.Type == schema.OpAddIndex:
 			out["index:"+k+"."+op.Index.Name] = true
 		case op.Type == schema.OpDropIndex:
