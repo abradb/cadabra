@@ -130,6 +130,7 @@ func runVisualize(cmd *cobra.Command, args []string) error {
 		Tables: vizTables, Exclude: vizExclude}
 
 	var diagram *visualize.Diagram
+	warnedEmpty := false // the database has no tables the account can see
 	switch {
 	case fromDB:
 		var db schema.DatabaseConfig
@@ -157,6 +158,13 @@ func runVisualize(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		s.Database = db
+		if len(s.Tables) == 0 {
+			warnedEmpty = true
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the database has no tables in the schemas read (%s). If it does have "+
+				"tables, the account may lack the SELECT privilege on them, as information_schema lists only the "+
+				"tables an account has a privilege on: see \"The account plan connects as\" under cadabra plan in the README.\n",
+				strings.Join(names, ", "))
+		}
 		opts.DatabaseName = db.Config["name"]
 		diagram = visualize.Build(s, opts)
 	case vizDiff:
@@ -207,7 +215,7 @@ func runVisualize(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(diagram.Nodes) == 0 {
+	if len(diagram.Nodes) == 0 && !warnedEmpty {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Warning: there are no tables to draw.")
 	}
 	if vizOutput == "" {
