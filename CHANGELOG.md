@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.7.0](https://github.com/abradb/cadabra/compare/v0.6.0...v0.7.0) (2026-12-07)
+
+
+### Features
+
+* manage materialized views on PostgreSQL ([c7071d2](https://github.com/abradb/cadabra/commit/c7071d2429b048ef17a50d7b6ee6f89c5afec84b))
+* manage PostgreSQL extensions ([64d80e8](https://github.com/abradb/cadabra/commit/64d80e8450de1556ee261921a6eec31d6bf19ab2))
+* manage sequences on PostgreSQL ([772e3a9](https://github.com/abradb/cadabra/commit/772e3a916dc4f18ef88513ec21c25bb9f28dae16))
+* manage views ([b8532ed](https://github.com/abradb/cadabra/commit/b8532ed056479aaf7497b9168f898420ebb7b076))
+
+
+### Bug Fixes
+
+* compare more MySQL view queries as MySQL stores them ([3782e34](https://github.com/abradb/cadabra/commit/3782e349b9ba706d6a4bcce99ee2db6b740b305b))
+* keep a MySQL view definer and SQL SECURITY when replacing it ([7020c54](https://github.com/abradb/cadabra/commit/7020c54b6eff7405c787d2ff33bbed83180a4f33))
+* read a serial sequence that other defaults share as a sequence ([d4e8e6e](https://github.com/abradb/cadabra/commit/d4e8e6e94b23187346004a4716b00ed72a896514))
+* read view definitions only where views are declared, with a lock timeout ([f74d26e](https://github.com/abradb/cadabra/commit/f74d26e7e942b26f499487528476b830250364d9))
+* refuse a plan that drops a view a declared view still uses ([4f16ba4](https://github.com/abradb/cadabra/commit/4f16ba4ba70c6b88370f1d8dd01223b9c7106839))
+* refuse an unknown sequence type when generating SQL ([8a36740](https://github.com/abradb/cadabra/commit/8a36740179bddfd6d354efaf19a62b037c8056fb))
+* warn when convert skips part of a view in a MySQL versioned comment ([3f3d3f7](https://github.com/abradb/cadabra/commit/3f3d3f704876567e08cebc5ab1715adf09b65fcb))
+
 ## [0.6.0](https://github.com/abradb/cadabra/compare/v0.5.0...v0.6.0) (2026-12-06)
 
 
