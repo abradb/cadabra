@@ -799,7 +799,7 @@ What the diagram shows:
 Flags:
 
 - `--format mermaid|dot|svg`: the format (default: from the `-o` file's extension, else `mermaid`)
-- `-o, --output <file>`: write the diagram to this file instead of stdout. `.md` writes Markdown with the diagram in a `mermaid` block
+- `-o, --output <file>`: write the diagram to this file instead of stdout. `.md` writes Markdown with the diagram in a `mermaid` block. It refuses a `.cadabra` file, or one of the schema files by another name
 - `--from-db`: draw the database in the `db` block, reading the schemas the files use, instead of the files
 - `--url <url>`: draw the database at this connection URL, as `inspect` takes it, without schema files
 - `--diff`: draw the files with what `plan` would change marked; it reads the database as `plan` does, or `--state-file`

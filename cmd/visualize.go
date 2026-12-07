@@ -117,6 +117,9 @@ func runVisualize(cmd *cobra.Command, args []string) error {
 	if vizDiff && fromDB {
 		return usageError{fmt.Errorf("--diff draws the schema files against the database, so it can't be used with --from-db or --url")}
 	}
+	if err := checkVizOutput(vizOutput, schemaDir); err != nil {
+		return usageError{err}
+	}
 	var schemas []string
 	for _, s := range vizSchemas {
 		if s = strings.TrimSpace(s); s != "" {
@@ -228,4 +231,26 @@ func parseValid() (*schema.Schema, error) {
 		return nil, fmt.Errorf("invalid schema:\n%w", err)
 	}
 	return s, nil
+}
+
+// checkVizOutput refuses an output file that would overwrite schema files: one ending
+// in .cadabra, or one of the .cadabra files in dir, by another name or through a link.
+func checkVizOutput(output, dir string) error {
+	if output == "" {
+		return nil
+	}
+	if strings.EqualFold(filepath.Ext(output), ".cadabra") {
+		return fmt.Errorf("-o %s would overwrite a schema file: write the diagram to a .mmd, .md, .dot or .svg file", output)
+	}
+	out, err := os.Stat(output)
+	if err != nil {
+		return nil // a new file
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.cadabra"))
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil && os.SameFile(fi, out) {
+			return fmt.Errorf("-o %s is the schema file %s: write the diagram to another file", output, f)
+		}
+	}
+	return nil
 }

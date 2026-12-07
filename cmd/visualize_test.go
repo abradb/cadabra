@@ -195,3 +195,31 @@ func TestVisualize_FromDBConnectError(t *testing.T) {
 		t.Errorf("exit %d\nstderr:\n%s", code, stderr)
 	}
 }
+
+// TestVisualize_RefusesSchemaFiles never writes the diagram over a schema file.
+func TestVisualize_RefusesSchemaFiles(t *testing.T) {
+	dir := vizProject(t)
+	schemaFile := filepath.Join(dir, "schema.cadabra")
+	before, err := os.ReadFile(schemaFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "diagram.mmd")
+	if err := os.Symlink(schemaFile, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ out, want string }{
+		{schemaFile, "would overwrite a schema file"},
+		{filepath.Join(t.TempDir(), "new.CADABRA"), "would overwrite a schema file"},
+		{link, "is the schema file"},
+	} {
+		code, _, stderr := runWithOutput(t, "visualize", "--schema-dir", dir, "-o", tc.out)
+		if code != 1 || !strings.Contains(stderr, tc.want) {
+			t.Errorf("-o %s: exit %d\nstderr:\n%s", tc.out, code, stderr)
+		}
+	}
+	after, _ := os.ReadFile(schemaFile)
+	if string(after) != string(before) {
+		t.Error("the schema file was changed")
+	}
+}
