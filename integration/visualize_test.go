@@ -277,6 +277,38 @@ func TestMySQL_Visualize_FromDB(t *testing.T) {
 		`"public.users" }o..o{ "public.post_authors" : "reads"`,
 	})
 
+	// --schema names the connected database by its name, which MySQL reads as public,
+	// alone and with the other database, keeping the foreign key between them.
+	mysqlDB := schema.DatabaseConfig{Type: "mysql", Config: cfg}
+	for _, tc := range []struct {
+		schemas []string
+		want    string
+	}{
+		{[]string{db}, ""},
+		{[]string{db, other}, fmt.Sprintf(`"public.users" ||..o{ "%s.orders" : "user_id"`, other)},
+	} {
+		s, err := planner.ReadDatabase(mysqlDB, tc.schemas, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Database = mysqlDB
+		d := visualize.Build(s, visualize.Options{DatabaseName: db, Schemas: tc.schemas})
+		var names []string
+		for _, n := range d.Nodes {
+			names = append(names, n.Name)
+		}
+		wantNames := "posts profiles users"
+		if len(tc.schemas) == 2 {
+			wantNames = "orders posts profiles users"
+		}
+		if strings.Join(names, " ") != wantNames {
+			t.Errorf("--schema %v drew %v, want %s", tc.schemas, names, wantNames)
+		}
+		if len(tc.schemas) == 2 && !strings.Contains(strings.Join(relationships(t, d), "\n"), tc.want) {
+			t.Errorf("--schema %v lost the foreign key between the databases:\n%s", tc.schemas, strings.Join(relationships(t, d), "\n"))
+		}
+	}
+
 	// The connected database is shown by its name.
 	s, err := planner.ReadDatabase(schema.DatabaseConfig{Type: "mysql", Config: cfg}, []string{"public"}, false, nil)
 	if err != nil {

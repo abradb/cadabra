@@ -363,8 +363,13 @@ func (f filter) shown(schemaName, name string) bool {
 }
 
 func build(s *schema.Schema, c *changes, opts Options) *Diagram {
+	mysql := s.Database.Type == "mysql"
 	f := filter{opts: opts, schemas: map[string]bool{}}
 	for _, name := range opts.Schemas {
+		if mysql && name == opts.DatabaseName {
+			// MySQL introspection reads the connected database as public.
+			name = "public"
+		}
 		f.schemas[orPublic(name)] = true
 	}
 	var ds *diffState
@@ -372,7 +377,6 @@ func build(s *schema.Schema, c *changes, opts Options) *Diagram {
 		ds = newDiffState(c)
 	}
 	dg := &Diagram{Diff: c != nil}
-	mysql := s.Database.Type == "mysql"
 
 	// Tables, with the dropped ones of a plan.
 	tables := append([]*schema.Table{}, s.Tables...)

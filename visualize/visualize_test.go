@@ -239,6 +239,31 @@ func TestGolden_MultiSchema(t *testing.T) {
 	golden(t, "multi", render(t, Build(parse(t, multi), Options{})))
 }
 
+// TestMySQLSchemaFilter filters by the connected database's name, which MySQL
+// introspection reads as public, alone and with another database.
+func TestMySQLSchemaFilter(t *testing.T) {
+	src := strings.Replace(multi, `db "postgres"`, `db "mysql"`, 1)
+	s := parse(t, src)
+	for _, tc := range []struct {
+		schemas []string
+		want    string
+		edges   int
+	}{
+		{[]string{"shop"}, "customers", 0},
+		{[]string{"shop", "billing"}, "invoices orders customers", 2},
+		{[]string{"public"}, "customers", 0},
+	} {
+		d := Build(s, Options{DatabaseName: "shop", Schemas: tc.schemas})
+		var got []string
+		for _, n := range d.Nodes {
+			got = append(got, n.Name)
+		}
+		if strings.Join(got, " ") != tc.want || len(d.Edges) != tc.edges {
+			t.Errorf("%v: drew %v with %d edges, want %s with %d", tc.schemas, got, len(d.Edges), tc.want, tc.edges)
+		}
+	}
+}
+
 func TestGolden_MySQLDatabaseName(t *testing.T) {
 	src := strings.Replace(multi, `db "postgres"`, `db "mysql"`, 1)
 	src = strings.ReplaceAll(src, `ref_schema  = "public"`, ``)
