@@ -31,6 +31,17 @@ func routineSchemaNames(s *schema.Schema) []string {
 func functionWarnings(ops []schema.Operation, desired, current *schema.Schema) []string {
 	dbType := desired.Database.Type
 	var out []string
+	declared := map[string]bool{}
+	for _, f := range desired.Functions {
+		declared[schema.FunctionKey(dbType, f)] = true
+	}
+	for _, f := range current.Functions {
+		if f.BodyUnreadable && declared[schema.FunctionKey(dbType, f)] {
+			out = append(out, fmt.Sprintf("the user cadabra connects as can't read the body of %s %q (it needs the "+
+				"SHOW_ROUTINE privilege, or to be its definer), so plan can't tell whether the body changed, and plans no "+
+				"change to it", f.Kind(), f.Label(dbType)))
+		}
+	}
 	dropped := map[string]*schema.Function{} // by schema and name, for respellings
 	for _, op := range ops {
 		if op.Type == schema.OpDropFunction && !op.Rebuild {

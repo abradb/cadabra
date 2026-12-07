@@ -439,3 +439,36 @@ table "copies" {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// An account that can see a routine but not read its body plans no change to the body,
+// with a warning, rather than replace the routine on every plan.
+func TestMySQL_FunctionBodyUnreadable(t *testing.T) {
+	cfg := newMySQLDB(t)
+	db := mysqlOpen(t, cfg)
+	defer db.Close()
+	if _, err := db.Exec("CREATE FUNCTION answer() RETURNS int DETERMINISTIC RETURN 42"); err != nil {
+		t.Fatal(err)
+	}
+	name, userCfg := mysqlUser(t, cfg, "reader")
+	for _, stmt := range []string{
+		"GRANT SELECT, SHOW VIEW ON `" + cfg["name"] + "`.* TO '" + name + "'@'%'",
+		"GRANT EXECUTE ON FUNCTION `" + cfg["name"] + "`.answer TO '" + name + "'@'%'",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	writeProject(t, dir, "mysql", userCfg, `
+function "answer" {
+  returns       = "int"
+  deterministic = true
+  body          = "RETURN 43"
+}
+`)
+	result := plan(t, dir)
+	requireNoChanges(t, result)
+	if !strings.Contains(strings.Join(result.Warnings, "\n"), `can't read the body of function "answer"`) {
+		t.Errorf("warnings: %v", result.Warnings)
+	}
+}

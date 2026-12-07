@@ -73,6 +73,7 @@ func (p *MySQLProvider) introspectRoutines(db *sql.DB, database, schemaLabel str
 		if a := strings.ToLower(access); a != "contains sql" {
 			f.DataAccess = a
 		}
+		f.BodyUnreadable = !body.Valid
 		if !body.Valid {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("the body of %s %q can't be read (it needs the SHOW_ROUTINE "+
 				"privilege, or to be its definer), so it is written empty", f.Kind(), f.Label("mysql")))

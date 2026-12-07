@@ -60,6 +60,11 @@ type Function struct {
 	Owner        string `json:"-"`
 	IdentityArgs string `json:"-"`
 
+	// BodyUnreadable is set for a current MySQL routine whose body the connecting user
+	// can't read (it needs SHOW_ROUTINE, or to be its definer). Its body is then not
+	// compared.
+	BodyUnreadable bool `json:"-"`
+
 	// Source is where the function is declared, e.g. "schema.cadabra:12", for messages.
 	Source string `json:"-"`
 }
@@ -495,7 +500,7 @@ func FunctionChanges(dbType string, d Dialect, old, new *Function) []string {
 	if RoutineSecurityChanges(dbType, new, old) {
 		add("security", RoutineSecurity(dbType, old), RoutineSecurity(dbType, new))
 	}
-	if !SameBody(dbType, old.Body, new.Body) {
+	if !old.BodyUnreadable && !new.BodyUnreadable && !SameBody(dbType, old.Body, new.Body) {
 		out = append(out, "body changes")
 	}
 	return out
