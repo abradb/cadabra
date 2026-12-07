@@ -55,9 +55,10 @@ type hclMaterializedView struct {
 }
 
 type hclView struct {
-	Name       string  `hcl:"name,label"`
-	SchemaName *string `hcl:"schema,optional"`
-	As         string  `hcl:"as"`
+	Name        string  `hcl:"name,label"`
+	SchemaName  *string `hcl:"schema,optional"`
+	As          string  `hcl:"as"`
+	SQLSecurity *string `hcl:"sql_security,optional"`
 }
 
 type hclDatabase struct {
@@ -285,7 +286,11 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 
 	// Parse views
 	for _, hv := range root.Views {
-		result.Views = append(result.Views, decodeView(hv.Name, hv.SchemaName, hv.As))
+		v := decodeView(hv.Name, hv.SchemaName, hv.As)
+		if hv.SQLSecurity != nil {
+			v.SQLSecurity = strings.ToLower(strings.TrimSpace(*hv.SQLSecurity))
+		}
+		result.Views = append(result.Views, v)
 	}
 	for _, hm := range root.MaterializedViews {
 		v := decodeView(hm.Name, hm.SchemaName, hm.As)

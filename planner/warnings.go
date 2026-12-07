@@ -12,6 +12,10 @@ func ApplyWarnings(plan *Plan) []string {
 		out = append(out, fmt.Sprintf("this plan deletes data or can lose it (%d %s listed above). "+
 			"cadabra can't undo this after it is applied.", n, plural(n, "change", "changes")))
 	}
+	if n := len(plan.PrivilegeChanges); n > 0 {
+		out = append(out, fmt.Sprintf("this plan changes whose privileges views use (%d %s listed above).",
+			n, plural(n, "change", "changes")))
+	}
 	if !plan.Transactional && len(plan.SQL) > 1 {
 		out = append(out, fmt.Sprintf("%s can't roll back schema changes. cadabra runs these %d statements one at a time, "+
 			"and if one fails, the statements before it stay applied. cadabra then lists which statements ran "+

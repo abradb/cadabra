@@ -306,3 +306,25 @@ func TestCheckDroppedViews(t *testing.T) {
 		t.Errorf("ops = %s", opsOf(ops))
 	}
 }
+
+func TestViewSQLSecurity(t *testing.T) {
+	current := &Schema{Views: []*View{{Name: "v", SchemaName: "public", Definition: "select 1", SQLSecurity: "invoker"}}}
+	desired := viewSchema("mysql", &View{Name: "v", SchemaName: "public", Definition: "select 1"})
+	if ops := Diff(desired, current); len(ops) != 0 {
+		t.Errorf("a view that declares no sql_security keeps it: %s", opsOf(ops))
+	}
+	desired.Views[0].SQLSecurity = "definer"
+	if got := opsOf(Diff(desired, current)); got != "ReplaceView v" {
+		t.Errorf("ops = %s", got)
+	}
+	s := &Schema{Database: DatabaseConfig{Type: "postgres"}, Views: []*View{
+		{Name: "a", SchemaName: "public", Definition: "select 1", SQLSecurity: "invoker", Source: "v:1"}}}
+	if err := Validate(s); err == nil || !strings.Contains(err.Error(), "sql_security is MySQL's SQL SECURITY") {
+		t.Errorf("postgres: %v", err)
+	}
+	s.Database.Type = "mysql"
+	s.Views[0].SQLSecurity = "owner"
+	if err := Validate(s); err == nil || !strings.Contains(err.Error(), `sql_security = "owner" is not valid`) {
+		t.Errorf("mysql: %v", err)
+	}
+}

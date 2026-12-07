@@ -48,6 +48,9 @@ type Plan struct {
 	// Destructive describes each change that deletes data or can lose it: dropped
 	// tables and columns, and type changes that can truncate or reject values.
 	Destructive []string `json:"destructive,omitempty"`
+	// PrivilegeChanges describes each change to whose privileges a view's query runs
+	// with (MySQL's SQL SECURITY and definer).
+	PrivilegeChanges []string `json:"privilege_changes,omitempty"`
 	// Transactional is set when the database runs the SQL in one transaction, so a
 	// failed apply changes nothing. MySQL can't roll back schema changes.
 	Transactional bool           `json:"transactional"`
@@ -192,6 +195,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.SQLMode))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
 	warnings = append(warnings, sequenceWarnings(ops)...)
+	warnings = append(warnings, definerWarnings(ops, current.User)...)
 
 	// 4. Generate SQL
 	var sqlStmts []string
@@ -229,14 +233,16 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	summary := buildSummary(ops)
 
 	return &Plan{
-		Operations:    ops,
-		SQL:           sqlStmts,
-		Summary:       summary,
-		Warnings:      warnings,
-		Destructive:   destructiveChanges(ops, desired.Database.Type),
-		Transactional: transactional,
-		Desired:       desired,
-		Current:       current,
+		Operations:  ops,
+		SQL:         sqlStmts,
+		Summary:     summary,
+		Warnings:    warnings,
+		Destructive: destructiveChanges(ops, desired.Database.Type),
+
+		PrivilegeChanges: privilegeChanges(ops, desired.Database.Type),
+		Transactional:    transactional,
+		Desired:          desired,
+		Current:          current,
 	}, nil
 }
 
@@ -732,4 +738,51 @@ func checkExtensionDrops(ops []schema.Operation, r provider.ExtensionReader) err
 			"them first, or keep the extension block", strings.Join(problems, ".\n"))
 	}
 	return nil
+}
+
+// privilegeChanges describes the MySQL view replacements that change whose privileges
+// the view's query runs with: a new SQL SECURITY, or a definer that isn't known (from a
+// state file written before cadabra recorded it), which MySQL replaces with the user
+// cadabra connects as.
+func privilegeChanges(ops []schema.Operation, dbType string) []string {
+	var out []string
+	for _, op := range ops {
+		if op.View == nil || op.OldView == nil || op.View.Materialized ||
+			(op.Type != schema.OpReplaceView && op.Type != schema.OpCreateView) {
+			continue
+		}
+		v, old := op.View, op.OldView
+		if schema.SecurityChanges(v, old) {
+			whose := "the user who reads it"
+			if v.SQLSecurity == "definer" {
+				whose = "its definer"
+				if old.Definer != "" {
+					whose += " " + old.Definer
+				}
+			}
+			out = append(out, fmt.Sprintf("changes the SQL SECURITY of view %q from %s to %s: its query then runs with the "+
+				"privileges of %s", v.Label(), schema.SecurityOf(old), v.SQLSecurity, whose))
+		}
+		if dbType == "mysql" && old.Definer == "" {
+			out = append(out, fmt.Sprintf("replaces view %q, whose definer the state file doesn't record, so the user "+
+				"cadabra connects as becomes its definer. Plan against the database, without --state-file, to keep it", v.Label()))
+		}
+	}
+	return out
+}
+
+// definerWarnings says when replacing a MySQL view keeps a definer other than the
+// account cadabra connects as, which needs a privilege the account may not have.
+func definerWarnings(ops []schema.Operation, user string) []string {
+	var out []string
+	for _, op := range ops {
+		if op.Type != schema.OpReplaceView || op.OldView == nil || op.OldView.Definer == "" || user == "" ||
+			op.OldView.Definer == user {
+			continue
+		}
+		out = append(out, fmt.Sprintf("replacing view %q keeps its definer %s, another account than the one cadabra "+
+			"connects as (%s), which needs the SET_ANY_DEFINER privilege (SET_USER_ID before MySQL 8.2, or SUPER). "+
+			"Without it, apply fails at that statement", op.View.Label(), op.OldView.Definer, user))
+	}
+	return out
 }

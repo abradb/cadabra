@@ -171,6 +171,10 @@ func writeView(v *schema.View, w io.Writer) {
 		fmt.Fprintf(w, "  schema = %s\n", hclString(v.SchemaName))
 	}
 	fmt.Fprintf(w, "  as = %s\n", hclString(v.Definition))
+	// MySQL's default is definer, which inspect leaves out.
+	if v.SQLSecurity != "" && v.SQLSecurity != "definer" {
+		fmt.Fprintf(w, "  sql_security = %s\n", hclString(v.SQLSecurity))
+	}
 	if v.Materialized && v.WithNoData {
 		fmt.Fprintln(w, "  with_data = false")
 	}

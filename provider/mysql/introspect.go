@@ -706,7 +706,7 @@ func (p *MySQLProvider) ViewsBlockColumnChanges() bool { return false }
 // view's query is written as cleanViewDefinition makes it.
 func (p *MySQLProvider) introspectViews(db *sql.DB, database, schemaLabel string, warnings *[]string) ([]*schema.View, error) {
 	rows, err := db.Query(
-		`SELECT TABLE_NAME, COALESCE(VIEW_DEFINITION, ''), CHECK_OPTION, SECURITY_TYPE
+		`SELECT TABLE_NAME, COALESCE(VIEW_DEFINITION, ''), CHECK_OPTION, SECURITY_TYPE, DEFINER
 		 FROM information_schema.VIEWS
 		 WHERE TABLE_SCHEMA = ?
 		 ORDER BY TABLE_NAME`, database)
@@ -716,12 +716,12 @@ func (p *MySQLProvider) introspectViews(db *sql.DB, database, schemaLabel string
 	var views []*schema.View
 	raw := map[*schema.View]string{} // each view's query as MySQL reports it
 	for rows.Next() {
-		var name, def, checkOption, security string
-		if err := rows.Scan(&name, &def, &checkOption, &security); err != nil {
+		var name, def, checkOption, security, definer string
+		if err := rows.Scan(&name, &def, &checkOption, &security, &definer); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		v := &schema.View{Name: name, SchemaName: schemaLabel}
+		v := &schema.View{Name: name, SchemaName: schemaLabel, SQLSecurity: strings.ToLower(security), Definer: definer}
 		switch {
 		case def == "":
 			*warnings = append(*warnings, fmt.Sprintf("the query of view %q can't be read (it needs the SHOW VIEW "+
@@ -730,9 +730,9 @@ func (p *MySQLProvider) introspectViews(db *sql.DB, database, schemaLabel string
 			v.Definition = p.viewDefinition(def)
 		}
 		raw[v] = def
-		if checkOption != "NONE" || security != "DEFINER" {
-			*warnings = append(*warnings, fmt.Sprintf("view %q has WITH %s CHECK OPTION or SQL SECURITY %s, which cadabra "+
-				"can't declare, so they are left out. A plan that replaces the view drops them", v.Label(), checkOption, security))
+		if checkOption != "NONE" {
+			*warnings = append(*warnings, fmt.Sprintf("view %q has WITH %s CHECK OPTION, which cadabra can't declare, so "+
+				"it is left out. A plan that replaces the view drops it", v.Label(), checkOption))
 		}
 		views = append(views, v)
 	}

@@ -19,6 +19,16 @@ type View struct {
 	WithNoData   bool     `json:",omitempty"`
 	Indexes      []*Index `json:",omitempty"` // a materialized view's indexes
 
+	// SQLSecurity is a MySQL view's SQL SECURITY: "definer", MySQL's default, runs its
+	// query with its definer's privileges, and "invoker" with those of the user who
+	// reads it. "" for a declared view leaves the view's as it is.
+	SQLSecurity string `json:",omitempty"`
+
+	// Definer is a current MySQL view's definer, as user@host, read from the database,
+	// or recorded in the state file after an apply. Replacing the view keeps it, as
+	// MySQL would otherwise make the user cadabra connects as the definer.
+	Definer string `json:",omitempty"`
+
 	// Columns are the view's columns, by name and type, when known: read from the
 	// database for a current view, or for a declared one, from the database's rendering
 	// of its query (see provider.ViewRenderer). nil means unknown. PostgreSQL replaces a
@@ -67,6 +77,20 @@ func (v *View) Kind() string {
 // Label returns the view's name, qualified with its schema when that isn't public.
 func (v *View) Label() string {
 	return qualified(v.SchemaName, v.Name)
+}
+
+// SecurityOf returns a view's SQL SECURITY as MySQL has it: definer when not set.
+func SecurityOf(v *View) string {
+	if v.SQLSecurity == "" {
+		return "definer"
+	}
+	return v.SQLSecurity
+}
+
+// SecurityChanges reports whether declared view v changes the SQL SECURITY of current
+// view cur. A view that declares none keeps the current one.
+func SecurityChanges(v, cur *View) bool {
+	return v.SQLSecurity != "" && v.SQLSecurity != SecurityOf(cur)
 }
 
 // comparedDefinition returns the form of a declared view's query that is compared with

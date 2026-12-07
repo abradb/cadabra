@@ -27,6 +27,10 @@ type Schema struct {
 	// SQLMode is a MySQL server's sql_mode, set by introspection, for reading declared
 	// expressions as the server does (see DialectOf).
 	SQLMode string `json:"-"`
+
+	// User is the MySQL account the connection uses, as user@host, set by
+	// introspection, to tell a view's definer from it.
+	User string `json:"-"`
 }
 
 // DatabaseConfig holds the database type and connection settings.
@@ -598,6 +602,14 @@ func CopyConstraintNames(s, from *Schema) {
 				if fi.Name == idx.Name {
 					idx.Constraint = fi.Constraint
 				}
+			}
+		}
+	}
+	// MySQL views' definers, which a later replace keeps.
+	for _, v := range s.Views {
+		for _, fv := range from.Views {
+			if viewKey(fv) == viewKey(v) {
+				v.Definer = fv.Definer
 			}
 		}
 	}

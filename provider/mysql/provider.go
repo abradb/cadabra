@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -199,6 +200,10 @@ func (p *MySQLProvider) Introspect(schemaNames []string) (*schema.Schema, error)
 	if err := p.db.QueryRow(`SELECT @@SESSION.sql_mode`).Scan(&sqlMode); err == nil {
 		result.SQLMode = sqlMode
 	}
+	var user string
+	if err := p.db.QueryRow(`SELECT CURRENT_USER()`).Scan(&user); err == nil {
+		result.User = user
+	}
 	p.noBackslashEscapes = schema.HasSQLMode(sqlMode, "NO_BACKSLASH_ESCAPES")
 	seen := map[string]bool{}
 	for _, name := range schemaNames {
@@ -271,7 +276,8 @@ func (p *MySQLProvider) Execute(statements []string, progress func(i int)) error
 			progress(i)
 		}
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
-			return &provider.ExecError{Index: i, Statement: stmt, Err: err, Committed: i, MaybeApplied: isConnectionError(err)}
+			return &provider.ExecError{Index: i, Statement: stmt, Err: definerHint(stmt, err), Committed: i,
+				MaybeApplied: isConnectionError(err)}
 		}
 	}
 	return nil
@@ -322,6 +328,19 @@ func getOrDefault(config map[string]string, key, defaultVal string) string {
 		return v
 	}
 	return defaultVal
+}
+
+// definerHint explains MySQL refusing a view statement that keeps the view's definer,
+// another account than the one cadabra connects as.
+func definerHint(stmt string, err error) error {
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1227 || !strings.Contains(stmt, " DEFINER = ") {
+		return err
+	}
+	return fmt.Errorf("%w. cadabra keeps a view's definer when it replaces the view, and making another account the "+
+		"definer needs the SET_ANY_DEFINER privilege (SET_USER_ID before MySQL 8.2, or SUPER). Grant it to the user "+
+		"cadabra connects as, or change the view's definer yourself: cadabra doesn't make its own user the definer, "+
+		"which would change whose privileges the view uses", err)
 }
 
 // isConnectionError reports whether err means the connection to the server was lost,

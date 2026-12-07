@@ -39,3 +39,31 @@ func TestCleanViewDefinition(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A replaced view keeps its definer and SQL SECURITY unless it declares another; a new
+// view gets only what it declares.
+func TestGenerateSQL_ViewSecurity(t *testing.T) {
+	old := &schema.View{Name: "v", Definer: "o'brien@%", SQLSecurity: "invoker"}
+	stmts, err := GenerateSQL([]schema.Operation{
+		{Type: schema.OpReplaceView, View: &schema.View{Name: "v", Definition: "select 1 AS x"}, OldView: old},
+		{Type: schema.OpReplaceView, View: &schema.View{Name: "v", Definition: "select 1 AS x", SQLSecurity: "definer"}, OldView: old},
+		{Type: schema.OpCreateView, View: &schema.View{Name: "n", Definition: "select 1 AS x", SQLSecurity: "invoker"}},
+		{Type: schema.OpCreateView, View: &schema.View{Name: "m", Definition: "select 1 AS x"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"CREATE OR REPLACE DEFINER = 'o''brien'@'%' SQL SECURITY INVOKER VIEW `v` AS\nselect 1 AS x;",
+		"CREATE OR REPLACE DEFINER = 'o''brien'@'%' SQL SECURITY DEFINER VIEW `v` AS\nselect 1 AS x;",
+		"CREATE SQL SECURITY INVOKER VIEW `n` AS\nselect 1 AS x;",
+		"CREATE VIEW `m` AS\nselect 1 AS x;",
+	}
+	if strings.Join(stmts, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(stmts, "\n"), strings.Join(want, "\n"))
+	}
+	if _, err := GenerateSQL([]schema.Operation{{Type: schema.OpReplaceView, View: &schema.View{Name: "v"},
+		OldView: &schema.View{Definer: "nobody"}}}); err == nil {
+		t.Error("a definer that isn't user@host should be refused")
+	}
+}

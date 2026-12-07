@@ -104,6 +104,13 @@ func FormatPlan(plan *Plan, w io.Writer) {
 			red.Fprintf(w, "  - %s\n", d)
 		}
 	}
+	if len(plan.PrivilegeChanges) > 0 {
+		fmt.Fprintln(w, "")
+		redBold.Fprintf(w, "Warning: this plan changes whose privileges views use:\n")
+		for _, c := range plan.PrivilegeChanges {
+			red.Fprintf(w, "  - %s\n", c)
+		}
+	}
 
 	// Show SQL
 	if len(plan.SQL) > 0 {
@@ -484,6 +491,12 @@ func printViews(w io.Writer, plan *Plan) {
 		case schema.OpReplaceView:
 			yellow.Fprintf(w, "  ~ %s will be replaced, with CREATE OR REPLACE VIEW\n", label)
 			printViewQuery(w, v)
+			if old := op.OldView; old != nil && schema.SecurityChanges(v, old) {
+				red.Fprintf(w, "      sql_security: %s -> %s, a privilege change\n", schema.SecurityOf(old), v.SQLSecurity)
+			}
+			if old := op.OldView; old != nil && old.Definer != "" {
+				yellow.Fprintf(w, "      keeps its definer %s\n", old.Definer)
+			}
 			fmt.Fprintln(w, "")
 		case schema.OpDropView:
 			if !op.Rebuild {

@@ -222,6 +222,14 @@ func (v *validator) views(tables map[string]*Table, indexNames map[string]string
 			v.add(view.Source, "%s has the name of table %q (at %s). A view and a table of the same schema can't "+
 				"have the same name", where, tableLabel(t), t.Source)
 		}
+		switch {
+		case view.SQLSecurity == "":
+		case !v.mysql:
+			v.add(view.Source, "%s: sql_security is MySQL's SQL SECURITY. Remove it: on PostgreSQL a view runs its query "+
+				"with its owner's privileges, and cadabra doesn't manage security_invoker", where)
+		case view.SQLSecurity != "definer" && view.SQLSecurity != "invoker":
+			v.add(view.Source, "%s: sql_security = %q is not valid. Use \"definer\" or \"invoker\"", where, view.SQLSecurity)
+		}
 		if view.Materialized && v.mysql {
 			v.add(view.Source, "%s: MySQL has no materialized views. Use a view, or a table your application fills", where)
 		}

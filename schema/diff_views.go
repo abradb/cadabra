@@ -83,7 +83,7 @@ func diffViews(desired, current *Schema, tableOps []Operation, d Dialect) []Oper
 			actions[viewKey(dv)] = viewCreate
 		case cv.Materialized != dv.Materialized:
 			actions[viewKey(dv)] = viewRebuild
-		case dv.SameDefinition(d, dbName, cv):
+		case dv.SameDefinition(d, dbName, cv) && !SecurityChanges(dv, cv):
 		case dv.Materialized:
 			actions[viewKey(dv)] = viewRebuild // no CREATE OR REPLACE for materialized views
 		case dbType == "mysql" || columnsKept(cv.Columns, dv.Columns):

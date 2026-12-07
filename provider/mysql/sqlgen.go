@@ -158,13 +158,61 @@ func generateViewOp(op schema.Operation) ([]string, error) {
 		return nil, errMaterializedView
 	}
 	name := qualified(op.SchemaName, v.Name)
-	switch op.Type {
-	case schema.OpCreateView:
-		return []string{fmt.Sprintf("CREATE VIEW %s AS\n%s;", name, v.Definition)}, nil
-	case schema.OpReplaceView:
-		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s AS\n%s;", name, v.Definition)}, nil
+	if op.Type == schema.OpDropView {
+		return []string{fmt.Sprintf("DROP VIEW IF EXISTS %s;", name)}, nil
 	}
-	return []string{fmt.Sprintf("DROP VIEW IF EXISTS %s;", name)}, nil
+	options, err := viewOptions(v, op.OldView)
+	if err != nil {
+		return nil, err
+	}
+	create := "CREATE"
+	if op.Type == schema.OpReplaceView {
+		create = "CREATE OR REPLACE"
+	}
+	return []string{fmt.Sprintf("%s%s VIEW %s AS\n%s;", create, options, name, v.Definition)}, nil
+}
+
+// viewOptions returns the DEFINER and SQL SECURITY of a view cadabra creates or
+// replaces. Without them, MySQL makes the user cadabra connects as the definer and the
+// security DEFINER, which could let the readers of a view read through it what its
+// own definer, or they themselves, can't. So a view that replaces current view old
+// keeps old's definer and, unless it declares one, its SQL SECURITY. A new view gets
+// the declared SQL SECURITY, if any, and MySQL's default definer.
+func viewOptions(v, old *schema.View) (string, error) {
+	var b strings.Builder
+	security := v.SQLSecurity
+	if old != nil {
+		if old.Definer != "" {
+			definer, err := quoteAccount(old.Definer)
+			if err != nil {
+				return "", fmt.Errorf("view %q: %w", v.Name, err)
+			}
+			b.WriteString(" DEFINER = " + definer)
+		}
+		if security == "" {
+			security = old.SQLSecurity
+		}
+	}
+	switch strings.ToLower(security) {
+	case "":
+	case "definer":
+		b.WriteString(" SQL SECURITY DEFINER")
+	case "invoker":
+		b.WriteString(" SQL SECURITY INVOKER")
+	default:
+		return "", fmt.Errorf("view %q: sql_security = %q is not definer or invoker", v.Name, security)
+	}
+	return b.String(), nil
+}
+
+// quoteAccount quotes a MySQL account written as user@host, as information_schema
+// reports a definer, as 'user'@'host'. The host follows the last @.
+func quoteAccount(account string) (string, error) {
+	i := strings.LastIndex(account, "@")
+	if i < 0 {
+		return "", fmt.Errorf("definer %q is not an account (user@host)", account)
+	}
+	return quoteString(account[:i]) + "@" + quoteString(account[i+1:]), nil
 }
 
 // errMaterializedView is returned for a materialized view, which validation rejects on

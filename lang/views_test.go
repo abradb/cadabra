@@ -221,3 +221,26 @@ func TestParseSQL_VersionedCommentEdges(t *testing.T) {
 		t.Errorf("warnings = %q", s.Warnings)
 	}
 }
+
+func TestParseAndWrite_ViewSQLSecurity(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+view "v" {
+  as           = "select 1 AS x"
+  sql_security = "INVOKER"
+}
+`), "v.cadabra")
+	if err != nil || s.Views[0].SQLSecurity != "invoker" {
+		t.Fatalf("%v %+v", err, s.Views)
+	}
+	var b bytes.Buffer
+	WriteSchema(s, &b)
+	if !strings.Contains(b.String(), `sql_security = "invoker"`) {
+		t.Errorf("output:\n%s", b.String())
+	}
+	s.Views[0].SQLSecurity = "definer"
+	b.Reset()
+	WriteSchema(s, &b)
+	if strings.Contains(b.String(), "sql_security") {
+		t.Errorf("the default is left out:\n%s", b.String())
+	}
+}

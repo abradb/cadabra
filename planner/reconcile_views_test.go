@@ -256,3 +256,28 @@ func TestCheckExtensionDrops(t *testing.T) {
 		t.Errorf("output:\n%s", b.String())
 	}
 }
+
+func TestPrivilegeChanges(t *testing.T) {
+	old := &schema.View{Name: "v", SchemaName: "public", SQLSecurity: "invoker", Definer: "root@%"}
+	ops := []schema.Operation{
+		{Type: schema.OpReplaceView, View: &schema.View{Name: "v", SchemaName: "public", SQLSecurity: "definer"}, OldView: old},
+		{Type: schema.OpReplaceView, View: &schema.View{Name: "w", SchemaName: "public"}, OldView: &schema.View{Name: "w"}},
+	}
+	got := privilegeChanges(ops, "mysql")
+	if len(got) != 2 || !strings.Contains(got[0], `from invoker to definer: its query then runs with the privileges of its definer root@%`) ||
+		!strings.Contains(got[1], `replaces view "w", whose definer the state file doesn't record`) {
+		t.Errorf("changes = %q", got)
+	}
+	if w := definerWarnings(ops, "cadabra@%"); len(w) != 1 || !strings.Contains(w[0], "keeps its definer root@%") {
+		t.Errorf("warnings = %q", w)
+	}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), PrivilegeChanges: got,
+		Desired: &schema.Schema{Database: schema.DatabaseConfig{Type: "mysql"}}}
+	var b bytes.Buffer
+	FormatPlan(plan, &b)
+	if !strings.Contains(b.String(), "Warning: this plan changes whose privileges views use:") ||
+		!strings.Contains(b.String(), "sql_security: invoker -> definer, a privilege change") ||
+		len(ApplyWarnings(plan)) != 1 {
+		t.Errorf("output:\n%s", b.String())
+	}
+}
