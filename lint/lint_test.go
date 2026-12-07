@@ -93,6 +93,10 @@ table "users" {
     not_null = true
   }
   column "seq" { type = bigserial }
+  column "code" {
+    type = text
+    unique = true
+  }
   index "idx_users_age" { columns = ["age"] }
   check "age_positive" { expr = "age > 0" }
   foreign_key "fk_users_self" {
@@ -107,6 +111,7 @@ table "users" {
 		`lock/add-column-rewrite column "token" of table "users"`,
 		`safety/not-null-without-default column "level" of table "users"`,
 		`lock/add-column-rewrite column "seq" of table "users"`,
+		`lock/index-not-concurrent column "code" of table "users"`,
 		`lock/set-not-null column "email" of table "users"`,
 		`lock/index-not-concurrent column "email" of table "users"`,
 		`lock/column-type-change column "age" of table "users"`,
@@ -847,4 +852,60 @@ func TestFormat_ControlCharacters(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
+}
+
+// Operations on a table the plan creates lock nothing anyone uses yet, even when they
+// come as operations of their own.
+func TestCheckPlan_CreatedTableOperations(t *testing.T) {
+	desired := parse(t, "postgres", users)
+	tbl := desired.Tables[0]
+	ops := []schema.Operation{
+		{Type: schema.OpCreateTable, Table: "users", SchemaName: "public", TableDef: tbl},
+		{Type: schema.OpAddIndex, Table: "users", SchemaName: "public", Index: &schema.Index{Name: "i", Columns: []string{"age"}}},
+		{Type: schema.OpAddCheck, Table: "users", SchemaName: "public", Check: &schema.Check{Name: "c", Expr: "age > 0"}},
+		{Type: schema.OpAddForeignKey, Table: "users", SchemaName: "public", ForeignKey: &schema.ForeignKey{Name: "f",
+			Columns: []string{"age"}, References: "users", RefColumns: []string{"id"}}},
+		{Type: schema.OpAddPrimaryKey, Table: "users", SchemaName: "public", PrimaryKey: []string{"id"}},
+		{Type: schema.OpAddColumn, Table: "users", SchemaName: "public", Column: &schema.Column{Name: "n",
+			Type: schema.ColumnType{Generic: "integer"}, NotNull: true}},
+	}
+	for _, db := range []string{"postgres", "mysql"} {
+		desired.Database.Type = db
+		res, err := CheckPlan(Plan{Desired: desired, Current: &schema.Schema{}, Ops: ops})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range res.Findings {
+			if !strings.HasPrefix(f.Rule, "schema/") {
+				t.Errorf("%s: %s %s", db, f.Rule, f.Object)
+			}
+		}
+	}
+}
+
+// A partial index doesn't cover a foreign key: it holds only some of the rows.
+func TestCheckSchema_PartialIndexDoesNotCoverFK(t *testing.T) {
+	s := parse(t, "postgres", users+`
+table "posts" {
+  column "id" {
+    type = bigint
+    primary_key = true
+  }
+  column "user_id" { type = bigint }
+  index "idx_posts_user_live" {
+    columns = ["user_id"]
+    where   = "id > 0"
+  }
+  foreign_key "fk_posts_user" {
+    columns = ["user_id"]
+    references = "users"
+    ref_columns = ["id"]
+  }
+}
+`)
+	res, err := CheckSchema(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRules(t, res.Findings, `schema/missing-fk-index foreign key "fk_posts_user" of table "posts"`)
 }
