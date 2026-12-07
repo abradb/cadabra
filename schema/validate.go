@@ -324,14 +324,31 @@ func (v *validator) sequences(tables map[string]*Table) {
 		case findColumnIn(t, column) == nil:
 			v.add(seq.Source, "%s: owned_by names column %q, which is not a column of table %q", where, column, tableLabel(t))
 		default:
-			c := findColumnIn(t, column)
-			if c.Default != nil && strings.Contains(*c.Default, "nextval(") && strings.Contains(*c.Default, seq.Name) {
+			// The serial pattern: only the owning column's default reads from it. A
+			// sequence other defaults share is a sequence of its own.
+			readers := 0
+			for _, other := range v.s.Tables {
+				if orPublic(other.SchemaName) != orPublic(seq.SchemaName) {
+					continue
+				}
+				for _, oc := range other.Columns {
+					if readsSequence(oc, seq.Name) {
+						readers++
+					}
+				}
+			}
+			if c := findColumnIn(t, column); readsSequence(c, seq.Name) && readers == 1 {
 				v.add(seq.Source, "%s belongs to column %q of table %q, whose default reads from it, which is what a "+
 					"serial column is. Declare the column as serial or bigserial (or an identity column with generated) "+
 					"and remove the sequence block", where, column, tableLabel(t))
 			}
 		}
 	}
+}
+
+// readsSequence reports whether a column's default reads from sequence name.
+func readsSequence(c *Column, name string) bool {
+	return c.Default != nil && strings.Contains(*c.Default, "nextval(") && strings.Contains(*c.Default, name)
 }
 
 func findColumnIn(t *Table, name string) *Column {

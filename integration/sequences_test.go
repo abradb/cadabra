@@ -138,3 +138,35 @@ sequence "n" {}
 		t.Errorf("error:\n%s", err)
 	}
 }
+
+// A serial column's sequence that another column's default reads too is a sequence of
+// its own: inspect writes it, with both defaults, and the output applies to an empty
+// database and plans no changes. A file declaring the first column serial, as 0.6
+// inspect wrote it, still matches.
+func TestPostgres_SharedSerialSequence(t *testing.T) {
+	cfg := newPostgresDB(t)
+	pgExec(t, cfg, `CREATE TABLE a (id serial PRIMARY KEY);
+		CREATE TABLE b (id integer NOT NULL DEFAULT nextval('a_id_seq'))`)
+	_, out := inspectRoundTrip(t, "postgres", cfg, newPostgresDB(t), []string{"public"})
+	for _, want := range []string{`sequence "a_id_seq"`, `owned_by = "a.id"`, `default = "nextval('a_id_seq')"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("inspect output lacks %s:\n%s", want, out)
+		}
+	}
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, `
+table "a" {
+  column "id" {
+    type        = serial
+    primary_key = true
+  }
+}
+
+table "b" {
+  column "id" {
+    type        = serial
+  }
+}
+`)
+	requireNoChanges(t, plan(t, dir))
+}

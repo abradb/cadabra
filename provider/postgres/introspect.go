@@ -160,17 +160,19 @@ func (p *PostgresProvider) ExtensionDependents(name string) ([]provider.Dependen
 
 // introspectSequences reads the sequences of a schema. Sequences that are part of a
 // column are left out, as declaring the column creates them: those of identity columns,
-// and those of serial columns, which a column owns and reads its default from. So are
+// and those of serial columns, which a column owns and is the only one to read its
+// default from. A sequence that the column owning it shares with other columns'
+// defaults is read, so that inspect output creates it for all of them. So are
 // sequences that belong to an extension.
 func (p *PostgresProvider) introspectSequences(ctx context.Context, schemaName string, warnings *[]string) ([]*schema.Sequence, error) {
 	rows, err := p.conn.Query(ctx,
 		`SELECT c.relname, format_type(s.seqtypid, NULL), s.seqstart, s.seqincrement, s.seqmin, s.seqmax,
-		        s.seqcache, s.seqcycle, COALESCE(o.relname, ''), COALESCE(o.attname, '')
+		        s.seqcache, s.seqcycle, COALESCE(o.relname, ''), COALESCE(o.attname, ''), COALESCE(o.is_table, true)
 		 FROM pg_sequence s
 		 JOIN pg_class c ON c.oid = s.seqrelid
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
 		 LEFT JOIN LATERAL (
-		   SELECT t.relname, a.attname, d.refobjid, d.refobjsubid
+		   SELECT t.relname, a.attname, d.refobjid, d.refobjsubid, t.relkind IN ('r', 'p') AS is_table
 		   FROM pg_depend d
 		   JOIN pg_class t ON t.oid = d.refobjid
 		   JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
@@ -179,10 +181,12 @@ func (p *PostgresProvider) introspectSequences(ctx context.Context, schemaName s
 		 WHERE n.nspname = $1
 		   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
 		                   AND d.deptype IN ('i', 'e'))
-		   AND NOT EXISTS (SELECT 1 FROM pg_attrdef ad
-		                   JOIN pg_depend dd ON dd.classid = 'pg_attrdef'::regclass AND dd.objid = ad.oid
-		                    AND dd.refclassid = 'pg_class'::regclass AND dd.refobjid = c.oid
-		                   WHERE ad.adrelid = o.refobjid AND ad.adnum = o.refobjsubid)
+		   AND NOT (EXISTS (SELECT 1 FROM pg_attrdef ad
+		                    JOIN pg_depend dd ON dd.classid = 'pg_attrdef'::regclass AND dd.objid = ad.oid
+		                     AND dd.refclassid = 'pg_class'::regclass AND dd.refobjid = c.oid
+		                    WHERE ad.adrelid = o.refobjid AND ad.adnum = o.refobjsubid)
+		            AND (SELECT count(*) FROM pg_depend du WHERE du.classid = 'pg_attrdef'::regclass
+		                 AND du.refclassid = 'pg_class'::regclass AND du.refobjid = c.oid) = 1)
 		 ORDER BY c.relname`, schemaName)
 	if err != nil {
 		return nil, err
@@ -193,13 +197,19 @@ func (p *PostgresProvider) introspectSequences(ctx context.Context, schemaName s
 		var (
 			name, typ, table, column                    string
 			start, increment, minValue, maxValue, cache int64
-			cycle                                       bool
+			cycle, ownerIsTable                         bool
 		)
-		if err := rows.Scan(&name, &typ, &start, &increment, &minValue, &maxValue, &cache, &cycle, &table, &column); err != nil {
+		if err := rows.Scan(&name, &typ, &start, &increment, &minValue, &maxValue, &cache, &cycle, &table, &column,
+			&ownerIsTable); err != nil {
 			return nil, err
 		}
 		seq := &schema.Sequence{Name: name, SchemaName: schemaName, Type: typ, Start: &start, Increment: &increment,
 			MinValue: &minValue, MaxValue: &maxValue, Cache: &cache, Cycle: cycle}
+		if table != "" && !ownerIsTable {
+			*warnings = append(*warnings, fmt.Sprintf("sequence %q belongs to column %q of %q, which isn't a table cadabra "+
+				"reads, so it is written without an owner", seq.Label(), column, table))
+			table = ""
+		}
 		if table != "" {
 			seq.OwnedBy = table + "." + column
 			if _, _, ok := schema.SplitOwnedBy(seq.OwnedBy); !ok || strings.Contains(table, ".") {
@@ -432,7 +442,9 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 		                JOIN pg_depend dd ON dd.classid = 'pg_attrdef'::regclass AND dd.objid = d.oid
 		                 AND dd.refclassid = 'pg_class'::regclass AND dd.refobjid = ds.objid
 		                WHERE ds.classid = 'pg_class'::regclass AND ds.refclassid = 'pg_class'::regclass
-		                  AND ds.refobjid = a.attrelid AND ds.refobjsubid = a.attnum AND ds.deptype = 'a')
+		                  AND ds.refobjid = a.attrelid AND ds.refobjsubid = a.attnum AND ds.deptype = 'a'
+		                  AND (SELECT count(*) FROM pg_depend du WHERE du.classid = 'pg_attrdef'::regclass
+		                       AND du.refclassid = 'pg_class'::regclass AND du.refobjid = ds.objid) = 1)
 		 FROM pg_attribute a
 		 JOIN pg_class c ON c.oid = a.attrelid
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -497,8 +509,9 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 		switch {
 		case colDefault != nil && IsSerialType(*colDefault) && ownSequence &&
 			(formatted == "integer" || formatted == "bigint" || formatted == "smallint"):
-			// A serial column: its default reads from the sequence it owns. A default that
-			// reads from another sequence, such as a declared one, is read as written.
+			// A serial column: its default reads from the sequence it owns, which no other
+			// default reads from. A default that reads from another sequence, such as a
+			// declared one, or from one other columns share, is read as written.
 			switch formatted {
 			case "integer":
 				col.Type = schema.ColumnType{Generic: "serial"}

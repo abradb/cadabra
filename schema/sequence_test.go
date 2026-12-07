@@ -113,3 +113,24 @@ func TestValidate_Sequences(t *testing.T) {
 		t.Errorf("mysql: %v", err)
 	}
 }
+
+// A sequence owned by a column whose default reads from it is a serial column, unless
+// another column's default reads from it too.
+func TestValidate_SharedSequenceOwner(t *testing.T) {
+	def := "nextval('a_id_seq')"
+	s := &Schema{
+		Database: DatabaseConfig{Type: "postgres"},
+		Tables: []*Table{
+			{Name: "a", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}, Default: &def}}},
+			{Name: "b", SchemaName: "public", Columns: []*Column{{Name: "id", Type: ColumnType{Generic: "integer"}, Default: &def}}},
+		},
+		Sequences: []*Sequence{{Name: "a_id_seq", SchemaName: "public", OwnedBy: "a.id"}},
+	}
+	if err := Validate(s); err != nil {
+		t.Errorf("a shared sequence: %v", err)
+	}
+	s.Tables = s.Tables[:1]
+	if err := Validate(s); err == nil || !strings.Contains(err.Error(), "which is what a serial column is") {
+		t.Errorf("err = %v", err)
+	}
+}
