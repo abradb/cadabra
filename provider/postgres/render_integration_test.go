@@ -136,8 +136,10 @@ func TestRenderExpressions_ViewQueries(t *testing.T) {
 	if got[2].Err == nil || !strings.Contains(got[2].Err.Error(), "not sent") || got[3].Err == nil {
 		t.Errorf("second statement / unbalanced: %+v, %+v", got[2], got[3])
 	}
-	want := "SELECT id, status FROM render_rows WHERE status::text = ANY (ARRAY['a'::character varying, 'b'::character varying]::text[])"
-	if got[4].Err != nil || got[4].Definition != want || len(got[4].Columns) != 2 || got[4].Columns[1].Type != "character varying(10)" {
+	// PostgreSQL 15 qualifies the columns with the table's name; later versions don't.
+	want := "status::text = ANY (ARRAY['a'::character varying, 'b'::character varying]::text[])"
+	if got[4].Err != nil || !strings.HasSuffix(got[4].Definition, want) || strings.Contains(got[4].Definition, "\n") ||
+		len(got[4].Columns) != 2 || got[4].Columns[1].Type != "character varying(10)" {
 		t.Errorf("rendering: %+v", got[4])
 	}
 	if got[5].Err == nil || !got[5].Missing {
