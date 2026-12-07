@@ -321,6 +321,15 @@ table "users" {
   column "age" { type = integer }
   column "status" { type = native("enum('a','b')") }
   column "kind" { type = native("enum('a','b')") }
+  column "virt" {
+    type = bigint
+    computed = "id * 3"
+  }
+  column "stot" {
+    type = bigint
+    computed = "id * 2"
+    stored = true
+  }
 }
 table "posts" {
   column "id" {
@@ -355,6 +364,15 @@ table "users" {
     stored = true
   }
   column "virt" {
+    type = bigint
+    computed = "id * 4"
+  }
+  column "stot" {
+    type = bigint
+    computed = "id * 5"
+    stored = true
+  }
+  column "virt2" {
     type = integer
     computed = "age * 3"
   }
@@ -390,7 +408,8 @@ func TestMySQL_Lint_AlgorithmsMatchServer(t *testing.T) {
 
 	db := mysqlOpen(t, cfg)
 	defer db.Close()
-	if _, err := db.Exec("INSERT INTO users VALUES (1, 'a@b.c', 'n', 'l', 30, 'a', 'b'), (2, 'd@e.f', 'm', 'k', 40, 'b', 'a')"); err != nil {
+	if _, err := db.Exec("INSERT INTO users (id, email, name, latin, age, status, kind) VALUES " +
+		"(1, 'a@b.c', 'n', 'l', 30, 'a', 'b'), (2, 'd@e.f', 'm', 'k', 40, 'b', 'a')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("INSERT INTO posts VALUES (1, 1)"); err != nil {
@@ -428,7 +447,7 @@ func TestMySQL_Lint_AlgorithmsMatchServer(t *testing.T) {
 		t.Errorf("lint reports copies or locks for %q, MySQL refused ALGORITHM=INPLACE, LOCK=NONE for %q\nSQL:\n%s", got, want,
 			strings.Join(change.SQL, "\n"))
 	}
-	if expected := "age_positive,fk_posts_user,kind,name,total"; got != expected {
+	if expected := "age_positive,fk_posts_user,kind,name,stot,total,virt"; got != expected {
 		t.Errorf("lint reports copies or locks for %q, want %q", got, expected)
 	}
 	if r := lintRules(change); !r["safety/not-null-without-default"] || r["lock/index-not-concurrent"] {

@@ -216,8 +216,11 @@ func (c *checker) alterColumn(op schema.Operation, current *schema.Table, d sche
 
 	if c.dbType == "mysql" {
 		from, to := old.DeclaredCharset(), new.DeclaredCharset()
-		computedChanges := new.Computed != nil && new.Stored &&
-			(old.Computed == nil || !schema.ExprEqualIn(d, *old.Computed, *new.Computed))
+		// A new expression, stored or virtual, or a plain column becoming stored computed.
+		// (Adding a virtual column is INSTANT, and a plain column becoming a virtual one is
+		// dropped and added back.)
+		computedChanges := new.Computed != nil &&
+			(old.Computed == nil && new.Stored || old.Computed != nil && !schema.ExprEqualIn(d, *old.Computed, *new.Computed))
 		switch {
 		case old.Type.Equal(new.Type) && from != "" && to != "" && !strings.EqualFold(from, to):
 			f := c.opFinding("lock/column-type-change", op)
@@ -228,7 +231,7 @@ func (c *checker) alterColumn(op schema.Operation, current *schema.Table, d sche
 			c.report(f)
 		case computedChanges:
 			f := c.opFinding("lock/column-type-change", op)
-			f.Message = "MySQL changes how a stored computed column is computed by copying the table " +
+			f.Message = "MySQL changes how a computed column is computed, stored or virtual, by copying the table " +
 				"(ALGORITHM=COPY), which blocks writes to it until the copy is done."
 			f.Fix = "Apply in a maintenance window, or with an online schema change tool."
 			c.report(f)

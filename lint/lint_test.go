@@ -133,6 +133,16 @@ table "users" {
   column "age" { type = integer }
   column "status" { type = native("enum('a','b')") }
   column "kind" { type = native("enum('a','b')") }
+  column "virt" {
+    type = bigint
+    computed = "id * 3"
+  }
+  column "stot" {
+    type = bigint
+    computed = "id * 2"
+    stored = true
+  }
+  column "plain" { type = bigint }
 }
 `
 	desired := `
@@ -149,6 +159,20 @@ table "users" {
   }
   column "status" { type = native("enum('a','b','c')") }
   column "kind" { type = native("enum('b','a')") }
+  column "virt" {
+    type = bigint
+    computed = "id * 4"
+  }
+  column "stot" {
+    type = bigint
+    computed = "id * 5"
+    stored = true
+  }
+  column "plain" {
+    type = bigint
+    computed = "id * 6"
+    stored = true
+  }
   column "total" {
     type = integer
     computed = "age * 2"
@@ -180,6 +204,9 @@ table "users" {
 		`lock/column-type-change column "name" of table "users"`,
 		`lock/column-type-change column "age" of table "users"`,
 		`lock/column-type-change column "kind" of table "users"`,
+		`lock/column-type-change column "virt" of table "users"`,
+		`lock/column-type-change column "stot" of table "users"`,
+		`lock/column-type-change column "plain" of table "users"`,
 		`lock/add-check check "age_positive" of table "users"`,
 	)
 }
