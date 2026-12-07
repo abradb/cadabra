@@ -11,7 +11,7 @@ Atlas paywalls views, triggers, functions, linting, and visualization behind $9/
 
 ## Features
 
-- **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, identity columns and computed columns
+- **Declarative schemas** with tables, columns, indexes, foreign keys, check constraints, enums, comments, identity columns, computed columns, views, and on PostgreSQL materialized views, sequences and extensions
 - **Multi-database** support for PostgreSQL (15+) and MySQL (8.4+) with a generic type system, tested in CI against every supported version
 - **Terraform-style workflow** where `plan` shows a colored diff and `apply` executes it
 - **Reverse engineering** with `cadabra inspect` to introspect an existing database into `.cadabra` files
@@ -235,7 +235,7 @@ table "posts" {
 }
 ```
 
-Column `default` values, column `computed` expressions, check `expr` values, index `where` predicates and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
+Column `default` values, column `computed` expressions, check `expr` values, index `where` predicates, view and materialized view queries (`as`) and `native("...")` types are raw SQL that cadabra writes into the generated DDL as is, so review `.cadabra` files like code.
 
 Check `expr` values and index `where` predicates are compared with the database's own rendering of them, which differs from what you wrote (PostgreSQL stores `status IN ('a', 'b')` as `status = ANY (ARRAY['a', 'b'])`, MySQL lower-cases keywords). cadabra ignores differences in case, spacing and parentheses (but not inside string literals or quoted names such as `"Status"`; on MySQL, where double quotes delimit a string unless the server's `sql_mode` has `ANSI_QUOTES`, `"active"` is the string `'active'`, and with `NO_BACKSLASH_ESCAPES` a backslash in a string is a backslash), the usual rewrites (`!=`, `LIKE`, `IN`) and the casts PostgreSQL adds to literals and to text columns. Other casts, such as `price::integer`, are compared, and dollar-quoted (`$$...$$`) and escape (`E'...'`) strings are compared exactly, as plain strings are. On PostgreSQL, when the text still differs, `plan` asks the database how it would store the declared expression, on an empty temporary copy of the table in a transaction that is rolled back, and plans a change only if the two really differ. PostgreSQL evaluates the constant parts of an expression (immutable functions with constant arguments) when it stores it, so this runs with a 5 second statement timeout and a 2 second lock timeout. An expression whose parentheses don't balance, or that contains `;`, `--`, `/*` or `$` outside string literals, is not sent at all. If the database can't render an expression for any of these reasons, or another (for example on a read-only connection), `plan` warns and the difference is planned as a change. Writing expressions the way `cadabra inspect` prints them avoids all of this.
 
@@ -259,7 +259,7 @@ On PostgreSQL computed columns must be stored. On MySQL, leaving out `stored` ma
 
 The database stores the expression in its own form: PostgreSQL adds casts and parentheses (`price * quantity` on an `integer` and a `numeric` column becomes `price * (quantity)::numeric`), and MySQL adds parentheses and backticks. cadabra ignores the same differences as for check expressions, but doesn't ask the database to compare computed expressions, so write them the way `cadabra inspect` prints them. Otherwise `plan` warns that the expression differs and plans to change the column every time.
 
-Some changes can't be made in place, so cadabra drops the column and adds it back: on PostgreSQL a new expression or a plain column becoming computed, and on MySQL a change between stored and virtual, or a plain column becoming or ceasing to be virtual. The indexes, keys, foreign keys and checks that use the column are dropped and added back with it. `plan` flags this as a change that can lose data. Views that use the column, and on MySQL other computed columns, aren't rebuilt, as cadabra doesn't manage views. PostgreSQL refuses to drop a column a view uses, so `plan` looks up the views that use each column it would drop and fails, naming them: drop them (and the views that use them) before applying, and create them again afterwards. It does the same for a plain column that is dropped or changes type, and for a table that is dropped. MySQL allows it, and a view that uses the column fails when read until the column is added back (or for good, for a dropped column or table), so `plan` warns, naming the views. `plan` looks the views up only when it reads the database: with `--state-file`, `--state-file-fallback` (when it uses the state file) or `--sql-only`, it can't, and a PostgreSQL apply that a view blocks fails and changes nothing. MySQL refuses to drop a column another computed column uses. Other changes are made in place: on PostgreSQL a computed column becoming a plain one, which keeps its values, and on MySQL a new expression, or a plain column becoming stored computed (which replaces its values) and back. A computed column that becomes a plain one is flagged too, since its values stop following the columns they were computed from (a virtual one on MySQL is added back empty), and `plan` warns in case the column was meant to stay computed.
+Some changes can't be made in place, so cadabra drops the column and adds it back: on PostgreSQL a new expression or a plain column becoming computed, and on MySQL a change between stored and virtual, or a plain column becoming or ceasing to be virtual. The indexes, keys, foreign keys and checks that use the column are dropped and added back with it. `plan` flags this as a change that can lose data. On PostgreSQL, the views your files declare that use the column are dropped before the change and created again after it (see [Views](#views)); on MySQL other computed columns that use it aren't rebuilt. PostgreSQL refuses to drop a column a view uses, so for views your files don't declare, `plan` looks up the views that use each column it would drop and fails, naming them: drop them (and the views that use them) before applying, and create them again afterwards, or declare them. It does the same for a plain column that is dropped or changes type, and for a table that is dropped. MySQL allows it, and a view that uses the column fails when read until the column is added back (or for good, for a dropped column or table), so `plan` warns, naming the views. `plan` looks the views up only when it reads the database: with `--state-file`, `--state-file-fallback` (when it uses the state file) or `--sql-only`, it can't, and a PostgreSQL apply that a view blocks fails and changes nothing. MySQL refuses to drop a column another computed column uses. Other changes are made in place: on PostgreSQL a computed column becoming a plain one, which keeps its values, and on MySQL a new expression, or a plain column becoming stored computed (which replaces its values) and back. A computed column that becomes a plain one is flagged too, since its values stop following the columns they were computed from (a virtual one on MySQL is added back empty), and `plan` warns in case the column was meant to stay computed.
 
 #### MySQL column and table options
 
@@ -315,6 +315,100 @@ A table's `schema` defaults to `public`. On MySQL, which has no schemas inside a
 When a schema that a declared table or enum is in doesn't exist, `plan` shows it and `apply` creates it first, with `CREATE SCHEMA IF NOT EXISTS` (on MySQL, `CREATE DATABASE IF NOT EXISTS`, with the server's default character set). This needs the privilege to create schemas (on MySQL, to create databases). cadabra never drops a schema or database: one left empty by removing its tables and enums stays. Every schema a table or enum is declared in is read by `plan`, so enums and tables found there that aren't declared are planned to be dropped.
 
 Earlier versions of cadabra ignored a MySQL table's `schema` when creating it, so such a table was created in the `db` block's database and planned again on every run. If your MySQL schema files set `schema` to anything other than `public` or the `db` block's database name, check the first plan after upgrading: cadabra now creates and changes those tables in the database named by `schema`, and the user in the `db` block needs privileges on it.
+
+#### Views
+
+A `view` block declares a view by its query, in `as`:
+
+```hcl
+view "active_users" {
+  as = "SELECT id, email FROM users WHERE status = 'active'"
+}
+
+view "big_spenders" {
+  schema = "reports"
+  as     = <<-EOT
+    SELECT u.id, sum(o.total) AS spent
+    FROM active_users u JOIN orders o ON o.user_id = u.id
+    GROUP BY u.id
+  EOT
+}
+```
+
+The query is raw SQL, like a `default`. Name the view's columns in the query (`AS spent`): a column list (`CREATE VIEW v (a, b)`), options such as `security_barrier` and `WITH CHECK OPTION` can't be declared, and `inspect` warns about views that have them. On PostgreSQL, unqualified names in the query are found on the `search_path` when the view is created, and on MySQL in the `db` block's database, so qualify names in other schemas (databases).
+
+`plan` creates each view after the views it uses and drops each before them, whatever order the files declare them in. Which views a view uses comes from the database's catalog for existing views, and otherwise from the names its query mentions.
+
+A changed view is replaced with `CREATE OR REPLACE VIEW`. PostgreSQL allows that only when the view keeps its columns (names and types, in order) and adds any new ones at the end, so otherwise `plan` drops the view and creates it again, together with the views that use it, and says so. Privileges granted on a view that is dropped and created again are lost: grant them again after applying. On PostgreSQL, a view your files declare that uses a column the plan drops or changes the type of, or a table or view it drops, is also dropped before that change and created again after it, which PostgreSQL would otherwise refuse.
+
+Databases store a view's query in their own form, not as written: PostgreSQL adds casts and parentheses, writes `IN (...)` as `= ANY (ARRAY[...])` and puts each column on a line; MySQL qualifies every column with its table and database and adds an alias to each. cadabra ignores differences in spacing, comments, a trailing `;` and the case of keywords (and on PostgreSQL of unquoted names), and on MySQL backticks around plain names, the `db` block's database name before a table and how string literals are quoted. When the text still differs:
+
+- **On PostgreSQL**, `plan` asks the database how it would store the declared query: it creates it as a temporary view in a transaction it rolls back, with the same checks and timeouts as for expressions (see [SECURITY.md](SECURITY.md)), and compares that with the stored query (rendering both again where PostgreSQL's own output doesn't come back unchanged). Creating a view doesn't run its query, and PostgreSQL rejects a view whose `WITH` changes data. The rendering also gives the new query's columns, which decide between replacing and recreating the view. A query that has `;`, `--`, `/*` or `$` outside string literals, or that can't be rendered for another reason (for example on a read-only connection), is planned to be replaced, with a warning. One that uses a column or table this plan adds is planned to be dropped and created again.
+- **On MySQL**, `plan` runs no DDL at all, as MySQL commits every DDL statement. A query written differently from how MySQL stores it is planned to be replaced on every run, with a warning saying so ("written differently from how MySQL stores it"). Replacing a view on MySQL changes only the view (its definer becomes the user cadabra connects as), but the plan never shows "No changes". Write the query as `cadabra inspect` prints it, e.g. `select users.id AS id,users.email AS email from users where (users.status = 'active')`, and it plans no changes.
+
+#### Materialized views (PostgreSQL)
+
+```hcl
+materialized_view "monthly_totals" {
+  as        = "SELECT date_trunc('month', created_at) AS month, sum(total) AS total FROM orders GROUP BY 1"
+  with_data = true # the default; false creates it empty, to be filled by REFRESH MATERIALIZED VIEW
+
+  index "monthly_totals_month" {
+    columns = ["month"]
+    unique  = true
+  }
+}
+```
+
+A materialized view can't be changed in place, so a new query drops it and creates it again, which runs its query to fill it again (or, with `with_data = false`, leaves it empty), while queries that read it wait. `plan` flags this, and dropping one, as changes that lose the rows it stores. `with_data` applies when cadabra creates the view and isn't compared, as `REFRESH MATERIALIZED VIEW` changes it. Its `index` blocks take the same attributes as a table's, and a change to them only adds or drops indexes. Queries are compared as for views. MySQL has no materialized views, so `validate` rejects them there.
+
+#### Sequences (PostgreSQL)
+
+```hcl
+sequence "order_number" {
+  start     = 1000
+  max_value = 999999
+}
+
+table "orders" {
+  column "number" {
+    type    = bigint
+    default = "nextval('order_number')"
+  }
+}
+```
+
+A sequence takes `schema`, `type` (`smallint`, `integer` or `bigint`, the default), `start`, `increment`, `min_value`, `max_value`, `cache`, `cycle` and `owned_by` (`"table.column"` of a table in its schema: dropping the column or table drops the sequence). Settings left out take PostgreSQL's defaults, and `inspect` writes only the others.
+
+A changed sequence is altered in place and keeps its current value: cadabra never restarts a sequence (`start` only sets the value `ALTER SEQUENCE ... RESTART` goes back to), and `plan` warns when it changes how a sequence numbers. If the current value is outside new bounds, PostgreSQL refuses the change and the apply rolls back. To restart a sequence, run `ALTER SEQUENCE ... RESTART` yourself. Dropping a sequence is flagged, as its current value is lost.
+
+The sequences of `serial` and identity columns are part of the column, so they aren't read as sequences, and a sequence can't be declared as owned by a column whose default reads from it: declare that column `serial` or `bigserial`. A column whose default reads from another sequence is read with its type and default, `default = "nextval('order_number')"`. MySQL has no sequences, so `validate` rejects them there; use an `AUTO_INCREMENT` column (`serial`, `bigserial` or `generated = "by_default"`).
+
+#### Extensions (PostgreSQL)
+
+```hcl
+extension "pgcrypto" {}
+
+extension "uuid-ossp" {
+  schema  = "extensions"
+  version = "1.1"
+}
+```
+
+`apply` creates a missing extension with `CREATE EXTENSION IF NOT EXISTS`, before the types, tables and views that may use it (and after creating its schema), and updates it to a declared `version` with `ALTER EXTENSION ... UPDATE TO`. A declared `schema` moves it with `ALTER EXTENSION ... SET SCHEMA`, which PostgreSQL allows only for some extensions. `schema` and `version` are compared only when declared. Creating an extension needs the privileges PostgreSQL asks for it.
+
+Dropping an extension drops the functions, types and other objects it installed, so `plan` flags it. cadabra never drops an extension with `CASCADE`: it drops it after the tables, columns and views the plan drops, and before the extensions it needs, and `plan` reads the catalog for other objects that still use it, failing and naming them if there are any. `inspect` leaves out `plpgsql`, which every database has. MySQL has no extensions, so `validate` rejects them there.
+
+#### Which objects cadabra manages
+
+cadabra drops what your files don't declare only where they declare that kind of object, so that files written for older versions, and projects that manage only some objects, don't drop the rest:
+
+- **Tables and enums** in the schemas your files declare a table or enum in (files that declare nothing at all manage `public`, as before).
+- **Views** in the schemas your files declare a view in, and **materialized views** in the schemas they declare a materialized view in.
+- **Sequences** in the schemas your files declare a sequence in.
+- **Extensions** in the whole database, once your files declare one.
+
+Other objects are left alone, and `plan` still reads the views it doesn't manage to stop a change they would block. The other side of this rule: removing the last view (or sequence) a schema declares leaves it in the database, as cadabra then no longer manages that schema's views. Drop it by hand, or keep declaring another one there.
 
 #### Foreign keys
 
@@ -453,7 +547,7 @@ Flags:
 - `--out <file>` saves the plan to a file
 - `--state-file-fallback` plans against `.dbstate/state.json` if the database can't be reached (see [State Management](#state-management))
 
-Changes that delete data, or can lose it, are marked in the plan and listed in a warning after the summary: dropped tables and columns, and column type changes that can truncate, round or reject existing values (e.g. `varchar(255)` to `varchar(50)`, `bigint` to `integer`, or any change to or from a `native()` type). Changes that keep every value are not: a wider integer type, `integer` or `smallint` to `double` or to a `numeric` with enough digits before the point, `float` to `double`, a longer or unlimited `varchar` or `text`, a `numeric` with at least as many digits on each side of the point, a time or timestamp with at least as many fractional digits (a timestamp without a precision has 6 on PostgreSQL and 0 on MySQL), and adding values to a MySQL enum. `json` to `jsonb` is flagged, since `jsonb` drops duplicate keys. In `--format-json` output they are in the `destructive` list.
+Changes that delete data, or can lose it, are marked in the plan and listed in a warning after the summary: dropped tables and columns, dropped or rebuilt materialized views, dropped sequences and extensions, and column type changes that can truncate, round or reject existing values (e.g. `varchar(255)` to `varchar(50)`, `bigint` to `integer`, or any change to or from a `native()` type). Changes that keep every value are not: a wider integer type, `integer` or `smallint` to `double` or to a `numeric` with enough digits before the point, `float` to `double`, a longer or unlimited `varchar` or `text`, a `numeric` with at least as many digits on each side of the point, a time or timestamp with at least as many fractional digits (a timestamp without a precision has 6 on PostgreSQL and 0 on MySQL), and adding values to a MySQL enum. `json` to `jsonb` is flagged, since `jsonb` drops duplicate keys. In `--format-json` output they are in the `destructive` list.
 
 On PostgreSQL, most type changes use PostgreSQL's own conversion, which fails on a value that doesn't fit (a string too long for a shorter `varchar`, a number too large for `integer`), so a failed apply is rolled back and nothing changes. For changes PostgreSQL has no automatic conversion for, cadabra converts explicitly only where the conversion is strict, so invalid data still makes the apply fail and roll back: from a string type to `integer`, `smallint`, `bigint`, `numeric` without a precision, `boolean`, `uuid`, `json`, `native("inet")`, `native("cidr")` or an enum. It refuses the others when planning, because an explicit conversion would change data without an error: from a string to `numeric` with a precision or scale (rounds), `float` or `double` (rounds), `date` (drops a time of day), `time`, `timestamp` or `timestamptz` (drops or assumes a time zone), `jsonb` (drops duplicate keys) or `bytea` (reads backslash escapes), and between integer types and `boolean`. Make such a change by hand: add a new column, fill it with an explicit expression, then drop the old column and rename the new one.
 
@@ -486,6 +580,8 @@ cadabra inspect --url "postgres://..." --schemas "public,analytics"
 
 Types without a generic equivalent are written as `native("...")`, e.g. `native("integer[]")` or `native("int unsigned")`.
 
+`inspect` writes views, materialized views (with their indexes), sequences and extensions too, each query as the database stores it. On PostgreSQL it writes a query in the form PostgreSQL stores unchanged, so `inspect` reads the same from a database built from its output: it asks the database for this the way `plan` compares queries, in a transaction it rolls back. On MySQL it leaves out the database name and backticks that aren't needed, so the output applies to a database of another name.
+
 Some indexes can't be declared in an `index` block: indexes on expressions (e.g. `lower(email)`), non-B-tree indexes (GIN, GiST, FULLTEXT, ...), and indexes with `INCLUDE` columns, `DESC` columns, prefix lengths or non-default operator classes or collations. `inspect` leaves them out and prints a warning to stderr. `plan` and `apply` never drop or change them, and declaring an index with the same name is an error. Virtual computed columns on PostgreSQL 18 and later are written as plain columns, with a warning.
 
 ### `cadabra convert`
@@ -503,7 +599,7 @@ pg_dump --schema-only mydb | cadabra convert -
 cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(255))"
 ```
 
-`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from their own sequence become `serial` or `bigserial`. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements. Views, functions, triggers, indexes on expressions and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
+`convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW` (with `REFRESH MATERIALIZED VIEW` and its indexes), `CREATE SEQUENCE` with `ALTER SEQUENCE ... OWNED BY`, `CREATE EXTENSION`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from a sequence they own become `serial` or `bigserial`, and the sequence is left out. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again; it reads the views mysqldump writes inside `/*!50001 ... */` comments. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements. Functions, triggers, indexes on expressions, views with a column list or check option and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
 
 ## Global Flags
 
@@ -524,6 +620,16 @@ The state file is automatically updated after `apply` when `--state-file` is set
 If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 
 Don't use `--state-file-fallback` in CI: the warning goes to stderr and `plan` still exits 0, so an unreachable database would give a passing plan against a state file that may be out of date.
+
+## Upgrading from 0.6
+
+Changes after 0.6 that can show up in your files or plans:
+
+- **Views, materialized views, sequences and extensions.** cadabra now manages them, but only where your files declare one (see [Which objects cadabra manages](#which-objects-cadabra-manages)). Files written for 0.6 declare none, so they plan no changes for the ones your database has. Once you declare a view in a schema, the views of that schema that your files don't declare are planned to be dropped, and the same goes for materialized views, sequences and (for the whole database) extensions: run `cadabra inspect` and copy the blocks of the ones you want to keep. A plan that only reads more schemas, for views or sequences declared elsewhere, drops no tables there.
+- **Views on PostgreSQL.** A plan that drops or retypes a column a declared view uses now drops the view and creates it again around the change, instead of failing. Views your files don't declare still make the plan fail, naming them, as in 0.6.
+- **Sequence defaults.** 0.6 read any integer column whose default reads from a sequence as `serial`, also when the sequence wasn't the column's own, and `inspect` wrote it so. Such a column is now read with its type and default, e.g. `type = bigint` and `default = "nextval('order_number')"`, and `inspect` writes that and a `sequence` block. A file that declares it `serial`, as 0.6 wrote it, still plans no change.
+- **`inspect` on PostgreSQL** creates temporary views in a transaction it rolls back, to write view queries in a form PostgreSQL stores unchanged (see above). On a read-only connection it writes them as read.
+- **State files** record views, sequences and extensions. Older versions ignore them, and read the files as before.
 
 ## Upgrading from 0.5
 
