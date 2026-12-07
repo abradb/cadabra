@@ -6,12 +6,16 @@ import (
 	"os"
 	"strings"
 
+	"github.com/abradb/cadabra/lint"
 	"github.com/abradb/cadabra/planner"
 	"github.com/abradb/cadabra/state"
 	"github.com/spf13/cobra"
 )
 
-var autoApprove bool
+var (
+	autoApprove     bool
+	applyLintFailOn string
+)
 
 var applyCmd = &cobra.Command{
 	Use:   "apply",
@@ -23,10 +27,16 @@ Shows the plan first and asks for confirmation unless --auto-approve is set.`,
 
 func init() {
 	applyCmd.Flags().BoolVar(&autoApprove, "auto-approve", false, "skip confirmation prompt")
+	applyCmd.Flags().StringVar(&applyLintFailOn, "lint-fail-on", "none",
+		"refuse to apply when lint finds problems of this severity or worse: error, warning or none")
 	rootCmd.AddCommand(applyCmd)
 }
 
 func runApply(cmd *cobra.Command, args []string) error {
+	failOn, err := lint.ParseFailOn(applyLintFailOn)
+	if err != nil {
+		return usageError{fmt.Errorf("--lint-fail-on: %w", err)}
+	}
 	checkInit(schemaDir)
 
 	p := &planner.Planner{
@@ -61,6 +71,9 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// with --auto-approve too.
 	planner.FormatPlan(plan, cmd.OutOrStdout())
 	planner.FormatApplyWarnings(plan, cmd.ErrOrStderr())
+	if err := plan.LintResult().Failure(failOn, "--lint-fail-on"); err != nil {
+		return fmt.Errorf("apply refused, nothing was changed: %w", err)
+	}
 
 	// Confirm
 	if !autoApprove {

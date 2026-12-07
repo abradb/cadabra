@@ -58,6 +58,9 @@ type View struct {
 
 	// Source is where the view is declared, e.g. "schema.cadabra:12", for messages.
 	Source string `json:"-"`
+
+	// LintIgnores are the lint_ignore blocks of the declaration. They are not compared.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // ViewColumn is a column of a view.

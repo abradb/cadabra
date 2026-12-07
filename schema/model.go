@@ -42,6 +42,9 @@ type Schema struct {
 	// User is the MySQL account the connection uses, as user@host, or the PostgreSQL
 	// role, set by introspection, to tell a view's or routine's definer or owner from it.
 	User string `json:"-"`
+
+	// Lint is the lint block of the schema files, nil when they have none.
+	Lint *LintConfig `json:"-"`
 }
 
 // DatabaseConfig holds the database type and connection settings.
@@ -86,6 +89,9 @@ type Table struct {
 
 	// Triggers are the table's triggers.
 	Triggers []*Trigger `json:",omitempty"`
+
+	// LintIgnores are the table's lint_ignore blocks, which apply to everything in it.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // ActualCollation returns the default collation a table has when read from a database,
@@ -151,6 +157,9 @@ type Column struct {
 	// Unique, when it was read from a database, or recorded in the state file after an
 	// apply. It is used to drop that constraint and is not compared.
 	UniqueName string `json:",omitempty"`
+
+	// LintIgnores are the column's lint_ignore blocks. They are not compared.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // ColumnType represents a column's data type, either generic (portable) or native (provider-specific).
@@ -471,6 +480,9 @@ type Index struct {
 	// which must be dropped as a constraint rather than as an index. The state file
 	// records it after an apply.
 	Constraint bool `json:",omitempty"`
+
+	// LintIgnores are the index's lint_ignore blocks. They are not compared.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // ForeignKey represents a foreign key constraint.
@@ -482,12 +494,18 @@ type ForeignKey struct {
 	RefColumns []string
 	OnDelete   string // "cascade", "set null", "restrict", "no action"
 	OnUpdate   string
+
+	// LintIgnores are the foreign key's lint_ignore blocks. They are not compared.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // Check represents a CHECK constraint on a table.
 type Check struct {
 	Name string
 	Expr string
+
+	// LintIgnores are the check's lint_ignore blocks. They are not compared.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // Enum represents a user-defined enum type.

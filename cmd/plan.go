@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 
+	"github.com/abradb/cadabra/lint"
 	"github.com/abradb/cadabra/planner"
 	"github.com/spf13/cobra"
 )
@@ -12,6 +13,7 @@ var (
 	planOutput        string
 	formatJSON        bool
 	stateFileFallback bool
+	planLintFailOn    string
 )
 
 var planCmd = &cobra.Command{
@@ -21,7 +23,11 @@ var planCmd = &cobra.Command{
 what changes would be made. No changes are applied.
 
 Use --sql-only to generate SQL without connecting to a database.
-Use --format json for machine-readable output.`,
+Use --format-json for machine-readable output.
+
+The plan is linted: changes that lock or rewrite a table, lose data, or add objects that
+break a lint rule are listed after the plan, and in the JSON's lint field. Use
+--lint-fail-on to exit with an error on them, e.g. in CI.`,
 	RunE: runPlan,
 }
 
@@ -31,10 +37,16 @@ func init() {
 	planCmd.Flags().BoolVar(&formatJSON, "format-json", false, "output plan as JSON")
 	planCmd.Flags().BoolVar(&stateFileFallback, "state-file-fallback", false,
 		"plan against .dbstate/state.json when the database can't be reached, instead of failing")
+	planCmd.Flags().StringVar(&planLintFailOn, "lint-fail-on", "none",
+		"exit with an error, after showing the plan, when lint finds problems of this severity or worse: error, warning or none")
 	rootCmd.AddCommand(planCmd)
 }
 
 func runPlan(cmd *cobra.Command, args []string) error {
+	failOn, err := lint.ParseFailOn(planLintFailOn)
+	if err != nil {
+		return usageError{fmt.Errorf("--lint-fail-on: %w", err)}
+	}
 	checkInit(schemaDir)
 
 	p := &planner.Planner{
@@ -52,7 +64,10 @@ func runPlan(cmd *cobra.Command, args []string) error {
 	}
 
 	if formatJSON {
-		return planner.FormatJSON(plan, cmd.OutOrStdout())
+		if err := planner.FormatJSON(plan, cmd.OutOrStdout()); err != nil {
+			return err
+		}
+		return plan.LintResult().Failure(failOn, "--lint-fail-on")
 	}
 
 	planner.FormatPlan(plan, cmd.OutOrStdout())
@@ -64,5 +79,5 @@ func runPlan(cmd *cobra.Command, args []string) error {
 		fmt.Printf("\nPlan saved to %s\n", planOutput)
 	}
 
-	return nil
+	return plan.LintResult().Failure(failOn, "--lint-fail-on")
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/abradb/cadabra/lang"
+	"github.com/abradb/cadabra/lint"
 	"github.com/abradb/cadabra/provider"
 	// Import providers to trigger init() registration
 	_ "github.com/abradb/cadabra/provider/mysql"
@@ -53,9 +54,13 @@ type Plan struct {
 	PrivilegeChanges []string `json:"privilege_changes,omitempty"`
 	// Transactional is set when the database runs the SQL in one transaction, so a
 	// failed apply changes nothing. MySQL can't roll back schema changes.
-	Transactional bool           `json:"transactional"`
-	Desired       *schema.Schema `json:"-"`
-	Current       *schema.Schema `json:"-"`
+	Transactional bool `json:"transactional"`
+	// Lint lists what the lint rules found in the plan's changes, and LintSuppressed
+	// what lint_ignore blocks suppressed (see the lint package).
+	Lint           []lint.Finding `json:"lint,omitempty"`
+	LintSuppressed []lint.Finding `json:"lint_suppressed,omitempty"`
+	Desired        *schema.Schema `json:"-"`
+	Current        *schema.Schema `json:"-"`
 }
 
 // PlanSummary counts the schemas the plan creates, and the tables, enums and views
@@ -120,6 +125,9 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 
 	if err := schema.Validate(desired); err != nil {
 		return nil, fmt.Errorf("invalid schema:\n%w", err)
+	}
+	if err := lint.CheckConfig(desired); err != nil {
+		return nil, fmt.Errorf("invalid lint settings:\n%w", err)
 	}
 	warnings := schema.Warnings(desired)
 
@@ -269,6 +277,13 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	// 5. Build summary
 	summary := buildSummary(ops)
 
+	// 6. Lint the changes. This only reads what plan already has.
+	lintResult, err := lint.CheckPlan(lint.Plan{Desired: desired, Current: current, Ops: ops,
+		Destructive: func(op schema.Operation) string { return destructiveChange(op, desired.Database.Type) }})
+	if err != nil {
+		return nil, fmt.Errorf("invalid lint settings:\n%w", err)
+	}
+
 	return &Plan{
 		Operations:  ops,
 		SQL:         sqlStmts,
@@ -279,10 +294,17 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 		PrivilegeChanges: append(append(privilegeChanges(ops, desired.Database.Type),
 			routinePrivilegeChanges(ops, desired.Database.Type, current.User)...),
 			triggerPrivilegeChanges(ops, desired.Database.Type)...),
-		Transactional: transactional,
-		Desired:       desired,
-		Current:       current,
+		Transactional:  transactional,
+		Lint:           lintResult.Findings,
+		LintSuppressed: lintResult.Suppressed,
+		Desired:        desired,
+		Current:        current,
 	}, nil
+}
+
+// LintResult returns what the lint rules found in the plan's changes.
+func (p *Plan) LintResult() lint.Result {
+	return lint.Result{Findings: p.Lint, Suppressed: p.LintSuppressed}
 }
 
 // ApplyPlan executes the plan against the database. A plan without changes runs

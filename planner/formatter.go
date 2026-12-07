@@ -8,6 +8,7 @@ import (
 
 	"github.com/fatih/color"
 
+	"github.com/abradb/cadabra/lint"
 	"github.com/abradb/cadabra/schema"
 )
 
@@ -113,6 +114,15 @@ func FormatPlan(plan *Plan, w io.Writer) {
 		for _, c := range plan.PrivilegeChanges {
 			red.Fprintf(w, "  - %s\n", c)
 		}
+	}
+
+	// Lint findings, without repeating those shown above.
+	if len(plan.Lint) > 0 || len(plan.LintSuppressed) > 0 {
+		fmt.Fprintln(w, "")
+		lint.Format(w, plan.LintResult(), map[string]string{
+			"destructive/data-loss":        `listed under "this plan deletes data or can lose it" above`,
+			"security/definer-search-path": "shown as warnings at the top",
+		}, false)
 	}
 
 	// Show SQL

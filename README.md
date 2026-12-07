@@ -16,6 +16,7 @@ Atlas paywalls views, triggers, functions, linting, and visualization behind $9/
 - **Terraform-style workflow** where `plan` shows a colored diff and `apply` executes it
 - **Reverse engineering** with `cadabra inspect` to introspect an existing database into `.cadabra` files
 - **SQL conversion** with `cadabra convert` to turn SQL DDL into `.cadabra` format
+- **Migration linting** in every `plan`: changes that lock or rewrite a table, lose data or add a foreign key without an index, with what to do instead, and `--lint-fail-on` for CI (see [Linting](#linting))
 - **Two state modes** to introspect a live database (default) or use a local state file for offline/CI
 - **No Docker required** since it works offline with `--sql-only` and no dev database is needed
 
@@ -619,7 +620,13 @@ Initialized!
 
 ### `cadabra validate`
 
-Parse and validate all `.cadabra` files. Checks for syntax errors, unknown types and enums, columns that don't exist (in primary keys, indexes and foreign keys), foreign keys to undeclared tables or columns, duplicate tables, columns, indexes and constraints, invalid `generated`, `on_delete` and `on_update` values, and features the database in the `db` block doesn't support (e.g. partial indexes on MySQL). Each problem names the file and line of the table (and of the column, for a type cadabra doesn't know). Syntax errors give the file, line and column, and common mistakes come with a hint, e.g. an unquoted `varchar(255)`, an unquoted `enum.status`, a misspelled type keyword, `nullable = true`, single-quoted strings or an `env()` variable that isn't set. `plan` and `apply` run the same checks first.
+Parse and validate all `.cadabra` files. Checks for syntax errors, unknown types and enums, columns that don't exist (in primary keys, indexes and foreign keys), foreign keys to undeclared tables or columns, duplicate tables, columns, indexes and constraints, invalid `generated`, `on_delete` and `on_update` values, and features the database in the `db` block doesn't support (e.g. partial indexes on MySQL). Each problem names the file and line of the table (and of the column, for a type cadabra doesn't know). Syntax errors give the file, line and column, and common mistakes come with a hint, e.g. an unquoted `varchar(255)`, an unquoted `enum.status`, a misspelled type keyword, `nullable = true`, single-quoted strings or an `env()` variable that isn't set. `plan` and `apply` run the same checks first. It also checks the [`lint` block](#configuring-rules) and `lint_ignore` blocks: an unknown rule name is an error.
+
+Flags:
+
+- `--lint` also runs the [lint rules](#rules) about the declared schema on all of it, without connecting to a database, and exits with an error if one finds an error (see [Linting](#linting))
+- `--lint-fail-on error|warning|none` sets which findings make `--lint` exit with an error (default `error`)
+- `--format-json` prints the lint findings as JSON
 
 ### `cadabra plan`
 
@@ -653,6 +660,9 @@ Flags:
 - `--format-json` outputs the plan as JSON
 - `--out <file>` saves the plan to a file
 - `--state-file-fallback` plans against `.dbstate/state.json` if the database can't be reached (see [State Management](#state-management))
+- `--lint-fail-on error|warning|none` exits with an error, after showing the plan, when lint finds problems of that severity or worse (default `none`: lint findings never change the exit code)
+
+The plan is linted: after the summary, `plan` lists what the [lint rules](#linting) find in its changes, such as a type change that rewrites a table or an index built without `CONCURRENTLY`, each with what to do instead.
 
 Changes that delete data, or can lose it, are marked in the plan and listed in a warning after the summary: dropped tables and columns, dropped or rebuilt materialized views, dropped sequences and extensions, and column type changes that can truncate, round or reject existing values (e.g. `varchar(255)` to `varchar(50)`, `bigint` to `integer`, or any change to or from a `native()` type). Changes that keep every value are not: a wider integer type, `integer` or `smallint` to `double` or to a `numeric` with enough digits before the point, `float` to `double`, a longer or unlimited `varchar` or `text`, a `numeric` with at least as many digits on each side of the point, a time or timestamp with at least as many fractional digits (a timestamp without a precision has 6 on PostgreSQL and 0 on MySQL), and adding values to a MySQL enum. `json` to `jsonb` is flagged, since `jsonb` drops duplicate keys. In `--format-json` output they are in the `destructive` list.
 
@@ -668,9 +678,12 @@ If the plan deletes data or can lose it, `apply` warns about it again just befor
 
 On PostgreSQL the whole plan runs in one transaction, so if a statement fails, nothing is changed. The one exception is new enum values: PostgreSQL can't use a value in the transaction that adds it, so `apply` adds them first, in a transaction of their own, and they stay added if the rest fails. MySQL can't roll back schema changes (it commits each `CREATE`, `ALTER` and `DROP` as it runs), so on MySQL `apply` warns before it starts, runs the statements one at a time, and if one fails, lists the statements that were applied and the ones that weren't. Fix the cause and run `cadabra plan` to see what is left. Back up a MySQL database before applying changes to data you can't lose.
 
+`apply` shows the plan's lint findings too. They don't stop it, unless you ask: with `--lint-fail-on`, `apply` refuses a plan with findings of that severity or worse, before it changes anything.
+
 Flags:
 
 - `--auto-approve` skips the confirmation prompt
+- `--lint-fail-on error|warning|none` refuses to apply a plan with lint findings of that severity or worse (default `none`)
 
 ### `cadabra inspect`
 
@@ -710,6 +723,126 @@ cadabra convert --sql "CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(
 
 `convert` reads `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW` (with `REFRESH MATERIALIZED VIEW` and its indexes), `CREATE SEQUENCE` with `ALTER SEQUENCE ... OWNED BY`, `CREATE EXTENSION`, `COMMENT ON COLUMN` and the `ALTER TABLE` statements `pg_dump` writes: `ADD CONSTRAINT` (primary key, unique, foreign key and check), `ADD COLUMN` and `ALTER COLUMN ... SET DEFAULT` / `ADD GENERATED ... AS IDENTITY`. Columns filled from a sequence they own become `serial` or `bigserial`, and the sequence is left out. From `mysqldump --no-data` output it reads `AUTO_INCREMENT`, computed columns, `ON UPDATE CURRENT_TIMESTAMP` and table and column character sets and collations, and leaves out the index MySQL creates for a foreign key, which the foreign key creates again; it reads the views mysqldump writes inside `/*!50001 ... */` comments. Multi-word types such as `character varying(255)`, `double precision` and `timestamp with time zone` map to their generic types, and types without a generic equivalent are written as `native("...")`. It reads `CREATE FUNCTION`, `CREATE PROCEDURE` and `CREATE TRIGGER` as `pg_dump` writes them, and from `mysqldump --routines` output the routines it writes between `DELIMITER` lines and the triggers it writes inside `/*!50003 ... */` comments; the routines and triggers cadabra can't declare (see [Functions and procedures](#functions-and-procedures)) are left out with a warning. Semicolons inside strings, comments and dollar-quoted function bodies don't split statements, and a `DELIMITER` line changes what ends one, as in the `mysql` client. Constraint triggers, indexes on expressions, views with a column list or check option and other objects cadabra doesn't manage are left out, with a warning on stderr. Review the output before applying it: `convert` covers the common cases, not every SQL statement.
 
+## Linting
+
+cadabra lints the changes a plan makes, in every `plan` and `apply`, and with `cadabra validate --lint`, the declared schema. Lint works only on what `plan` already has: your schema files, the schema `plan` read from the database (or the state file) and the plan's changes. It never runs anything on the database, not even `EXPLAIN`, and it doesn't know how many rows a table has.
+
+- **`cadabra plan`** (and `apply`) report the rules about changes, such as a type change that rewrites a table, for the plan's changes, and the rules about the declared schema for the objects the plan creates or changes: a new table without a primary key is reported, a table that already exists isn't. A plan without changes reports nothing.
+- **`cadabra validate --lint`** runs the rules about the declared schema on all of it, without a database. Use it to see where an existing schema stands, or as a quick check before `plan`.
+
+Each finding names its rule, severity, object and where the object is declared, says what happens, and what to do instead:
+
+```
+Lint: 0 errors, 2 warnings
+
+  warning lock/column-type-change: column "age" of table "users" (schema.cadabra:1)
+          Changing the type from integer to bigint makes PostgreSQL rewrite the table and rebuild its indexes, under an ACCESS EXCLUSIVE lock that blocks reads and writes until it is done.
+          Fix: Add a new column of the new type, fill it in batches (and keep it filled, e.g. with a trigger), then switch to it; or apply in a maintenance window.
+
+  warning lock/index-not-concurrent: index "idx_posts_user" of table "posts" (schema.cadabra:28)
+          Creating an index on an existing table blocks writes to the table (a SHARE lock) until the index is built, which reads every row.
+          Fix: Create it by hand first, outside a transaction: CREATE INDEX CONCURRENTLY "idx_posts_user" ON "public"."posts" ("user_id"); Then plan again: cadabra finds the index and plans nothing for it. ...
+```
+
+Findings the plan already shows in another form (its destructive changes, and the SECURITY DEFINER warnings) are counted under their rule but not listed again.
+
+With `--format-json`, `plan` adds two lists to its JSON: `lint`, the findings, and `lint_suppressed`, the findings a [`lint_ignore`](#ignoring-a-finding) block suppressed. Each finding has `rule`, `severity` (`error` or `warning`), `object`, `table` (for an object in a table), `message`, `fix`, `source` (the file and line of the table, view or routine, when known) and, when suppressed, `reason`. Both lists are left out when they are empty. `validate --lint --format-json` prints `{"lint": [...], "lint_suppressed": [...]}`.
+
+### Rules
+
+The `destructive`, `lock` and `safety` rules are about a plan's changes, which need the current schema: `plan` and `apply` run them, `validate --lint` doesn't. The `schema`, `security` and `naming` rules are about the declared schema and run in both. Rule IDs are stable.
+
+| Rule | Default | Database | Reports |
+| ---- | ------- | -------- | ------- |
+| `destructive/data-loss` | warning | both | Each change the plan lists under "this plan deletes data or can lose it" (see [`cadabra plan`](#cadabra-plan)). The list and its warning stay as they are, also when the rule is off: the rule makes them findings, for `--lint-fail-on`. |
+| `lock/column-type-change` | warning | both | PostgreSQL: a type change that rewrites the table and its indexes under an `ACCESS EXCLUSIVE` lock. Not reported: a longer or unlimited `varchar`, `varchar` to `text`, a `numeric` with more digits and the same scale or no limits, a time or timestamp with more fractional digits. MySQL: a type change, character set change or new stored computed expression that copies the table (`ALGORITHM=COPY`), blocking writes. Not reported: a `varchar` that gets longer while its length takes as many bytes to store (up to 255 bytes, or over, in the column's character set), an `ENUM` or `SET` that gets values at the end while it stores them in as many bytes. |
+| `lock/add-column-rewrite` | warning | both | PostgreSQL: a new column with a volatile default (`gen_random_uuid()`, `random()`, `clock_timestamp()`, `nextval()`, ... or a declared function that isn't `stable` or `immutable`), or a serial, identity or stored computed column, which rewrite the table. A constant default or `now()` is added without one. MySQL: a stored computed column (`ALGORITHM=COPY`) or an `AUTO_INCREMENT` column (`LOCK=SHARED`, blocking writes). Other columns are added `INSTANT`. |
+| `lock/set-not-null` | warning | PostgreSQL | `SET NOT NULL` on an existing column, which reads every row under an `ACCESS EXCLUSIVE` lock, unless the table has a check that the column `IS NOT NULL`. MySQL makes a column `NOT NULL` in place, allowing writes. |
+| `lock/add-check` | warning | both | A check added to an existing table. PostgreSQL checks every row under an `ACCESS EXCLUSIVE` lock; MySQL copies the table. |
+| `lock/add-foreign-key` | warning | both | A foreign key added to an existing table. PostgreSQL checks every row while it holds a `SHARE ROW EXCLUSIVE` lock on both tables; MySQL copies the table (`foreign_key_checks` is on). |
+| `lock/index-not-concurrent` | warning | PostgreSQL | An index, unique column or primary key added to an existing table, which cadabra builds without `CONCURRENTLY` (see [below](#indexes-and-concurrently)): writes wait until it is built, and for a unique column or primary key, reads too. MySQL builds indexes in place, allowing writes. |
+| `safety/not-null-without-default` | warning | both | A `NOT NULL` column without a default added to an existing table. On PostgreSQL the apply fails if the table has rows; MySQL gives them the type's implicit default (`''`, `0`, a zero date). |
+| `schema/missing-fk-index` | warning | PostgreSQL | A foreign key whose columns no index, primary key or unique column starts with (in any order). Deleting a referenced row then reads the whole table. MySQL creates such an index itself. |
+| `schema/no-primary-key` | warning | both | A table without a primary key. |
+| `schema/nullable-unique` | off | both | A unique column or unique index with a column that allows `NULL`, which it never counts as a duplicate. |
+| `schema/long-varchar` | off | both | A `varchar` longer than `max_length` characters (default 1024). |
+| `security/definer-search-path` | warning | PostgreSQL | A `SECURITY DEFINER` function or procedure without a fixed `search_path` ending with `pg_temp`: the warning `validate` and `plan` already print, which they keep printing whatever the rule's settings. |
+| `naming/table-name` | off | both | A table name that doesn't match `pattern` (default `^[a-z][a-z0-9_]*$`). |
+| `naming/column-name` | off | both | A column name that doesn't match `pattern` (default `^[a-z][a-z0-9_]*$`). |
+| `naming/index-name` | off | both | An index name that doesn't match `pattern` (default `^[a-z][a-z0-9_]*$`). |
+| `naming/fk-name` | off | both | A foreign key name that doesn't match `pattern` (default `^[a-z][a-z0-9_]*$`). |
+
+The rules are written for the versions cadabra supports, PostgreSQL 15 and later (which adds a column with a non-volatile default without a rewrite, and uses a valid `IS NOT NULL` check for `SET NOT NULL`) and MySQL 8.4 and later (which adds and drops columns `INSTANT`). The integration tests check the `lock` rules against each supported version, by whether PostgreSQL rewrites the table and whether MySQL accepts the statement with `ALGORITHM=INPLACE, LOCK=NONE`. Where a rule can't tell, it reports nothing rather than a false alarm:
+
+- a type change of or to a `native()` type on PostgreSQL;
+- a change between `timestamp` and `timestamptz` on PostgreSQL, which rewrites the table unless the session's `TimeZone` is `UTC`;
+- a longer MySQL `varchar` whose character set isn't known (from a state file written before cadabra recorded it), when the answer depends on it;
+- a default that calls a function cadabra doesn't know is volatile;
+- an existing `IS NOT NULL` check that is `NOT VALID`: cadabra doesn't read whether a check is validated, so it takes it as valid;
+- an index cadabra can't declare (on an expression, with `INCLUDE` columns, ...) that starts with a foreign key's columns is not seen by `schema/missing-fk-index`, which may then report the key: ignore it there.
+
+A lock is reported whatever the table's size: on a small table it is brief. Ignore such findings with a reason.
+
+### Configuring rules
+
+A `lint` block, in any `.cadabra` file (for example a `lint.cadabra` of its own), sets each rule's severity, and the settings some rules have:
+
+```hcl
+lint {
+  rule "lock/index-not-concurrent" {
+    severity = "error"
+  }
+  rule "schema/no-primary-key" {
+    severity = "off"
+  }
+  rule "naming/index-name" {
+    severity = "warning"
+    pattern  = "^idx_[a-z0-9_]+$"
+  }
+}
+```
+
+`severity` is `error`, `warning` or `off`. A `pattern` is a Go regular expression ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)), which matches anywhere in the name unless anchored with `^` and `$`. Only one `lint` block is allowed. An unknown rule name, setting or severity is an error in `validate`, `plan` and `apply`.
+
+### Ignoring a finding
+
+A `lint_ignore` block in a `table`, `column`, `index`, `foreign_key`, `check`, `view`, `materialized_view`, `function` or `procedure` block turns a rule off for that object, and in a `table` block, for everything in the table. It must say why:
+
+```hcl
+table "events" {
+  lint_ignore "schema/no-primary-key" {
+    reason = "append-only log, rows are never updated"
+  }
+  column "payload" {
+    type = jsonb
+    lint_ignore "lock/add-column-rewrite" {
+      reason = "added while the table is still empty"
+    }
+  }
+}
+```
+
+Suppressed findings don't count for `--lint-fail-on`, and are listed with their reasons under "Suppressed by lint_ignore" and in `lint_suppressed`, so a reviewer sees them. A finding about an object your files no longer declare, such as a table the plan drops, can only be turned off in the `lint` block; for a dropped column, use a `lint_ignore` in its table.
+
+### In CI
+
+`plan` exits with an error on lint findings only when asked to, so a CI job that already runs it can gate on them:
+
+```yaml
+- name: Plan
+  run: cadabra plan --lint-fail-on warning
+  env:
+    DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+```
+
+Or keep the JSON for a later step, which can post the findings on the pull request: `cadabra plan --format-json --lint-fail-on error > plan.json` writes the plan, then exits with an error if lint found an error, and `jq '.lint[] | "\(.severity) \(.rule): \(.object)"' plan.json` lists them. `cadabra validate --lint` needs no database at all.
+
+The `lint` block and `lint_ignore` blocks are in the schema files, so a pull request can change them. Pass `--lint-fail-on` in the workflow rather than relying on severities alone, and have changes to the `lint` block reviewed (for example with a `CODEOWNERS` entry for its file). Suppressions are always listed, with their reasons.
+
+### Indexes and CONCURRENTLY
+
+On PostgreSQL, `apply` runs the whole plan in one transaction, so that a failed apply changes nothing, and `CREATE INDEX CONCURRENTLY` can't run in a transaction. cadabra therefore builds indexes without `CONCURRENTLY`, and `lock/index-not-concurrent` reports each one on an existing table, with the statement to run by hand first. The next `plan` finds the index and plans nothing for it. If `CREATE INDEX CONCURRENTLY` fails, it leaves an `INVALID` index behind, which cadabra reads like any other index: drop it with `DROP INDEX CONCURRENTLY` and create it again before you plan. Checks and foreign keys work the same way, with `NOT VALID` and `VALIDATE CONSTRAINT`, which their findings show. An option for `apply` to build indexes concurrently itself, after the transaction, is not part of this version.
+
 ## Global Flags
 
 - `--schema-dir <dir>` sets the directory containing `.cadabra` files (default: `.`)
@@ -729,6 +862,14 @@ The state file is automatically updated after `apply` when `--state-file` is set
 If the database can't be reached, `plan` and `apply` fail. They don't quietly use an old state file instead, which could plan the wrong changes. To plan against `.dbstate/state.json` when the database is down, ask for it with `cadabra plan --state-file-fallback`: the plan then starts with a warning that it used the state file. `apply` always needs the database.
 
 Don't use `--state-file-fallback` in CI: the warning goes to stderr and `plan` still exits 0, so an unreachable database would give a passing plan against a state file that may be out of date.
+
+## Upgrading from 0.8
+
+Changes after 0.8 that can show up in your plans:
+
+- **Lint findings in plan output.** `plan` and `apply` lint the plan's changes (see [Linting](#linting)) and list the findings after the plan's summary and its destructive and privilege warnings, before the generated SQL, under a `Lint:` heading. A plan without changes shows none. Exit codes don't change: lint findings make `plan` or `apply` fail only with `--lint-fail-on`.
+- **JSON.** `plan --format-json` (and `--out`) has two new fields, `lint` and `lint_suppressed`, only when they aren't empty. The other fields are as before.
+- **New blocks.** `lint` and `lint_ignore` blocks are new. Older versions of cadabra can't read files that have them.
 
 ## Upgrading from 0.7
 

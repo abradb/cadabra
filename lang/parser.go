@@ -27,6 +27,26 @@ type hclRoot struct {
 	Extensions        []hclExtension        `hcl:"extension,block"`
 	Functions         []hclFunction         `hcl:"function,block"`
 	Procedures        []hclFunction         `hcl:"procedure,block"`
+	Lint              []hclLint             `hcl:"lint,block"`
+}
+
+// hclLint is the lint block, which sets the severity and options of lint rules.
+type hclLint struct {
+	Rules []hclLintRule `hcl:"rule,block"`
+}
+
+// hclLintRule is a rule block in the lint block. Its attributes depend on the rule, so
+// the lint package checks them.
+type hclLintRule struct {
+	Name   string   `hcl:"name,label"`
+	Remain hcl.Body `hcl:",remain"`
+}
+
+// hclLintIgnore is a lint_ignore block: a lint rule not to report for the object it is
+// in, and why.
+type hclLintIgnore struct {
+	Rule   string `hcl:"rule,label"`
+	Reason string `hcl:"reason"`
 }
 
 // hclFunction is a function or procedure block. Its arguments, result and body are raw
@@ -46,6 +66,7 @@ type hclFunction struct {
 	Security      *string           `hcl:"security,optional"`
 	Deterministic *bool             `hcl:"deterministic,optional"`
 	DataAccess    *string           `hcl:"data_access,optional"`
+	LintIgnores   []hclLintIgnore   `hcl:"lint_ignore,block"`
 }
 
 type hclArg struct {
@@ -80,6 +101,8 @@ type hclMaterializedView struct {
 	As         string     `hcl:"as"`
 	WithData   *bool      `hcl:"with_data,optional"`
 	Indexes    []hclIndex `hcl:"index,block"`
+
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 type hclView struct {
@@ -88,6 +111,8 @@ type hclView struct {
 	As          string       `hcl:"as"`
 	SQLSecurity *string      `hcl:"sql_security,optional"`
 	Triggers    []hclTrigger `hcl:"trigger,block"`
+
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 type hclDatabase struct {
@@ -112,6 +137,7 @@ type hclTable struct {
 	ForeignKeys []hclForeignKey `hcl:"foreign_key,block"`
 	Checks      []hclCheck      `hcl:"check,block"`
 	Triggers    []hclTrigger    `hcl:"trigger,block"`
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 // hclTrigger is a trigger block, in a table or view block. function is a string,
@@ -144,6 +170,8 @@ type hclColumn struct {
 	OnUpdate   *string `hcl:"on_update,optional"`
 	Charset    *string `hcl:"charset,optional"`
 	Collation  *string `hcl:"collation,optional"`
+
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 type hclIndex struct {
@@ -151,6 +179,8 @@ type hclIndex struct {
 	Columns []string `hcl:"columns"`
 	Unique  *bool    `hcl:"unique,optional"`
 	Where   *string  `hcl:"where,optional"`
+
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 type hclForeignKey struct {
@@ -161,11 +191,15 @@ type hclForeignKey struct {
 	RefColumns []string `hcl:"ref_columns"`
 	OnDelete   *string  `hcl:"on_delete,optional"`
 	OnUpdate   *string  `hcl:"on_update,optional"`
+
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 type hclCheck struct {
 	Name string `hcl:"name,label"`
 	Expr string `hcl:"expr"`
+
+	LintIgnores []hclLintIgnore `hcl:"lint_ignore,block"`
 }
 
 // buildEvalContext creates an HCL eval context with custom functions
@@ -240,6 +274,7 @@ var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "extension", LabelNames: []string{"name"}},
 	{Type: "function", LabelNames: []string{"name"}},
 	{Type: "procedure", LabelNames: []string{"name"}},
+	{Type: "lint"},
 }}
 
 // setSources records the file and line each table, enum and view is declared at, for
@@ -258,6 +293,9 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 	}
 	tables, enums := sources["table"], sources["enum"]
+	if s.Lint != nil && len(sources["lint"]) > 0 {
+		s.Lint.Source = sources["lint"][0]
+	}
 	// Functions are decoded before procedures.
 	if fns := append(sources["function"], sources["procedure"]...); len(fns) == len(s.Functions) {
 		for i, f := range s.Functions {
@@ -334,6 +372,17 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 		result.Database = *database
 	}
 
+	if len(root.Lint) > 1 {
+		return nil, fmt.Errorf("only one lint block is allowed")
+	}
+	if len(root.Lint) == 1 {
+		lint, err := decodeLint(root.Lint[0], evalCtx)
+		if err != nil {
+			return nil, err
+		}
+		result.Lint = lint
+	}
+
 	// Parse enums
 	for _, he := range root.Enums {
 		result.Enums = append(result.Enums, decodeEnum(he))
@@ -348,6 +397,7 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 		for _, ht := range hv.Triggers {
 			v.Triggers = append(v.Triggers, decodeTrigger(ht))
 		}
+		v.LintIgnores = decodeLintIgnores(hv.LintIgnores)
 		result.Views = append(result.Views, v)
 	}
 	for _, hm := range root.MaterializedViews {
@@ -357,6 +407,7 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 		for _, hi := range hm.Indexes {
 			v.Indexes = append(v.Indexes, decodeIndex(hi))
 		}
+		v.LintIgnores = decodeLintIgnores(hm.LintIgnores)
 		result.Views = append(result.Views, v)
 	}
 
@@ -485,6 +536,7 @@ func decodeFunction(hf hclFunction, procedure bool) *schema.Function {
 		Strict:        hf.Strict != nil && *hf.Strict,
 		Leakproof:     hf.Leakproof != nil && *hf.Leakproof,
 		Deterministic: hf.Deterministic != nil && *hf.Deterministic,
+		LintIgnores:   decodeLintIgnores(hf.LintIgnores),
 	}
 	if hf.SchemaName != nil {
 		f.SchemaName = *hf.SchemaName
@@ -598,8 +650,9 @@ func decodeView(name string, schemaName *string, as string) *schema.View {
 
 func decodeTable(ht hclTable) (*schema.Table, error) {
 	table := &schema.Table{
-		Name:       ht.Name,
-		SchemaName: "public", // default
+		Name:        ht.Name,
+		SchemaName:  "public", // default
+		LintIgnores: decodeLintIgnores(ht.LintIgnores),
 	}
 
 	if ht.SchemaName != nil {
@@ -688,6 +741,8 @@ func decodeColumn(hc hclColumn) (*schema.Column, error) {
 		Generated: hc.Generated,
 		Computed:  hc.Computed,
 		OnUpdate:  hc.OnUpdate,
+
+		LintIgnores: decodeLintIgnores(hc.LintIgnores),
 	}
 	if hc.Charset != nil {
 		col.Charset = *hc.Charset
@@ -730,8 +785,9 @@ func decodeColumn(hc hclColumn) (*schema.Column, error) {
 
 func decodeIndex(hi hclIndex) *schema.Index {
 	idx := &schema.Index{
-		Name:    hi.Name,
-		Columns: hi.Columns,
+		Name:        hi.Name,
+		Columns:     hi.Columns,
+		LintIgnores: decodeLintIgnores(hi.LintIgnores),
 	}
 	if hi.Unique != nil {
 		idx.Unique = *hi.Unique
@@ -748,6 +804,8 @@ func decodeForeignKey(hfk hclForeignKey) *schema.ForeignKey {
 		Columns:    hfk.Columns,
 		References: hfk.References,
 		RefColumns: hfk.RefColumns,
+
+		LintIgnores: decodeLintIgnores(hfk.LintIgnores),
 	}
 	if hfk.RefSchema != nil {
 		fk.RefSchema = *hfk.RefSchema
@@ -773,9 +831,60 @@ func normalizeAction(action string) string {
 
 func decodeCheck(hck hclCheck) *schema.Check {
 	return &schema.Check{
-		Name: hck.Name,
-		Expr: schema.RepairLiteralSuffixes(hck.Expr),
+		Name:        hck.Name,
+		Expr:        schema.RepairLiteralSuffixes(hck.Expr),
+		LintIgnores: decodeLintIgnores(hck.LintIgnores),
 	}
+}
+
+// decodeLint returns the lint block's rule settings. The lint package checks the rule
+// names, severities and options.
+func decodeLint(hl hclLint, ctx *hcl.EvalContext) (*schema.LintConfig, error) {
+	cfg := &schema.LintConfig{}
+	for _, hr := range hl.Rules {
+		attrs, diags := hr.Remain.JustAttributes()
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("lint rule %q:\n%s", hr.Name, formatDiagnostics(diags))
+		}
+		r := schema.LintRuleConfig{Name: hr.Name, Options: map[string]string{}}
+		if rng := hr.Remain.MissingItemRange(); rng.Filename != "" {
+			r.Source = fmt.Sprintf("%s:%d", filepath.Base(rng.Filename), rng.Start.Line)
+		}
+		for name, attr := range attrs {
+			val, diags := attr.Expr.Value(ctx)
+			if diags.HasErrors() {
+				return nil, fmt.Errorf("lint rule %q, %s:\n%s", hr.Name, name, formatDiagnostics(diags))
+			}
+			var text string
+			switch {
+			case val.IsNull() || !val.IsKnown():
+				return nil, fmt.Errorf("lint rule %q: %s has no value", hr.Name, name)
+			case val.Type() == cty.String:
+				text = val.AsString()
+			case val.Type() == cty.Number:
+				text = val.AsBigFloat().Text('f', -1)
+			case val.Type() == cty.Bool:
+				text = fmt.Sprint(val.True())
+			default:
+				return nil, fmt.Errorf("lint rule %q: %s must be a string or a number", hr.Name, name)
+			}
+			if name == "severity" {
+				r.Severity = text
+				continue
+			}
+			r.Options[name] = text
+		}
+		cfg.Rules = append(cfg.Rules, r)
+	}
+	return cfg, nil
+}
+
+func decodeLintIgnores(his []hclLintIgnore) []schema.LintIgnore {
+	var out []schema.LintIgnore
+	for _, hi := range his {
+		out = append(out, schema.LintIgnore{Rule: hi.Rule, Reason: hi.Reason})
+	}
+	return out
 }
 
 func findColumn(t *schema.Table, name string) *schema.Column {

@@ -67,6 +67,9 @@ type Function struct {
 
 	// Source is where the function is declared, e.g. "schema.cadabra:12", for messages.
 	Source string `json:"-"`
+
+	// LintIgnores are the lint_ignore blocks of the declaration. They are not compared.
+	LintIgnores []LintIgnore `json:"-"`
 }
 
 // FunctionArg is an argument of a function or procedure.
