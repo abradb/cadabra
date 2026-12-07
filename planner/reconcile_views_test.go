@@ -92,15 +92,15 @@ func TestReconcileViews(t *testing.T) {
 
 // Without a renderer (MySQL), a query written differently is replaced, with a warning.
 func TestReconcileViews_MySQL(t *testing.T) {
-	current := &schema.Schema{Views: []*schema.View{{Name: "v", SchemaName: "public", Definition: "select t.id AS id from t"}}}
+	current := &schema.Schema{Views: []*schema.View{{Name: "v", SchemaName: "public", Definition: "select count(0) AS n from t"}}}
 	desired := &schema.Schema{Database: schema.DatabaseConfig{Type: "mysql", Config: map[string]string{"name": "app"}},
-		Views: []*schema.View{{Name: "v", SchemaName: "public", Definition: "SELECT `t`.`id` AS `id` FROM `app`.`t`"}}}
+		Views: []*schema.View{{Name: "v", SchemaName: "public", Definition: "SELECT count(0) AS `n` FROM `app`.`t`"}}}
 	if w := reconcileViews(desired, current, nil); len(w) != 0 {
 		t.Errorf("written as stored: warnings = %q", w)
 	}
-	desired.Views[0].Definition = "SELECT id FROM t"
+	desired.Views[0].Definition = "SELECT count(*) AS n FROM t"
 	w := reconcileViews(desired, current, nil)
-	if len(w) != 1 || !strings.Contains(w[0], `the query of view "v" is written differently from how MySQL stores it (select t.id AS id from t)`) {
+	if len(w) != 1 || !strings.Contains(w[0], `the query of view "v" is written differently from how MySQL stores it (select count(0) AS n from t)`) {
 		t.Errorf("warnings = %q", w)
 	}
 	if ops := schema.Diff(desired, current); len(ops) != 1 || ops[0].Type != schema.OpReplaceView {

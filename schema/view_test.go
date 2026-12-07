@@ -328,3 +328,31 @@ func TestViewSQLSecurity(t *testing.T) {
 		t.Errorf("mysql: %v", err)
 	}
 }
+
+// MySQL stores a query with every column qualified and aliased and every condition in
+// parentheses. Those forms compare equal to the query as commonly written; rewrites that
+// could change a query's meaning are not made.
+func TestViewDefinitionsEqual_MySQLStoredForms(t *testing.T) {
+	for _, c := range []struct {
+		stored, declared string
+		equal            bool
+	}{
+		{"select users.id AS id,users.email AS email,'it''s' AS q,concat(users.email,'x') AS c from users " +
+			"where ((users.status = 'active') and (users.id in (1,2)) and (users.deleted_at is not null))",
+			"SELECT id, email, 'it''s' q, CONCAT(email, 'x') AS c FROM users WHERE status = 'active' AND id IN (1, 2) " +
+				"AND deleted_at IS NOT NULL", true},
+		{"select a.id AS id from (active a join users u on((u.id = a.id)))",
+			"SELECT a.id FROM active a JOIN users u ON u.id = a.id", true},
+		{"select u.id AS id from users u where (u.n <> (u.m + 1))", "select id from users u where n != m + 1", true},
+		{"select t.a AS a from t where (((t.a = 1) or (t.b = 2)) and (t.c = 3))", "select a from t where a = 1 or b = 2 and c = 3", false},
+		{"select -((t.a + t.b)) AS x from t", "select -t.a + t.b AS x from t", false},
+		{"select t.a AS a from t where (not((t.a = 1)))", "select a from t where not a = 1 or b", false},
+		{"select count(0) AS n from users", "select count(*) AS n from users", false},
+		{"select a.x AS x from (a join b on((a.id = b.id)))", "select x from a join b on a.id = b.id", false},
+		{"select t.a AS b from t", "select a from t", false},
+	} {
+		if got := ViewDefinitionsEqual(DialectMySQL, "db", c.stored, c.declared); got != c.equal {
+			t.Errorf("ViewDefinitionsEqual(%q, %q) = %v", c.stored, c.declared, got)
+		}
+	}
+}

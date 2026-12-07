@@ -197,8 +197,9 @@ view "ids" {
 }
 
 // MySQL stores a view's query in its own form, which plan can't render without running
-// DDL, which MySQL commits. A query written differently is replaced on every plan, with
-// a warning; written as inspect prints it, it plans no changes.
+// DDL, which MySQL commits. Normalization makes the common ways of writing a query
+// compare equal to it; a query written differently in another way is replaced on every
+// plan, with a warning; written as inspect prints it, any query plans no changes.
 func TestMySQL_Views(t *testing.T) {
 	cfg := newMySQLDB(t)
 	dir := t.TempDir()
@@ -208,7 +209,11 @@ view "big_spenders" {
 }
 
 view "active_users" {
-  as = "select id, email from users where status in ('active', \"trial\")"
+  as = "select id, email from users where status in ('active', \"trial\") and id != 0"
+}
+
+view "user_count" {
+  as = "SELECT count(*) AS n FROM users"
 }
 `
 	writeProject(t, dir, "mysql", cfg, viewTables+userStyle)
@@ -219,14 +224,18 @@ view "active_users" {
 			order = append(order, op.View.Name)
 		}
 	}
-	if strings.Join(order, ",") != "active_users,big_spenders" {
+	if o := strings.Join(order, ","); strings.Index(o, "active_users") > strings.Index(o, "big_spenders") {
 		t.Errorf("views created in order %v", order)
 	}
 	apply(t, dir, first)
+
+	// MySQL stores count(*) as count(0), which normalization doesn't undo.
 	again := plan(t, dir)
-	requireViewOp(t, again.Operations, schema.OpReplaceView, "active_users", false)
-	if w := strings.Join(again.Warnings, "\n"); !strings.Contains(w, `the query of view "active_users" is written differently from how MySQL stores it`) ||
-		!strings.Contains(w, "write it as stored, which is how cadabra inspect prints it") {
+	if len(again.Operations) != 1 || again.Operations[0].Type != schema.OpReplaceView || again.Operations[0].View.Name != "user_count" {
+		t.Errorf("ops:\n%s", describeOps(again.Operations))
+	}
+	if w := strings.Join(again.Warnings, "\n"); !strings.Contains(w, `the query of view "user_count" is written differently from how MySQL stores it`) ||
+		!strings.Contains(w, "write it as stored, which is how cadabra inspect prints it") || len(again.Warnings) != 1 {
 		t.Errorf("warnings = %q", again.Warnings)
 	}
 

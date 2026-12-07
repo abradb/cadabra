@@ -189,7 +189,240 @@ func viewDefinitionKey(d Dialect, dbName, def string) string {
 	for len(out) > 0 && out[len(out)-1] == ";" {
 		out = out[:len(out)-1]
 	}
+	if d.mysql() {
+		out = mysqlViewKey(out)
+	}
 	return strings.Join(out, " ")
+}
+
+// mysqlViewKey rewrites the tokens of a MySQL view query so that the forms MySQL stores
+// a query in compare equal to the ways it is commonly written. Each rewrite keeps the
+// query's meaning, applied to both sides:
+//
+//   - AS before an alias is left out, as is an alias that repeats the column's name
+//     (users.id AS id), which MySQL adds to every column.
+//   - != is <>.
+//   - In a query of one table, without joins or subqueries, the table's name or alias
+//     qualifying a column is left out, which MySQL adds to every column.
+//   - Parentheses around a whole WHERE, ON or HAVING condition, around the tables after
+//     FROM, around a single comparison that is an operand of AND, OR or XOR (which bind
+//     more loosely than comparisons and arithmetic), and around arithmetic that is the
+//     right operand of a comparison are left out, which MySQL adds.
+func mysqlViewKey(toks []string) []string {
+	var out []string
+	for i := 0; i < len(toks); i++ {
+		switch {
+		case toks[i] == "as":
+			continue
+		case toks[i] == "!" && i+1 < len(toks) && toks[i+1] == "=":
+			out = append(out, "<", ">")
+			i++
+			continue
+		}
+		out = append(out, toks[i])
+	}
+	toks = out
+	out = nil
+	for i, t := range toks {
+		// An alias that repeats the column's name: id id, or users . id id.
+		if i > 0 && isViewName(t) && strings.EqualFold(t, toks[i-1]) && isViewName(toks[i-1]) &&
+			(i+1 == len(toks) || toks[i+1] == "," || toks[i+1] == "from") {
+			continue
+		}
+		out = append(out, t)
+	}
+	toks = stripSingleTableQualifiers(out)
+	for {
+		next, changed := stripRedundantParens(toks)
+		toks = next
+		if !changed {
+			return toks
+		}
+	}
+}
+
+// isViewName reports whether a key token is a name: a plain word that isn't a keyword,
+// or a name in backticks.
+func isViewName(t string) bool {
+	if strings.HasPrefix(t, "`") {
+		return true
+	}
+	return t != "" && (isWordChar(t[0]) && !(t[0] >= '0' && t[0] <= '9')) && !mysqlKeywords[t]
+}
+
+// clauseEnd reports whether key token t ends a FROM, WHERE, ON or HAVING clause.
+func clauseEnd(t string) bool {
+	switch t {
+	case ")", "where", "group", "order", "limit", "having", "window", "union", "join", "left", "right", "inner",
+		"cross", "natural", "straight_join", "on", "for", "lock", "into":
+		return true
+	}
+	return false
+}
+
+// stripSingleTableQualifiers leaves out the table name or alias qualifying columns in a
+// query of a single table, without joins or subqueries.
+func stripSingleTableQualifiers(toks []string) []string {
+	selects, from := 0, -1
+	for i, t := range toks {
+		if t == "select" {
+			selects++
+		}
+		if t == "from" && from < 0 {
+			from = i
+		}
+	}
+	if selects != 1 || from < 0 {
+		return toks
+	}
+	end := from + 1
+	for end < len(toks) && !clauseEnd(toks[end]) {
+		end++
+	}
+	if end < len(toks) {
+		switch toks[end] {
+		case "join", "left", "right", "inner", "cross", "natural", "straight_join", "on", ")":
+			return toks // a join, or a FROM inside parentheses
+		}
+	}
+	rel := toks[from+1 : end]
+	if (len(rel) != 1 && len(rel) != 2) || !isViewName(rel[0]) || (len(rel) == 2 && !isViewName(rel[1])) {
+		return toks
+	}
+	quals := map[string]bool{rel[0]: true}
+	if len(rel) == 2 {
+		quals = map[string]bool{rel[1]: true} // with an alias, columns are qualified with it
+	}
+	var out []string
+	for i := 0; i < len(toks); i++ {
+		if quals[toks[i]] && i+2 < len(toks) && toks[i+1] == "." && isViewName(toks[i+2]) && (i == 0 || toks[i-1] != ".") {
+			i++ // the qualifier and its dot
+			continue
+		}
+		out = append(out, toks[i])
+	}
+	return out
+}
+
+// stripRedundantParens leaves out one pair of parentheses that don't change the query
+// (see mysqlViewKey), and reports whether it did.
+func stripRedundantParens(toks []string) ([]string, bool) {
+	for i, t := range toks {
+		if t != "(" || i == 0 {
+			continue
+		}
+		depth, j := 0, i
+		for ; j < len(toks); j++ {
+			if toks[j] == "(" {
+				depth++
+			} else if toks[j] == ")" {
+				depth--
+				if depth == 0 {
+					break
+				}
+			}
+		}
+		if j >= len(toks) {
+			return toks, false
+		}
+		prev, next := toks[i-1], ")"
+		if j+1 < len(toks) {
+			next = toks[j+1]
+		}
+		atEnd := j+1 == len(toks) || clauseEnd(next)
+		inner := toks[i+1 : j]
+		strip := false
+		switch {
+		case (prev == "where" || prev == "on" || prev == "having") && atEnd:
+			strip = true // a whole condition
+		case prev == "from" && atEnd && !containsToken(inner, "select"):
+			strip = true // the whole FROM clause
+		case (prev == "where" || prev == "on" || prev == "having" || prev == "and" || prev == "or" || prev == "xor" || prev == "(") &&
+			(atEnd || next == "and" || next == "or" || next == "xor"):
+			strip = singleComparison(inner)
+		case (prev == "=" || prev == "<" || prev == ">") && (atEnd || next == "and" || next == "or" || next == "xor"):
+			strip = arithmeticOnly(inner) // the right operand of a comparison
+		}
+		if strip {
+			out := append(append(append([]string{}, toks[:i]...), inner...), toks[j+1:]...)
+			return out, true
+		}
+	}
+	return toks, false
+}
+
+// singleComparison reports whether key tokens are one comparison, whose operands may
+// use arithmetic, which binds more tightly: no AND, OR, XOR, NOT (but IS NOT, NOT IN,
+// NOT LIKE), BETWEEN, comma or logical || and && outside parentheses, and no subquery.
+func singleComparison(toks []string) bool {
+	if len(toks) == 0 || toks[0] == "select" {
+		return false
+	}
+	depth := 0
+	comparison := false
+	for i, t := range toks {
+		switch t {
+		case "(":
+			depth++
+			continue
+		case ")":
+			depth--
+			continue
+		}
+		if depth > 0 {
+			continue
+		}
+		switch t {
+		case "not":
+			negates := i > 0 && toks[i-1] == "is"
+			if i+1 < len(toks) {
+				switch toks[i+1] {
+				case "in", "like", "regexp", "rlike":
+					negates = true
+				}
+			}
+			if !negates {
+				return false
+			}
+		case "and", "or", "xor", "between", ",", "|", "&", "case", ":":
+			return false
+		case "=", "<", ">", "like", "in", "is", "regexp", "rlike":
+			comparison = true
+		}
+	}
+	return comparison
+}
+
+// arithmeticOnly reports whether key tokens are an operand that binds more tightly than
+// a comparison: no comparison, logical operator, comma or subquery outside parentheses.
+func arithmeticOnly(toks []string) bool {
+	if len(toks) == 0 || toks[0] == "select" {
+		return false
+	}
+	depth := 0
+	for _, t := range toks {
+		switch t {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case "=", "<", ">", "!", "like", "in", "is", "regexp", "rlike", "and", "or", "xor", "not", "between", ",", "|", "&",
+			"case", ":", "collate", "escape", "sounds":
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func containsToken(toks []string, t string) bool {
+	for _, x := range toks {
+		if x == t {
+			return true
+		}
+	}
+	return false
 }
 
 // stripIntroducer removes a MySQL character set introducer, such as _utf8mb4, from a
