@@ -318,7 +318,7 @@ func writeView(v *schema.View, w io.Writer) {
 }
 
 // writeTrigger writes a trigger block. Its function is written with its schema unless
-// that is public.
+// that is public, and a name with a dot in double quotes (see schema.JoinFunctionName).
 func writeTrigger(t *schema.Trigger, w io.Writer) {
 	fmt.Fprintf(w, "  trigger %s {\n", hclString(t.Name))
 	fmt.Fprintf(w, "    timing = %s\n", hclString(t.Timing))
@@ -333,10 +333,11 @@ func writeTrigger(t *schema.Trigger, w io.Writer) {
 		fmt.Fprintf(w, "    when = %s\n", hclString(t.When))
 	}
 	if t.FunctionName != "" {
-		fn := t.FunctionName
-		if t.FunctionSchema != "" && t.FunctionSchema != "public" {
-			fn = t.FunctionSchema + "." + fn
+		fnSchema := t.FunctionSchema
+		if fnSchema == "public" {
+			fnSchema = ""
 		}
+		fn := schema.JoinFunctionName(fnSchema, t.FunctionName)
 		fmt.Fprintf(w, "    function = %s\n", hclString(fn))
 	}
 	if len(t.Args) > 0 {

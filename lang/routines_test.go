@@ -223,3 +223,53 @@ func TestWriteTrigger_HostileBodiesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// A trigger function whose name has a dot or a double quote is written quoted, and
+// read back as the same schema and name.
+func TestTriggerFunctionWithDotRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ schema, name string }{
+		{"public", "a.b"}, {"app", "a.b"}, {"my.app", `q"x`}, {"app", "plain"}, {"public", "plain"},
+	} {
+		in := &schema.Schema{Tables: []*schema.Table{{Name: "t", SchemaName: "public", Triggers: []*schema.Trigger{{
+			Name: "x", Timing: "before", Events: []string{"insert"}, ForEach: "row", FunctionSchema: tc.schema,
+			FunctionName: tc.name}}}}}
+		var b bytes.Buffer
+		if err := WriteSchema(in, &b); err != nil {
+			t.Fatal(err)
+		}
+		out, err := ParseBytes(b.Bytes(), "x.cadabra")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, b.String())
+		}
+		got := out.Tables[0].Triggers[0]
+		wantSchema := tc.schema
+		if wantSchema == "public" {
+			wantSchema = ""
+		}
+		if got.FunctionSchema != wantSchema || got.FunctionName != tc.name {
+			t.Errorf("%s.%s came back as %q, %q\n%s", tc.schema, tc.name, got.FunctionSchema, got.FunctionName, b.String())
+		}
+	}
+	s, err := ParseBytes([]byte(`
+function "a.b" {
+  language = "plpgsql"
+  returns  = "trigger"
+  body     = "BEGIN RETURN NEW; END"
+}
+
+table "t" {
+  trigger "x" {
+    timing   = "before"
+    events   = ["insert"]
+    for_each = "row"
+    function = function["a.b"]
+  }
+}
+`), "s.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Tables[0].Triggers[0]; got.FunctionSchema != "public" || got.FunctionName != "a.b" {
+		t.Errorf("reference: %+v", got)
+	}
+}

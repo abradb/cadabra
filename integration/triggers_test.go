@@ -316,3 +316,37 @@ function "stamp" {
 	apply(t, dir, result)
 	requireNoChanges(t, plan(t, dir))
 }
+
+// A trigger function whose name has a dot applies, plans no changes, and inspect writes
+// it so that it reads back the same.
+func TestPostgres_TriggerFunctionWithDot(t *testing.T) {
+	cfg := newPostgresDB(t)
+	dir := t.TempDir()
+	writeProject(t, dir, "postgres", cfg, `
+function "stamp.v2" {
+  language = "plpgsql"
+  returns  = "trigger"
+  body     = "BEGIN RETURN NEW; END"
+}
+
+table "t" {
+  column "id" {
+    type = integer
+  }
+  trigger "by_reference" {
+    timing   = "before"
+    events   = ["insert"]
+    for_each = "row"
+    function = function["stamp.v2"]
+  }
+  trigger "by_name" {
+    timing   = "before"
+    events   = ["update"]
+    for_each = "row"
+    function = "public.\"stamp.v2\""
+  }
+}
+`)
+	applyAndConverge(t, dir)
+	inspectRoundTrip(t, "postgres", cfg, newPostgresDB(t), []string{"public"})
+}

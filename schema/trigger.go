@@ -60,21 +60,69 @@ func SortEvents(events []string) []string {
 }
 
 // Function returns the function a PostgreSQL trigger executes, as "schema.name", or
-// "name" when its schema isn't declared.
+// "name" when its schema isn't declared (see JoinFunctionName).
 func (t *Trigger) Function() string {
-	if t.FunctionSchema == "" {
-		return t.FunctionName
-	}
-	return t.FunctionSchema + "." + t.FunctionName
+	return JoinFunctionName(t.FunctionSchema, t.FunctionName)
 }
 
-// SplitFunctionName splits a trigger's function, "name" or "schema.name", at its last
-// dot.
-func SplitFunctionName(s string) (schemaName, name string) {
-	if i := strings.LastIndex(s, "."); i > 0 {
-		return s[:i], s[i+1:]
+// JoinFunctionName writes a trigger's function as SplitFunctionName reads it: "name",
+// or "schema.name" when schemaName isn't "". A part that has a dot or a double quote
+// is written in double quotes, with a double quote in it doubled, e.g. "a.b".
+func JoinFunctionName(schemaName, name string) string {
+	quote := func(s string) string {
+		if !strings.ContainsAny(s, `."`) {
+			return s
+		}
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 	}
-	return "", s
+	if schemaName == "" {
+		return quote(name)
+	}
+	return quote(schemaName) + "." + quote(name)
+}
+
+// SplitFunctionName splits a trigger's function, "name" or "schema.name", into its
+// schema ("" when it has none) and name. A part may be in double quotes, as
+// JoinFunctionName writes one with a dot; without any, the function is split at its
+// last dot.
+func SplitFunctionName(s string) (schemaName, name string) {
+	if !strings.Contains(s, `"`) {
+		if i := strings.LastIndex(s, "."); i > 0 {
+			return s[:i], s[i+1:]
+		}
+		return "", s
+	}
+	var parts []string
+	for i := 0; i <= len(s); {
+		var part strings.Builder
+		if i < len(s) && s[i] == '"' {
+			for i++; i < len(s); i++ {
+				if s[i] == '"' {
+					if i+1 < len(s) && s[i+1] == '"' {
+						part.WriteByte('"')
+						i++
+						continue
+					}
+					i++
+					break
+				}
+				part.WriteByte(s[i])
+			}
+		} else {
+			for ; i < len(s) && s[i] != '.'; i++ {
+				part.WriteByte(s[i])
+			}
+		}
+		parts = append(parts, part.String())
+		if i >= len(s) || s[i] != '.' {
+			break
+		}
+		i++ // the dot
+	}
+	if len(parts) == 1 {
+		return "", parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
 }
 
 // TriggerChanges lists what differs between current trigger old and declared trigger
@@ -194,7 +242,7 @@ func diffTriggers(desired, current *Schema, ops []Operation, d Dialect) []Operat
 	rebuiltFns := map[string]bool{}
 	for _, op := range ops {
 		if op.Type == OpDropFunction && op.Rebuild && !op.Function.Procedure && len(op.Function.IdentityTypes()) == 0 {
-			rebuiltFns[RoutineName(op.Function)] = true
+			rebuiltFns[orPublic(op.Function.SchemaName)+"\x00"+op.Function.Name] = true
 		}
 	}
 	changed := changedColumns(ops)
@@ -271,7 +319,7 @@ func resolved(desired *Schema, t *Trigger) *Trigger {
 func triggerNeedsRebuild(d Dialect, desired *Schema, o TriggerOwner, t *Trigger, rebuiltFns map[string]bool, changed []changedColumn) bool {
 	fnSchema := ResolveTriggerFunction(desired, t)
 	for key := range rebuiltFns {
-		s, n := SplitFunctionName(key)
+		s, n, _ := strings.Cut(key, "\x00")
 		if n == t.FunctionName && (fnSchema == "" || fnSchema == s) {
 			return true
 		}

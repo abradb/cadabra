@@ -530,10 +530,10 @@ func functionReferences(body hcl.Body) cty.Value {
 	}
 	refs := map[string]cty.Value{}
 	for name, in := range schemas {
-		ref := name
+		ref := schema.JoinFunctionName("", name)
 		if len(in) == 1 {
 			for s := range in {
-				ref = s + "." + name
+				ref = schema.JoinFunctionName(s, name)
 			}
 		}
 		refs[name] = cty.StringVal(ref)

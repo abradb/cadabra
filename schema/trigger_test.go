@@ -151,3 +151,17 @@ func TestValidate_Triggers(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitFunctionName(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"f": {"", "f"}, "app.f": {"app", "f"}, `"a.b"`: {"", "a.b"}, `app."a.b"`: {"app", "a.b"},
+		`"my.app"."q""x"`: {"my.app", `q"x`}, "a.b.c": {"a.b", "c"},
+	} {
+		if s, n := SplitFunctionName(in); s != want[0] || n != want[1] {
+			t.Errorf("SplitFunctionName(%q) = %q, %q", in, s, n)
+		}
+		if want[0] != "a.b" && JoinFunctionName(want[0], want[1]) != in && in != "a.b.c" {
+			t.Errorf("JoinFunctionName(%q, %q) = %q", want[0], want[1], JoinFunctionName(want[0], want[1]))
+		}
+	}
+}
