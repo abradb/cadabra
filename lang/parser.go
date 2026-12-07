@@ -23,6 +23,20 @@ type hclRoot struct {
 	Views     []hclView     `hcl:"view,block"`
 
 	MaterializedViews []hclMaterializedView `hcl:"materialized_view,block"`
+	Sequences         []hclSequence         `hcl:"sequence,block"`
+}
+
+type hclSequence struct {
+	Name       string  `hcl:"name,label"`
+	SchemaName *string `hcl:"schema,optional"`
+	Type       *string `hcl:"type,optional"`
+	Start      *int64  `hcl:"start,optional"`
+	Increment  *int64  `hcl:"increment,optional"`
+	MinValue   *int64  `hcl:"min_value,optional"`
+	MaxValue   *int64  `hcl:"max_value,optional"`
+	Cache      *int64  `hcl:"cache,optional"`
+	Cycle      *bool   `hcl:"cycle,optional"`
+	OwnedBy    *string `hcl:"owned_by,optional"`
 }
 
 type hclMaterializedView struct {
@@ -168,6 +182,7 @@ var sourceSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 	{Type: "enum", LabelNames: []string{"name"}},
 	{Type: "view", LabelNames: []string{"name"}},
 	{Type: "materialized_view", LabelNames: []string{"name"}},
+	{Type: "sequence", LabelNames: []string{"name"}},
 }}
 
 // setSources records the file and line each table, enum and view is declared at, for
@@ -186,6 +201,11 @@ func setSources(s *schema.Schema, bodies []hcl.Body) {
 		}
 	}
 	tables, enums := sources["table"], sources["enum"]
+	if seqs := sources["sequence"]; len(seqs) == len(s.Sequences) {
+		for i, seq := range s.Sequences {
+			seq.Source = seqs[i]
+		}
+	}
 	// Views are decoded before materialized views.
 	if views := append(sources["view"], sources["materialized_view"]...); len(views) == len(s.Views) {
 		for i, v := range s.Views {
@@ -262,6 +282,25 @@ func decodeBody(body hcl.Body, columns []map[string]string) (*schema.Schema, err
 			v.Indexes = append(v.Indexes, decodeIndex(hi))
 		}
 		result.Views = append(result.Views, v)
+	}
+
+	// Parse sequences
+	for _, hs := range root.Sequences {
+		seq := &schema.Sequence{Name: hs.Name, SchemaName: "public", Start: hs.Start, Increment: hs.Increment,
+			MinValue: hs.MinValue, MaxValue: hs.MaxValue, Cache: hs.Cache}
+		if hs.SchemaName != nil {
+			seq.SchemaName = *hs.SchemaName
+		}
+		if hs.Type != nil {
+			seq.Type = *hs.Type
+		}
+		if hs.Cycle != nil {
+			seq.Cycle = *hs.Cycle
+		}
+		if hs.OwnedBy != nil {
+			seq.OwnedBy = *hs.OwnedBy
+		}
+		result.Sequences = append(result.Sequences, seq)
 	}
 
 	// Parse tables

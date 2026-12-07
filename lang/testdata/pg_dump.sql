@@ -174,8 +174,21 @@ CREATE TABLE public.orders (
     total numeric(10,2),
     note text,
     billing_state billing.invoice_state,
+    number bigint,
     CONSTRAINT total_non_negative CHECK ((total >= (0)::numeric))
 );
+
+
+--
+-- Name: order_number; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.order_number
+    START WITH 1000
+    INCREMENT BY 1
+    NO MINVALUE
+    MAXVALUE 999999
+    CACHE 1;
 
 
 --
@@ -241,6 +254,13 @@ ALTER TABLE ONLY billing.invoices ALTER COLUMN id SET DEFAULT nextval('billing.i
 --
 
 ALTER TABLE ONLY public.customers ALTER COLUMN id SET DEFAULT nextval('public.customers_id_seq'::regclass);
+
+
+--
+-- Name: orders number; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.orders ALTER COLUMN number SET DEFAULT nextval('public.order_number'::regclass);
 
 
 --

@@ -138,3 +138,38 @@ materialized_view "totals" {
 		t.Errorf("output:\n%s", b.String())
 	}
 }
+
+func TestParseAndWrite_Sequences(t *testing.T) {
+	s, err := ParseBytes([]byte(`
+sequence "order_number" {
+  schema    = "app"
+  type      = integer
+  start     = 1000
+  increment = 1
+  max_value = 999999
+  cycle     = true
+  owned_by  = "orders.number"
+}
+`), "s.cadabra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := s.Sequences[0]
+	if seq.SchemaName != "app" || seq.Type != "integer" || *seq.Start != 1000 || !seq.Cycle || seq.OwnedBy != "orders.number" || seq.Source != "s.cadabra:2" {
+		t.Errorf("sequence = %+v", seq)
+	}
+	var b bytes.Buffer
+	if err := WriteSchema(s, &b); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "increment") {
+		t.Errorf("the default increment is left out:\n%s", b.String())
+	}
+	back, err := ParseBytes(b.Bytes(), "out.cadabra")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b.String())
+	}
+	if ops := schema.Diff(back, s); len(ops) != 0 {
+		t.Errorf("round trip differs:\n%s", b.String())
+	}
+}

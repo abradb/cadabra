@@ -71,6 +71,7 @@ func (v *validator) run() {
 	// constraint names are unique per database.
 	indexNames := map[string]string{}
 	v.views(tables, indexNames)
+	v.sequences(tables)
 	mysqlConstraints := map[string]string{}
 
 	for _, t := range v.s.Tables {
@@ -252,6 +253,93 @@ func (v *validator) views(tables map[string]*Table, indexNames map[string]string
 			}
 		}
 	}
+}
+
+// sequences checks the declared sequences: PostgreSQL only, a name no table or view of
+// the schema has, settings PostgreSQL accepts, and an owned_by column that exists.
+func (v *validator) sequences(tables map[string]*Table) {
+	seen := map[string]*Sequence{}
+	declaredSchemas := map[string]bool{}
+	for _, t := range v.s.Tables {
+		declaredSchemas[orPublic(t.SchemaName)] = true
+	}
+	views := map[string]bool{}
+	for _, view := range v.s.Views {
+		views[orPublic(view.SchemaName)+"."+view.Name] = true
+	}
+	for _, seq := range v.s.Sequences {
+		where := fmt.Sprintf("sequence %q", seq.Label())
+		if v.mysql {
+			v.add(seq.Source, "%s: MySQL has no sequences. Use an AUTO_INCREMENT column instead: serial, bigserial "+
+				"or generated = \"by_default\"", where)
+			continue
+		}
+		key := sequenceKey(seq)
+		if other := seen[key]; other != nil {
+			v.add(seq.Source, "%s is declared more than once (also at %s)", where, other.Source)
+			continue
+		}
+		seen[key] = seq
+		if tables[seq.SchemaName+"."+seq.Name] != nil || views[key] {
+			v.add(seq.Source, "%s has the name of a table or view of its schema, which PostgreSQL doesn't allow", where)
+		}
+		typ, ok := NormalizeSequenceType(seq.Type)
+		if !ok {
+			v.add(seq.Source, "%s: type = %q is not a sequence type. Use smallint, integer or bigint", where, seq.Type)
+			continue
+		}
+		set := seq.Settings()
+		limits := sequenceTypes[typ]
+		switch {
+		case set.Increment == 0:
+			v.add(seq.Source, "%s: increment can't be 0", where)
+		case set.MinValue >= set.MaxValue:
+			v.add(seq.Source, "%s: min_value (%d) must be less than max_value (%d)", where, set.MinValue, set.MaxValue)
+		case set.MinValue < limits[0] || set.MaxValue > limits[1]:
+			v.add(seq.Source, "%s: min_value and max_value must be within the range of type %s (%d to %d)",
+				where, typ, limits[0], limits[1])
+		case set.Start < set.MinValue || set.Start > set.MaxValue:
+			v.add(seq.Source, "%s: start (%d) must be between min_value (%d) and max_value (%d)",
+				where, set.Start, set.MinValue, set.MaxValue)
+		}
+		if set.Cache < 1 {
+			v.add(seq.Source, "%s: cache must be at least 1", where)
+		}
+		if seq.OwnedBy == "" {
+			continue
+		}
+		table, column, ok := SplitOwnedBy(seq.OwnedBy)
+		if !ok {
+			v.add(seq.Source, "%s: owned_by = %q must name a column as \"table.column\", of a table in the sequence's schema",
+				where, seq.OwnedBy)
+			continue
+		}
+		t := tables[seq.SchemaName+"."+table]
+		switch {
+		case t == nil && declaredSchemas[orPublic(seq.SchemaName)]:
+			v.add(seq.Source, "%s: owned_by names table %q, which is not declared in schema %q. A sequence can only "+
+				"belong to a table of its own schema", where, table, orPublic(seq.SchemaName))
+		case t == nil:
+		case findColumnIn(t, column) == nil:
+			v.add(seq.Source, "%s: owned_by names column %q, which is not a column of table %q", where, column, tableLabel(t))
+		default:
+			c := findColumnIn(t, column)
+			if c.Default != nil && strings.Contains(*c.Default, "nextval(") && strings.Contains(*c.Default, seq.Name) {
+				v.add(seq.Source, "%s belongs to column %q of table %q, whose default reads from it, which is what a "+
+					"serial column is. Declare the column as serial or bigserial (or an identity column with generated) "+
+					"and remove the sequence block", where, column, tableLabel(t))
+			}
+		}
+	}
+}
+
+func findColumnIn(t *Table, name string) *Column {
+	for _, c := range t.Columns {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
 }
 
 // virtualColumns reports MySQL virtual computed columns among a foreign key's columns or

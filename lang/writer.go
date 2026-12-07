@@ -35,6 +35,11 @@ func WriteSchema(s *schema.Schema, w io.Writer) error {
 		writeEnum(e, &b)
 		blocks = append(blocks, b.String())
 	}
+	for _, seq := range s.Sequences {
+		var b bytes.Buffer
+		writeSequence(seq, &b)
+		blocks = append(blocks, b.String())
+	}
 	for _, t := range s.Tables {
 		var b bytes.Buffer
 		if err := writeTable(s, t, &b); err != nil {
@@ -109,6 +114,34 @@ func writeEnum(e *schema.Enum, w io.Writer) {
 		fmt.Fprintf(w, "  schema = %s\n", hclString(e.SchemaName))
 	}
 	fmt.Fprintf(w, "  values = [%s]\n", quoteList(e.Values))
+	fmt.Fprintln(w, "}")
+}
+
+// writeSequence writes a sequence with only the settings that aren't PostgreSQL's
+// defaults.
+func writeSequence(seq *schema.Sequence, w io.Writer) {
+	m := schema.MinimalSequence(seq)
+	fmt.Fprintf(w, "sequence %s {\n", hclString(m.Name))
+	if m.SchemaName != "" && m.SchemaName != "public" {
+		fmt.Fprintf(w, "  schema = %s\n", hclString(m.SchemaName))
+	}
+	if m.Type != "" {
+		fmt.Fprintf(w, "  type = %s\n", hclString(m.Type))
+	}
+	for _, setting := range []struct {
+		name  string
+		value *int64
+	}{{"start", m.Start}, {"increment", m.Increment}, {"min_value", m.MinValue}, {"max_value", m.MaxValue}, {"cache", m.Cache}} {
+		if setting.value != nil {
+			fmt.Fprintf(w, "  %s = %d\n", setting.name, *setting.value)
+		}
+	}
+	if m.Cycle {
+		fmt.Fprintln(w, "  cycle = true")
+	}
+	if m.OwnedBy != "" {
+		fmt.Fprintf(w, "  owned_by = %s\n", hclString(m.OwnedBy))
+	}
 	fmt.Fprintln(w, "}")
 }
 

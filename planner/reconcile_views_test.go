@@ -192,3 +192,30 @@ func TestDestructive_MaterializedViews(t *testing.T) {
 		t.Errorf("destructive = %q", got)
 	}
 }
+
+func TestSequencePlanOutput(t *testing.T) {
+	n := int64(5)
+	old := &schema.Sequence{Name: "s", SchemaName: "public"}
+	new := &schema.Sequence{Name: "s", SchemaName: "public", Increment: &n}
+	ops := []schema.Operation{
+		{Type: schema.OpCreateSequence, Sequence: &schema.Sequence{Name: "c", SchemaName: "app", Start: &n, OwnedBy: "t.c"}},
+		{Type: schema.OpAlterSequence, Sequence: new, OldSequence: old},
+		{Type: schema.OpDropSequence, Sequence: &schema.Sequence{Name: "d", SchemaName: "public"}},
+	}
+	plan := &Plan{Operations: ops, Summary: buildSummary(ops), Destructive: destructiveChanges(ops, "postgres"),
+		Warnings: sequenceWarnings(ops)}
+	var b bytes.Buffer
+	FormatPlan(plan, &b)
+	for _, want := range []string{
+		`+ sequence "app.c" will be created (start 5, owned by t.c)`,
+		`~ sequence "s" will be modified`, "increment: 1 -> 5", "its current value is kept",
+		`- sequence "d" will be dropped, with its current value`,
+		`drops sequence "d" and its current value`,
+		`sequence "s" changes how it numbers, but keeps its current value`,
+		"Plan: 1 to create, 1 to modify, 1 to destroy.",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, b.String())
+		}
+	}
+}

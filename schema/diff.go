@@ -12,6 +12,7 @@ func Diff(desired, current *Schema) []Operation {
 	// Schemas the declared tables and enums need, then enums (tables may reference them).
 	ops := createSchemas(desired, current)
 	ops = append(ops, diffEnums(desired.Enums, current.Enums)...)
+	ops = append(ops, diffSequences(desired, current)...)
 
 	desiredTables := tableMap(desired.Tables)
 	currentTables := tableMap(current.Tables)
@@ -97,6 +98,9 @@ func createSchemas(desired, current *Schema) []Operation {
 	for _, v := range current.Views {
 		exists[v.SchemaName] = true
 	}
+	for _, s := range current.Sequences {
+		exists[s.SchemaName] = true
+	}
 	var names []string
 	need := func(name string) {
 		if !exists[name] {
@@ -112,6 +116,9 @@ func createSchemas(desired, current *Schema) []Operation {
 	}
 	for _, v := range desired.Views {
 		need(v.SchemaName)
+	}
+	for _, s := range desired.Sequences {
+		need(s.SchemaName)
 	}
 	sort.Strings(names)
 	var ops []Operation
@@ -342,6 +349,7 @@ func diffColumns(table, schemaName string, desired, current []*Column, rebuilt m
 		if !exists {
 			continue
 		}
+		dc = serialAsRead(dc, cc)
 		if rebuilt[dc.Name] {
 			ops = append(ops,
 				Operation{Type: OpDropColumn, Table: table, SchemaName: schemaName, Column: cc, NewColumn: dc, Rebuild: true},
@@ -361,6 +369,24 @@ func diffColumns(table, schemaName string, desired, current []*Column, rebuilt m
 	}
 
 	return ops
+}
+
+// serialAsRead returns declared column dc as current column cc has it when dc is a
+// serial column and cc an integer column whose default reads from a sequence it doesn't
+// own. Earlier versions of cadabra read such a column as serial, and inspect wrote it
+// so; it is now read with its type and default, and declaring it serial still matches.
+func serialAsRead(dc, cc *Column) *Column {
+	if dc.Type.Native != nil || cc.Type.Native != nil || dc.Default != nil || cc.Default == nil ||
+		dc.Generated != nil || cc.Generated != nil || !strings.HasPrefix(strings.ToLower(*cc.Default), "nextval(") {
+		return dc
+	}
+	want := map[string]string{"serial": "integer", "bigserial": "bigint"}[strings.ToLower(dc.Type.Generic)]
+	if want == "" || normalizeTypeName(cc.Type.Generic) != want {
+		return dc
+	}
+	out := *dc
+	out.Type, out.Default = cc.Type, cc.Default
+	return &out
 }
 
 func diffIndexes(table, schemaName string, desired []*Index, currentTable *Table, rebuilt map[string]bool, d Dialect) []Operation {

@@ -171,7 +171,7 @@ func (p *PostgresProvider) Metadata() provider.DBMetadata {
 			"functions":          false,
 			"procedures":         false,
 			"triggers":           false,
-			"sequences":          false,
+			"sequences":          true,
 			"extensions":         false,
 		},
 		Types: []string{

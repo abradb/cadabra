@@ -3,6 +3,7 @@ package lang
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/abradb/cadabra/schema"
@@ -13,7 +14,8 @@ import (
 // CREATE VIEW, CREATE MATERIALIZED VIEW, COMMENT ON COLUMN, and the ALTER TABLE forms pg_dump writes: ADD CONSTRAINT (primary
 // key, unique, foreign key, check), ADD COLUMN, and ALTER COLUMN ... SET DEFAULT,
 // SET NOT NULL and ADD GENERATED ... AS IDENTITY. A column whose default is nextval of
-// its sequence becomes serial or bigserial. Types without a generic equivalent are kept
+// a sequence it owns becomes serial or bigserial, and the sequence is left out. Other
+// sequences are read with CREATE SEQUENCE and ALTER SEQUENCE ... OWNED BY. Types without a generic equivalent are kept
 // as native types. Anything else is skipped, and Warnings lists what was left out that
 // a schema may need, such as views, functions and indexes on expressions.
 func ParseSQL(sql string) (*schema.Schema, error) {
@@ -22,21 +24,37 @@ func ParseSQL(sql string) (*schema.Schema, error) {
 		mysql:  looksLikeMySQL(sql),
 		tables: map[string]*schema.Table{},
 		enums:  map[string]*schema.Enum{},
+
+		sequences: map[string]*schema.Sequence{},
+		serialSeq: map[string]bool{},
 	}
 	stmts := lexStatements(strings.ReplaceAll(sql, "\r\n", "\n"), c.mysql)
 
-	// Enums first, so columns of an enum type can refer to them.
+	// Enums first, so columns of an enum type can refer to them, and sequences with
+	// their owners, to tell a serial column from a default reading another sequence.
 	for _, st := range stmts {
 		p := &sqlParser{st: st, mysql: c.mysql}
-		if p.accept("CREATE", "TYPE") {
+		switch {
+		case p.accept("CREATE", "TYPE"):
 			if err := c.createType(p); err != nil {
 				return nil, err
 			}
+		case p.accept("CREATE", "SEQUENCE"):
+			if err := c.createSequence(p); err != nil {
+				return nil, err
+			}
+		case p.accept("ALTER", "SEQUENCE"):
+			c.alterSequence(p)
 		}
 	}
 	for _, st := range stmts {
 		if err := c.statement(&sqlParser{st: st, mysql: c.mysql}); err != nil {
 			return nil, err
+		}
+	}
+	for _, key := range c.seqOrder {
+		if !c.serialSeq[key] {
+			c.s.Sequences = append(c.s.Sequences, c.sequences[key])
 		}
 	}
 	return c.s, nil
@@ -55,6 +73,12 @@ type sqlConverter struct {
 	mysql  bool
 	tables map[string]*schema.Table // by schema + "." + name
 	enums  map[string]*schema.Enum  // by the names a column type may use
+
+	// sequences are the sequences created, by schema + "." + name, read in the first
+	// pass; those that turn out to be a serial column's are left out.
+	sequences map[string]*schema.Sequence
+	seqOrder  []string
+	serialSeq map[string]bool
 }
 
 func (c *sqlConverter) warn(format string, args ...any) {
@@ -247,6 +271,93 @@ func (c *sqlConverter) createView(p *sqlParser, materialized bool) error {
 	}
 	c.s.Views = append(c.s.Views, v)
 	return nil
+}
+
+// createSequence reads CREATE SEQUENCE and its options, as pg_dump writes them.
+func (c *sqlConverter) createSequence(p *sqlParser) error {
+	p.accept("IF", "NOT", "EXISTS")
+	schemaName, name, ok := p.qualifiedName()
+	if !ok {
+		return p.errorf("expected a sequence name")
+	}
+	seq := &schema.Sequence{Name: name, SchemaName: orPublic(schemaName)}
+	number := func() *int64 {
+		text := p.next().text
+		if text == "-" {
+			text += p.next().text
+		}
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return nil
+		}
+		return &n
+	}
+	for !p.done() {
+		switch {
+		case p.accept("AS"):
+			seq.Type = strings.ToLower(p.next().text)
+		case p.accept("START"):
+			p.accept("WITH")
+			seq.Start = number()
+		case p.accept("INCREMENT"):
+			p.accept("BY")
+			seq.Increment = number()
+		case p.accept("MINVALUE"):
+			seq.MinValue = number()
+		case p.accept("MAXVALUE"):
+			seq.MaxValue = number()
+		case p.accept("CACHE"):
+			seq.Cache = number()
+		case p.accept("NO", "CYCLE"), p.accept("NO", "MINVALUE"), p.accept("NO", "MAXVALUE"):
+			// the defaults
+		case p.accept("CYCLE"):
+			seq.Cycle = true
+		case p.accept("OWNED", "BY"):
+			c.ownedBy(p, seq)
+		default:
+			p.next()
+		}
+	}
+	key := seq.SchemaName + "." + seq.Name
+	if c.sequences[key] == nil {
+		c.seqOrder = append(c.seqOrder, key)
+	}
+	c.sequences[key] = seq
+	return nil
+}
+
+// alterSequence reads ALTER SEQUENCE ... OWNED BY, which pg_dump writes after creating
+// the sequence and its table.
+func (c *sqlConverter) alterSequence(p *sqlParser) {
+	p.accept("IF", "EXISTS")
+	schemaName, name, ok := p.qualifiedName()
+	seq := c.sequences[orPublic(schemaName)+"."+name]
+	if !ok || seq == nil || !p.accept("OWNED", "BY") {
+		return
+	}
+	c.ownedBy(p, seq)
+}
+
+// ownedBy reads the column of OWNED BY: [schema.]table.column, or NONE.
+func (c *sqlConverter) ownedBy(p *sqlParser, seq *schema.Sequence) {
+	if p.accept("NONE") {
+		seq.OwnedBy = ""
+		return
+	}
+	var parts []string
+	for {
+		n, ok := p.name()
+		if !ok {
+			return
+		}
+		parts = append(parts, n)
+		if !p.acceptPunct(".") {
+			break
+		}
+	}
+	if len(parts) >= 2 {
+		seq.OwnedBy = parts[len(parts)-2] + "." + parts[len(parts)-1]
+	}
 }
 
 // refresh reads REFRESH MATERIALIZED VIEW, which pg_dump writes after creating a
@@ -945,7 +1056,9 @@ func (c *sqlConverter) alterTable(p *sqlParser) error {
 	return nil
 }
 
-var nextvalRe = regexp.MustCompile(`(?i)^nextval\(`)
+// nextvalRe matches a default reading from a sequence, nextval('name'::regclass), and
+// gives the sequence's name.
+var nextvalRe = regexp.MustCompile(`(?i)^nextval\('((?:[^']|'')+)'(?:::regclass)?\)$`)
 
 func (c *sqlConverter) alterColumn(p *sqlParser, t *schema.Table) error {
 	name, ok := p.name()
@@ -959,11 +1072,27 @@ func (c *sqlConverter) alterColumn(p *sqlParser, t *schema.Table) error {
 	switch {
 	case p.accept("SET", "DEFAULT"):
 		def := cleanDefault(p.textUntil(func(token, int) bool { return false }))
-		if nextvalRe.MatchString(def) {
-			// The default of a serial column: pg_dump writes serial as a column
-			// filled from a sequence it owns.
-			c.makeAutoIncrement(col)
-			return nil
+		if m := nextvalRe.FindStringSubmatch(def); m != nil {
+			seqSchema, seqName, _ := strings.Cut(m[1], ".")
+			if seqName == "" {
+				seqSchema, seqName = t.SchemaName, seqSchema
+			}
+			key := seqSchema + "." + seqName
+			seq := c.sequences[key]
+			if seq == nil || seq.OwnedBy == t.Name+"."+col.Name {
+				// The default of a serial column: pg_dump writes serial as a column
+				// filled from a sequence it owns.
+				c.serialSeq[key] = true
+				c.makeAutoIncrement(col)
+				return nil
+			}
+			// A default reading from a sequence of its own, written as introspection
+			// reads it: without the cast, and the schema only when it isn't public.
+			ref := seqName
+			if seqSchema != "public" {
+				ref = seqSchema + "." + seqName
+			}
+			def = "nextval('" + strings.ReplaceAll(ref, "'", "''") + "')"
 		}
 		col.Default = &def
 	case p.accept("SET", "NOT", "NULL"):

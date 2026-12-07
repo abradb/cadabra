@@ -68,17 +68,25 @@ type PlanSummary struct {
 	ViewsToCreate   int `json:"views_to_create"`
 	ViewsToModify   int `json:"views_to_modify"`
 	ViewsToDestroy  int `json:"views_to_destroy"`
+
+	SequencesToCreate  int `json:"sequences_to_create"`
+	SequencesToModify  int `json:"sequences_to_modify"`
+	SequencesToDestroy int `json:"sequences_to_destroy"`
 }
 
 // Created, Modified and Destroyed count all the objects the plan creates, modifies and
 // destroys.
 func (s PlanSummary) Created() int {
-	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate
+	return s.SchemasToCreate + s.TablesToCreate + s.EnumsToCreate + s.ViewsToCreate + s.SequencesToCreate
 }
 
-func (s PlanSummary) Modified() int { return s.TablesToModify + s.EnumsToModify + s.ViewsToModify }
+func (s PlanSummary) Modified() int {
+	return s.TablesToModify + s.EnumsToModify + s.ViewsToModify + s.SequencesToModify
+}
 
-func (s PlanSummary) Destroyed() int { return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy }
+func (s PlanSummary) Destroyed() int {
+	return s.TablesToDestroy + s.EnumsToDestroy + s.ViewsToDestroy + s.SequencesToDestroy
+}
 
 // GeneratePlan parses schema files, determines current state, diffs, and generates SQL.
 func (p *Planner) GeneratePlan() (*Plan, error) {
@@ -172,6 +180,7 @@ func (p *Planner) GeneratePlan() (*Plan, error) {
 	ops := schema.Diff(desired, current)
 	warnings = append(warnings, computedWarnings(ops, schema.DialectOf(desired.Database.Type, current.SQLMode))...)
 	warnings = append(warnings, constraintNameWarnings(ops, desired.Database.Type)...)
+	warnings = append(warnings, sequenceWarnings(ops)...)
 
 	// 4. Generate SQL
 	var sqlStmts []string
@@ -294,6 +303,11 @@ func collectSchemaNames(s *schema.Schema) []string {
 			seen[v.SchemaName] = true
 		}
 	}
+	for _, seq := range s.Sequences {
+		if seq.SchemaName != "" {
+			seen[seq.SchemaName] = true
+		}
+	}
 
 	names := make([]string, 0, len(seen))
 	for name := range seen {
@@ -310,8 +324,8 @@ func collectSchemaNames(s *schema.Schema) []string {
 // tableSchemaNames returns the schemas whose tables and enums the declared schema
 // manages, so that the ones it doesn't declare there are dropped: the schemas its
 // tables and enums are in. Schema files that declare nothing at all manage public, as
-// they did before cadabra managed views; files that declare only views manage no
-// tables.
+// they did before cadabra managed views; files that declare only views or sequences
+// manage no tables.
 func tableSchemaNames(s *schema.Schema) map[string]bool {
 	seen := make(map[string]bool)
 	for _, t := range s.Tables {
@@ -324,7 +338,7 @@ func tableSchemaNames(s *schema.Schema) map[string]bool {
 			seen[e.SchemaName] = true
 		}
 	}
-	if len(seen) == 0 && len(s.Views) == 0 {
+	if len(seen) == 0 && len(s.Views) == 0 && len(s.Sequences) == 0 {
 		seen["public"] = true
 	}
 	return seen
@@ -379,6 +393,12 @@ func buildSummary(ops []schema.Operation) PlanSummary {
 			continue
 		}
 		switch op.Type {
+		case schema.OpCreateSequence:
+			s.SequencesToCreate++
+		case schema.OpAlterSequence:
+			s.SequencesToModify++
+		case schema.OpDropSequence:
+			s.SequencesToDestroy++
 		case schema.OpCreateSchema:
 			s.SchemasToCreate++
 		case schema.OpCreateTable:
@@ -596,6 +616,26 @@ func constraintNameWarnings(ops []schema.Operation, dbType string) []string {
 			}
 			unknown(fmt.Sprintf("unique constraint on column %q", op.OldColumn.Name), op.Table, assumed)
 		}
+	}
+	return out
+}
+
+// sequenceWarnings says, for each sequence whose numbering the plan changes, that its
+// current value stays: cadabra never restarts a sequence.
+func sequenceWarnings(ops []schema.Operation) []string {
+	var out []string
+	for _, op := range ops {
+		if op.Type != schema.OpAlterSequence {
+			continue
+		}
+		o, n := op.OldSequence.Settings(), op.Sequence.Settings()
+		if o.Start == n.Start && o.Increment == n.Increment && o.MinValue == n.MinValue && o.MaxValue == n.MaxValue &&
+			o.Type == n.Type && o.Cycle == n.Cycle {
+			continue
+		}
+		out = append(out, fmt.Sprintf("sequence %q changes how it numbers, but keeps its current value: cadabra never "+
+			"restarts a sequence, and start only sets the value a RESTART goes back to. If the current value is outside "+
+			"the new bounds, apply fails. To restart it, run ALTER SEQUENCE ... RESTART yourself", op.Sequence.Label()))
 	}
 	return out
 }

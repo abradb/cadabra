@@ -141,6 +141,8 @@ func generateOp(op schema.Operation) ([]string, error) {
 		return []string{fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY;", qualified(op.SchemaName, op.Table))}, nil
 	case schema.OpCreateView, schema.OpReplaceView, schema.OpDropView:
 		return generateViewOp(op)
+	case schema.OpCreateSequence, schema.OpAlterSequence, schema.OpDropSequence:
+		return nil, fmt.Errorf("MySQL has no sequences")
 	default:
 		return nil, fmt.Errorf("unsupported operation: %s", op.Type)
 	}

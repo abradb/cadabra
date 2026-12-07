@@ -54,6 +54,19 @@ func FormatPlan(plan *Plan, w io.Writer) {
 		case schema.OpAlterEnum:
 			yellow.Fprintf(w, "  ~ enum %q will be modified\n", op.Enum.Name)
 			fmt.Fprintln(w, "")
+		case schema.OpCreateSequence:
+			green.Fprintf(w, "  + sequence %q will be created%s\n", op.Sequence.Label(), describeSequence(op.Sequence))
+			fmt.Fprintln(w, "")
+		case schema.OpAlterSequence:
+			yellow.Fprintf(w, "  ~ sequence %q will be modified\n", op.Sequence.Label())
+			for _, c := range schema.SequenceChanges(op.OldSequence, op.Sequence) {
+				yellow.Fprintf(w, "        %s\n", c)
+			}
+			yellow.Fprintf(w, "        its current value is kept: cadabra never restarts a sequence\n")
+			fmt.Fprintln(w, "")
+		case schema.OpDropSequence:
+			red.Fprintf(w, "  - sequence %q will be dropped, with its current value\n", op.Sequence.Label())
+			fmt.Fprintln(w, "")
 		}
 	}
 
@@ -117,7 +130,7 @@ func groupByTable(ops []schema.Operation) []tableGroup {
 	for _, op := range ops {
 		// Skip schema, enum and view operations. they're printed separately
 		if op.Type == schema.OpCreateSchema || op.Type == schema.OpCreateEnum || op.Type == schema.OpDropEnum ||
-			op.Type == schema.OpAlterEnum || op.View != nil {
+			op.Type == schema.OpAlterEnum || op.View != nil || op.Sequence != nil {
 			continue
 		}
 		k := key{op.SchemaName, op.Table}
@@ -504,4 +517,32 @@ func rebuildReason(op schema.Operation, d schema.Dialect, dbName string) string 
 		return "its columns change, and PostgreSQL replaces a view in place only when it keeps its columns and adds new ones last"
 	}
 	return "it uses a table, column or view this plan drops or changes, which PostgreSQL refuses while the view exists"
+}
+
+// describeSequence lists a new sequence's declared settings, e.g. " (start 1000,
+// owned by orders.number)".
+func describeSequence(seq *schema.Sequence) string {
+	m := schema.MinimalSequence(seq)
+	var parts []string
+	if m.Type != "" {
+		parts = append(parts, m.Type)
+	}
+	for _, setting := range []struct {
+		name  string
+		value *int64
+	}{{"start", m.Start}, {"increment", m.Increment}, {"min", m.MinValue}, {"max", m.MaxValue}, {"cache", m.Cache}} {
+		if setting.value != nil {
+			parts = append(parts, fmt.Sprintf("%s %d", setting.name, *setting.value))
+		}
+	}
+	if m.Cycle {
+		parts = append(parts, "cycle")
+	}
+	if m.OwnedBy != "" {
+		parts = append(parts, "owned by "+m.OwnedBy)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }

@@ -30,6 +30,9 @@ const (
 	OpCreateView
 	OpDropView
 	OpReplaceView
+	OpCreateSequence
+	OpDropSequence
+	OpAlterSequence
 )
 
 // String returns a human-readable name for the operation type.
@@ -77,6 +80,12 @@ func (ot OperationType) String() string {
 		return "DropView"
 	case OpReplaceView:
 		return "ReplaceView"
+	case OpCreateSequence:
+		return "CreateSequence"
+	case OpDropSequence:
+		return "DropSequence"
+	case OpAlterSequence:
+		return "AlterSequence"
 	default:
 		return "Unknown"
 	}
@@ -105,6 +114,11 @@ type Operation struct {
 	View    *View `json:",omitempty"`
 	OldView *View `json:",omitempty"`
 
+	// Sequence is the sequence of CreateSequence, DropSequence and AlterSequence, and
+	// OldSequence the current one that AlterSequence changes.
+	Sequence    *Sequence `json:",omitempty"`
+	OldSequence *Sequence `json:",omitempty"`
+
 	// Rebuild marks the DropColumn and AddColumn that re-create a column the database
 	// can't change in place, such as a computed column whose expression changes. The
 	// DropColumn also sets NewColumn to the column added back. It also marks the DropView
@@ -121,6 +135,8 @@ func (o Operation) Priority() int {
 		return -3 // first: everything created in the schema needs it
 	case OpDropView:
 		return -1 // before the tables, columns and views they use change
+	case OpAlterSequence:
+		return 0 // before a column it is owned by is dropped (an owner it leaves is released first)
 	case OpDropForeignKey:
 		return 0
 	case OpDropIndex:
@@ -150,6 +166,10 @@ func (o Operation) Priority() int {
 		return 10 // after the tables and columns that use the type are dropped or changed
 	case OpCreateView, OpReplaceView:
 		return 11 // once the tables, columns and types they use exist
+	case OpCreateSequence:
+		return 4 // before create table (defaults may use it); diffSequences comes before the tables
+	case OpDropSequence:
+		return 10 // after the defaults that use it are changed, and the tables that own it dropped
 	case OpCreateEnum:
 		return 4 // before create table (tables may reference enums)
 	case OpAlterEnum:
@@ -175,6 +195,8 @@ func (o Operation) Describe() string {
 		return fmt.Sprintf("%s on index %q of materialized view %q", o.Type, o.Index.Name, o.View.Label())
 	case o.View != nil:
 		return fmt.Sprintf("%s on %s %q", o.Type, o.View.Kind(), o.View.Label())
+	case o.Sequence != nil:
+		return fmt.Sprintf("%s on sequence %q", o.Type, o.Sequence.Label())
 	case o.Enum != nil:
 		return fmt.Sprintf("%s on enum %q", o.Type, o.Enum.Name)
 	case o.NewColumn != nil:

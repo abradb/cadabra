@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -49,6 +50,14 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 	}
 
 	for _, schemaName := range schemaNames {
+		seqs, err := p.introspectSequences(ctx, schemaName, &result.Warnings)
+		if err != nil {
+			return nil, fmt.Errorf("introspect sequences in %q: %w", schemaName, err)
+		}
+		result.Sequences = append(result.Sequences, seqs...)
+	}
+
+	for _, schemaName := range schemaNames {
 		views, err := p.introspectViews(ctx, schemaName, &result.Warnings)
 		if err != nil {
 			return nil, fmt.Errorf("introspect views in %q: %w", schemaName, err)
@@ -57,6 +66,61 @@ func (p *PostgresProvider) Introspect(schemaNames []string) (*schema.Schema, err
 	}
 
 	return result, nil
+}
+
+// introspectSequences reads the sequences of a schema. Sequences that are part of a
+// column are left out, as declaring the column creates them: those of identity columns,
+// and those of serial columns, which a column owns and reads its default from. So are
+// sequences that belong to an extension.
+func (p *PostgresProvider) introspectSequences(ctx context.Context, schemaName string, warnings *[]string) ([]*schema.Sequence, error) {
+	rows, err := p.conn.Query(ctx,
+		`SELECT c.relname, format_type(s.seqtypid, NULL), s.seqstart, s.seqincrement, s.seqmin, s.seqmax,
+		        s.seqcache, s.seqcycle, COALESCE(o.relname, ''), COALESCE(o.attname, '')
+		 FROM pg_sequence s
+		 JOIN pg_class c ON c.oid = s.seqrelid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 LEFT JOIN LATERAL (
+		   SELECT t.relname, a.attname, d.refobjid, d.refobjsubid
+		   FROM pg_depend d
+		   JOIN pg_class t ON t.oid = d.refobjid
+		   JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+		   WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.refclassid = 'pg_class'::regclass
+		     AND d.deptype = 'a') o ON true
+		 WHERE n.nspname = $1
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+		                   AND d.deptype IN ('i', 'e'))
+		   AND NOT EXISTS (SELECT 1 FROM pg_attrdef ad
+		                   JOIN pg_depend dd ON dd.classid = 'pg_attrdef'::regclass AND dd.objid = ad.oid
+		                    AND dd.refclassid = 'pg_class'::regclass AND dd.refobjid = c.oid
+		                   WHERE ad.adrelid = o.refobjid AND ad.adnum = o.refobjsubid)
+		 ORDER BY c.relname`, schemaName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*schema.Sequence
+	for rows.Next() {
+		var (
+			name, typ, table, column                    string
+			start, increment, minValue, maxValue, cache int64
+			cycle                                       bool
+		)
+		if err := rows.Scan(&name, &typ, &start, &increment, &minValue, &maxValue, &cache, &cycle, &table, &column); err != nil {
+			return nil, err
+		}
+		seq := &schema.Sequence{Name: name, SchemaName: schemaName, Type: typ, Start: &start, Increment: &increment,
+			MinValue: &minValue, MaxValue: &maxValue, Cache: &cache, Cycle: cycle}
+		if table != "" {
+			seq.OwnedBy = table + "." + column
+			if _, _, ok := schema.SplitOwnedBy(seq.OwnedBy); !ok || strings.Contains(table, ".") {
+				*warnings = append(*warnings, fmt.Sprintf("sequence %q belongs to column %q of table %q, which owned_by can't "+
+					"name because of the dots in the names, so it is written without an owner", seq.Label(), column, table))
+				seq.OwnedBy = ""
+			}
+		}
+		out = append(out, schema.MinimalSequence(seq))
+	}
+	return out, rows.Err()
 }
 
 // introspectViews reads the views of a schema: their queries as pg_get_viewdef renders
@@ -273,7 +337,12 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 		        pg_get_expr(d.adbin, d.adrelid),
 		        a.attidentity::text,
 		        a.attgenerated::text,
-		        col_description(a.attrelid, a.attnum)
+		        col_description(a.attrelid, a.attnum),
+		        EXISTS (SELECT 1 FROM pg_depend ds
+		                JOIN pg_depend dd ON dd.classid = 'pg_attrdef'::regclass AND dd.objid = d.oid
+		                 AND dd.refclassid = 'pg_class'::regclass AND dd.refobjid = ds.objid
+		                WHERE ds.classid = 'pg_class'::regclass AND ds.refclassid = 'pg_class'::regclass
+		                  AND ds.refobjid = a.attrelid AND ds.refobjsubid = a.attnum AND ds.deptype = 'a')
 		 FROM pg_attribute a
 		 JOIN pg_class c ON c.oid = a.attrelid
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -296,10 +365,11 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 			colDefault             *string
 			identity, generatedCol string
 			comment                *string
+			ownSequence            bool // its default reads from a sequence the column owns
 		)
 
 		if err := rows.Scan(&colName, &formatted, &isEnum, &typeSchema, &typeName,
-			&notNull, &colDefault, &identity, &generatedCol, &comment); err != nil {
+			&notNull, &colDefault, &identity, &generatedCol, &comment, &ownSequence); err != nil {
 			return err
 		}
 
@@ -335,8 +405,10 @@ func (p *PostgresProvider) introspectColumns(ctx context.Context, table *schema.
 		}
 
 		switch {
-		case colDefault != nil && IsSerialType(*colDefault) && (formatted == "integer" || formatted == "bigint" || formatted == "smallint"):
-			// A serial column: its default reads from its sequence.
+		case colDefault != nil && IsSerialType(*colDefault) && ownSequence &&
+			(formatted == "integer" || formatted == "bigint" || formatted == "smallint"):
+			// A serial column: its default reads from the sequence it owns. A default that
+			// reads from another sequence, such as a declared one, is read as written.
 			switch formatted {
 			case "integer":
 				col.Type = schema.ColumnType{Generic: "serial"}

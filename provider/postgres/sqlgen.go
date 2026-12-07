@@ -18,7 +18,7 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		}
 		// An operation without SQL would stay in every later plan, so refuse it rather
 		// than plan a change that can never be applied.
-		if len(sql) == 0 {
+		if len(sql) == 0 && sequenceOwnerStmt(op) == "" {
 			return nil, fmt.Errorf("%s: cadabra cannot generate SQL for this change on PostgreSQL", op.Describe())
 		}
 		stmts = append(stmts, sql...)
@@ -35,6 +35,13 @@ func GenerateSQL(ops []schema.Operation) ([]string, error) {
 		}
 	}
 	stmts = append(addValues, rest...)
+
+	// A sequence's owner is set last, once its column exists.
+	for _, op := range ops {
+		if stmt := sequenceOwnerStmt(op); stmt != "" {
+			stmts = append(stmts, stmt)
+		}
+	}
 
 	// Foreign keys of new tables go last, once every table they may reference exists.
 	// Emitting them with their CREATE TABLE fails whenever the referenced table is
@@ -109,6 +116,14 @@ func generateOp(op schema.Operation) ([]string, error) {
 			return nil, fmt.Errorf("a materialized view can't be replaced in place")
 		}
 		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s AS\n%s;", qualifyTable(op.SchemaName, op.View.Name), op.View.Definition)}, nil
+	case schema.OpCreateSequence:
+		return []string{"CREATE SEQUENCE " + qualifyTable(op.SchemaName, op.Sequence.Name) + sequenceOptions(nil, op.Sequence) + ";"}, nil
+	case schema.OpAlterSequence:
+		return generateAlterSequence(op)
+	case schema.OpDropSequence:
+		// Never CASCADE: a column default that still reads from it makes the apply fail.
+		// IF EXISTS: dropping the column or table that owns it drops it too.
+		return []string{"DROP SEQUENCE IF EXISTS " + qualifyTable(op.SchemaName, op.Sequence.Name) + ";"}, nil
 	case schema.OpDropView:
 		// Never CASCADE: a view that uses this one, and that the plan doesn't drop
 		// first, makes the apply fail and roll back instead of being dropped with it.
@@ -134,6 +149,87 @@ func generateCreateView(v *schema.View) ([]string, error) {
 		stmts = append(stmts, indexStmt(name, idx))
 	}
 	return stmts, nil
+}
+
+// sequenceOptions returns the options of CREATE SEQUENCE or ALTER SEQUENCE that set
+// sequence new: for a new sequence (old nil), the settings it declares, and for an
+// existing one, those that differ from old's. Never RESTART: the current value stays.
+func sequenceOptions(old, new *schema.Sequence) string {
+	n := new.Settings()
+	var o schema.SequenceSettings
+	if old != nil {
+		o = old.Settings()
+	}
+	changed := func(declared bool, differs bool) bool {
+		if old == nil {
+			return declared
+		}
+		return differs
+	}
+	var b strings.Builder
+	typ, _ := schema.NormalizeSequenceType(new.Type)
+	if changed(new.Type != "", n.Type != o.Type) {
+		b.WriteString(" AS " + typ)
+	}
+	if changed(new.Increment != nil, n.Increment != o.Increment) {
+		fmt.Fprintf(&b, " INCREMENT BY %d", n.Increment)
+	}
+	// With the type or the increment's sign changed, the bounds are given too, so
+	// PostgreSQL doesn't keep or derive others.
+	retyped := old != nil && (n.Type != o.Type || (n.Increment > 0) != (o.Increment > 0))
+	if changed(new.MinValue != nil, n.MinValue != o.MinValue || retyped) {
+		fmt.Fprintf(&b, " MINVALUE %d", n.MinValue)
+	}
+	if changed(new.MaxValue != nil, n.MaxValue != o.MaxValue || retyped) {
+		fmt.Fprintf(&b, " MAXVALUE %d", n.MaxValue)
+	}
+	if changed(new.Start != nil, n.Start != o.Start) {
+		fmt.Fprintf(&b, " START WITH %d", n.Start)
+	}
+	if changed(new.Cache != nil, n.Cache != o.Cache) {
+		fmt.Fprintf(&b, " CACHE %d", n.Cache)
+	}
+	if changed(new.Cycle, n.Cycle != o.Cycle) {
+		if n.Cycle {
+			b.WriteString(" CYCLE")
+		} else {
+			b.WriteString(" NO CYCLE")
+		}
+	}
+	return b.String()
+}
+
+// generateAlterSequence changes a sequence's settings, keeping its current value. A
+// sequence that changes owner first loses the old one, here, before the plan drops
+// columns (which would drop the sequence with its old owner); the new owner is set at
+// the end of the plan (see sequenceOwnerStmt).
+func generateAlterSequence(op schema.Operation) ([]string, error) {
+	name := qualifyTable(op.SchemaName, op.Sequence.Name)
+	options := sequenceOptions(op.OldSequence, op.Sequence)
+	if op.OldSequence.OwnedBy != "" && op.OldSequence.OwnedBy != op.Sequence.OwnedBy {
+		options += " OWNED BY NONE"
+	}
+	if options == "" {
+		if op.OldSequence.OwnedBy != op.Sequence.OwnedBy {
+			return []string{}, nil // only a new owner, set at the end
+		}
+		return nil, fmt.Errorf("nothing to change")
+	}
+	return []string{"ALTER SEQUENCE " + name + options + ";"}, nil
+}
+
+// sequenceOwnerStmt returns the statement giving a created or changed sequence its
+// declared owner, or "".
+func sequenceOwnerStmt(op schema.Operation) string {
+	switch {
+	case op.Type == schema.OpCreateSequence && op.Sequence.OwnedBy != "":
+	case op.Type == schema.OpAlterSequence && op.Sequence.OwnedBy != "" && op.Sequence.OwnedBy != op.OldSequence.OwnedBy:
+	default:
+		return ""
+	}
+	table, column, _ := schema.SplitOwnedBy(op.Sequence.OwnedBy)
+	return fmt.Sprintf("ALTER SEQUENCE %s OWNED BY %s.%s;", qualifyTable(op.SchemaName, op.Sequence.Name),
+		qualifyTable(op.SchemaName, table), quoteIdent(column))
 }
 
 func viewKeyword(v *schema.View) string {

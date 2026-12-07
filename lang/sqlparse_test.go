@@ -275,6 +275,15 @@ func TestParseSQL_PgDump(t *testing.T) {
 		len(m.Indexes) != 1 || !m.Indexes[0].Unique || m.Indexes[0].Columns[0] != "customer_id" {
 		t.Errorf("materialized view = %+v", m)
 	}
+	// Serial columns' sequences become serial; another sequence stays, and so does the
+	// default that reads from it.
+	if len(s.Sequences) != 1 || s.Sequences[0].Name != "order_number" || *s.Sequences[0].Start != 1000 ||
+		*s.Sequences[0].MaxValue != 999999 || s.Sequences[0].MinValue != nil {
+		t.Errorf("sequences = %+v", s.Sequences)
+	}
+	if d := findColumn(orders, "number").Default; d == nil || *d != "nextval('order_number')" || findColumn(orders, "number").Type.Generic != "bigint" {
+		t.Errorf("orders.number = %+v", findColumn(orders, "number"))
+	}
 	var warnings = strings.Join(s.Warnings, "\n")
 	for _, want := range []string{"CREATE FUNCTION public.touch_updated_at", "idx_customers_lower_email", "CREATE TRIGGER customers_touch"} {
 		if !strings.Contains(warnings, want) {

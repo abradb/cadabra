@@ -16,6 +16,8 @@ func destructiveChange(op schema.Operation, dbType string) string {
 	switch op.Type {
 	case schema.OpDropTable:
 		return fmt.Sprintf("drops table %s and all its rows", tableLabel(op))
+	case schema.OpDropSequence:
+		return fmt.Sprintf("drops sequence %q and its current value", op.Sequence.Label())
 	case schema.OpDropView:
 		// A rebuilt materialized view is described by its CreateView.
 		if op.View.Materialized && !op.Rebuild {
