@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.10.0](https://github.com/abradb/cadabra/compare/v0.9.0...v0.10.0) (2026-12-14)
+
+
+### Features
+
+* add visualize command for ER diagrams of the schema ([a5c1a42](https://github.com/abradb/cadabra/commit/a5c1a4245c0566a395ea21ce31c1082b004b5f70))
+
+
+### Bug Fixes
+
+* filter MySQL diagrams by the database name ([4efabb6](https://github.com/abradb/cadabra/commit/4efabb66677948d13859f8902d13b96011173142))
+* give the clean ID to the lower-case name when names differ in case ([6b407b9](https://github.com/abradb/cadabra/commit/6b407b921b8386924df184ab7628338c2ca551ef))
+* refuse to write a diagram over the schema files ([a2d20cf](https://github.com/abradb/cadabra/commit/a2d20cfa306d805fb6a013aea0aaac5859b90792))
+* show the connected MySQL database by its name in diagram IDs ([06e844e](https://github.com/abradb/cadabra/commit/06e844edd27e6e9db0eb39ee53980e3657839924))
+* warn when visualize finds no tables in the database ([a8ac58c](https://github.com/abradb/cadabra/commit/a8ac58c520733bd5522337444cdb34dc1e242122))
+
 ## [0.9.0](https://github.com/abradb/cadabra/compare/v0.8.0...v0.9.0) (2026-12-07)
 
 
